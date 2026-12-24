@@ -599,6 +599,7 @@ export function saveMediaRecord(params: {
   fs.writeFileSync(fullPath, params.buffer);
 
   const now = new Date().toISOString();
+  let oldStorageNameToDelete: string | null = null;
   try {
     runInTransaction(() => {
       if (params.entityType === 'item') {
@@ -610,19 +611,14 @@ export function saveMediaRecord(params: {
         if (!itemRow) {
           throw new Error('Barang tidak ditemukan.');
         }
-        // Delete previous item photo metadata/file after swapping
+        // Record previous item photo metadata/file so it is deleted only after commit
         if (itemRow.photo_id) {
           const oldMedia = sqlite
             .prepare('SELECT storage_name FROM media WHERE id = ?')
             .get(itemRow.photo_id) as { storage_name: string } | undefined;
           sqlite.prepare('DELETE FROM media WHERE id = ?').run(itemRow.photo_id);
           if (oldMedia) {
-            try {
-              const oldPath = resolveSafeUploadPath(oldMedia.storage_name);
-              if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
-            } catch {
-              // Ignore missing old file
-            }
+            oldStorageNameToDelete = oldMedia.storage_name;
           }
         }
         const parsed = JSON.parse(itemRow.data_json) as InventoryItem;
@@ -669,6 +665,15 @@ export function saveMediaRecord(params: {
       // Ignore cleanup failure
     }
     throw err;
+  }
+
+  if (oldStorageNameToDelete) {
+    try {
+      const oldPath = resolveSafeUploadPath(oldStorageNameToDelete);
+      if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+    } catch {
+      // Ignore missing old file
+    }
   }
 
   return {

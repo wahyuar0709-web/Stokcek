@@ -304,19 +304,21 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                   const raw = drafts[entry.id];
                                   if (raw === undefined) return;
                                   const trimmed = raw.trim();
-                                  const err = onUpdateEntry(
-                                    activeSession.id,
-                                    entry.id,
-                                    trimmed === '' ? null : Number(trimmed),
-                                    entry.reason
-                                  );
-                                  if (!err) {
-                                    setDrafts((prev) => {
-                                      const copy = { ...prev };
-                                      delete copy[entry.id];
-                                      return copy;
-                                    });
-                                  }
+                                  void (async () => {
+                                    const err = await onUpdateEntry(
+                                      activeSession.id,
+                                      entry.id,
+                                      trimmed === '' ? null : Number(trimmed),
+                                      entry.reason
+                                    );
+                                    if (!err) {
+                                      setDrafts((prev) => {
+                                        const copy = { ...prev };
+                                        delete copy[entry.id];
+                                        return copy;
+                                      });
+                                    }
+                                  })();
                                 }}
                                 onKeyDown={(e) => {
                                   if (e.key === 'Enter') {

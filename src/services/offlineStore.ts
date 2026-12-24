@@ -73,6 +73,7 @@ export async function clearUserCache(userId: string): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const tx = idb.transaction(['cache', 'mediaCache'], 'readwrite');
       tx.objectStore('cache').delete(`snapshot:${userId}`);
+      tx.objectStore('mediaCache').clear();
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

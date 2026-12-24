@@ -91,6 +91,8 @@ function StokCekApp() {
   const [outboxOpen, setOutboxOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
+  const prevOnlineRef = useRef(isOnline);
+  const autoSyncedUserRef = useRef<string | null>(null);
 
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
   const [toggleActiveTarget, setToggleActiveTarget] = useState<InventoryItem | null>(null);
@@ -308,12 +310,24 @@ function StokCekApp() {
     [applyServerDb, currentUser, handleApiError, pushToast, refreshOutbox]
   );
 
-  // Auto-sync when browser reconnects
+  // Auto-sync once when authenticated while online, or on offline -> online transition
   useEffect(() => {
-    if (isOnline && currentUser && outboxItems.some((q) => q.status === 'pending')) {
+    const wasOnline = prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+
+    if (!currentUser) {
+      autoSyncedUserRef.current = null;
+      return;
+    }
+    if (!isOnline) return;
+
+    const justLoggedIn = autoSyncedUserRef.current !== currentUser.id;
+    const justReconnected = !wasOnline && isOnline;
+    if (justLoggedIn || justReconnected) {
+      autoSyncedUserRef.current = currentUser.id;
       void syncOutbox(true);
     }
-  }, [isOnline, currentUser, outboxItems, syncOutbox]);
+  }, [isOnline, currentUser, syncOutbox]);
 
   // Trigger window.print cleanly once PrintRoot commits
   useEffect(() => {
@@ -473,6 +487,11 @@ function StokCekApp() {
         setSelectedItemId(matchedItem.id);
         pushToast('success', `Ditemukan: ${matchedItem.sku} — ${matchedItem.name}`);
       }
+      return;
+    }
+
+    if (scannerTarget === 'tx' && txModal.open) {
+      pushToast('warning', `Kode "${code}" tidak cocok dengan SKU barang.`);
       return;
     }
 

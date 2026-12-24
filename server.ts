@@ -353,14 +353,16 @@ async function createServer() {
       }
       const nextHash = await hashPassword(String(newPassword));
       const now = new Date().toISOString();
-      sqlite
-        .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
-        .run(nextHash, now, found.id);
-      // Keep current session valid, revoke other devices
-      if (req.sessionToken) {
-        revokeSessionsForUser(found.id);
-        createSession(found.id, req.sessionToken);
-      }
+      runInTransaction(() => {
+        sqlite
+          .prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+          .run(nextHash, now, found.id);
+        // Keep current session valid, revoke other devices atomically
+        if (req.sessionToken) {
+          revokeSessionsForUser(found.id);
+          createSession(found.id, req.sessionToken);
+        }
+      });
       res.json({ ok: true });
     } catch (err) {
       sendError(res, err);
@@ -855,7 +857,9 @@ async function createServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(import.meta.dirname, 'dist');
+    const localDist = path.resolve(import.meta.dirname, 'dist');
+    const parentDist = path.resolve(import.meta.dirname, '..', 'dist');
+    const distDir = fs.existsSync(localDist) ? localDist : parentDist;
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

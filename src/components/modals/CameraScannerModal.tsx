@@ -115,7 +115,6 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
           const reader = new BrowserMultiFormatReader();
           const video = videoRef.current;
           if (!video) return;
-          setStatus('active');
           zxingControls = await reader.decodeFromConstraints(
             {
               video: { facingMode: { ideal: 'environment' } },
@@ -130,6 +129,8 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
           );
           if (cancelled && zxingControls) {
             zxingControls.stop();
+          } else if (!cancelled) {
+            setStatus('active');
           }
         }
       } catch (err) {
