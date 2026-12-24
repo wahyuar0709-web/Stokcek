@@ -5,13 +5,16 @@ import {
   ArrowUpRight,
   Download,
   History,
+  Paperclip,
   Search,
 } from 'lucide-react';
 import { formatDateTimeID } from '../domain/dates';
 import { formatQty } from '../domain/qty';
 import type { InventoryTransaction, TransactionType } from '../types/inventory';
 import { TX_TYPE_LABELS } from '../types/inventory';
+import { AuthImage } from '../components/ui/AuthImage';
 import { EmptyState } from '../components/ui/EmptyState';
+import { Modal } from '../components/ui/Modal';
 import { TxTypeText } from '../components/ui/StatusIndicators';
 import type { TxModalMode } from '../components/modals/TransactionModal';
 
@@ -30,6 +33,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
 }) => {
   const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
   const [query, setQuery] = useState('');
+  const [previewTx, setPreviewTx] = useState<InventoryTransaction | null>(null);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -75,8 +79,12 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       'Alasan',
       'Petugas',
     ];
-    const escape = (val: string | number | undefined) =>
-      `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const escape = (val: string | number | undefined) => {
+      const raw = String(val ?? '');
+      const safe =
+        typeof val === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const rows = filtered.map((tx) =>
       [
         tx.id,
@@ -245,9 +253,22 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                       </p>
                     </td>
                     <td className="py-3 px-3 text-xs text-[var(--color-text-secondary)]">
-                      <p className="font-mono text-[var(--color-text-primary)] whitespace-nowrap">
-                        {tx.referenceDoc}
-                      </p>
+                      <div className="flex items-center gap-2">
+                        <p className="font-mono text-[var(--color-text-primary)] whitespace-nowrap">
+                          {tx.referenceDoc}
+                        </p>
+                        {tx.attachmentIds && tx.attachmentIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewTx(tx)}
+                            aria-label={`Lihat lampiran surat jalan ${tx.referenceDoc || tx.id}`}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary)] hover:opacity-85"
+                          >
+                            <Paperclip className="h-3 w-3" strokeWidth={2} />
+                            {tx.attachmentIds.length}
+                          </button>
+                        )}
+                      </div>
                       <p className="text-[11px] text-[var(--color-text-muted)] truncate max-w-[180px]">
                         {tx.counterparty} · {tx.actorName}
                       </p>
@@ -276,6 +297,29 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           </div>
         </div>
       )}
+
+      <Modal
+        open={Boolean(previewTx)}
+        onClose={() => setPreviewTx(null)}
+        title={previewTx ? `Lampiran Surat Jalan · ${previewTx.referenceDoc || previewTx.id}` : 'Lampiran'}
+        subtitle={previewTx ? `${previewTx.sku} — ${previewTx.itemName}` : undefined}
+        size="lg"
+      >
+        <div className="space-y-4">
+          {previewTx?.attachmentIds?.map((mediaId) => (
+            <div
+              key={mediaId}
+              className="rounded-xl border border-[var(--color-border-default)] overflow-hidden bg-[var(--color-bg-subtle)]"
+            >
+              <AuthImage
+                mediaId={mediaId}
+                alt={`Foto surat jalan ${previewTx.referenceDoc || previewTx.id}`}
+                className="w-full max-h-[65vh] object-contain"
+              />
+            </div>
+          ))}
+        </div>
+      </Modal>
     </div>
   );
 };

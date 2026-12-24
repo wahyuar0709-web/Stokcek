@@ -27,13 +27,17 @@ interface ReorderPRViewProps {
   items: InventoryItem[];
   purchaseRequests: PurchaseRequest[];
   canEdit: boolean;
+  isAdmin: boolean;
   onCreatePR: (payload: {
     itemId: string;
     requestedQty: number;
     notes: string;
     supplierName?: string;
-  }) => string | null;
-  onUpdatePRStatus: (prId: string, nextStatus: PurchaseRequestStatus) => string | null;
+  }) => string | null | Promise<string | null>;
+  onUpdatePRStatus: (
+    prId: string,
+    nextStatus: PurchaseRequestStatus
+  ) => string | null | Promise<string | null>;
   onReceiveFromPR: (pr: PurchaseRequest) => void;
   onPrintPRs: (prIds: string[]) => void;
 }
@@ -42,6 +46,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
   items,
   purchaseRequests,
   canEdit,
+  isAdmin,
   onCreatePR,
   onUpdatePRStatus,
   onReceiveFromPR,
@@ -88,10 +93,10 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
     setError(null);
   };
 
-  const handleSubmitPR = (e: React.FormEvent) => {
+  const handleSubmitPR = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prModalItem) return;
-    const err = onCreatePR({
+    const err = await onCreatePR({
       itemId: prModalItem.id,
       requestedQty: Number(reqQty),
       supplierName: supplier,
@@ -249,7 +254,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                   <th className="py-3 px-3">Barang</th>
                   <th className="py-3 px-3">Status</th>
                   <th className="py-3 px-3 text-right">Diterima / Diminta</th>
-                  <th className="py-3 px-3 text-right">Est. Nilai</th>
+                  {isAdmin && <th className="py-3 px-3 text-right">Est. Nilai</th>}
                   {canEdit && <th className="py-3 pl-3 pr-4 text-right">Tindak Lanjut</th>}
                 </tr>
               </thead>
@@ -286,9 +291,11 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                         </strong>{' '}
                         / {formatQty(pr.requestedQty, pr.unit)}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
-                        {formatCurrencyIDR(pr.estimatedCost)}
-                      </td>
+                      {isAdmin && (
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                          {formatCurrencyIDR(pr.estimatedCost)}
+                        </td>
+                      )}
                       {canEdit && (
                         <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">

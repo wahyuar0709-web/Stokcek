@@ -1,52 +1,51 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  cancelStockCountOp,
-  createPurchaseRequestOp,
-  createStockCountOp,
-  deleteLocationOp,
-  DomainError,
-  exportDatabaseJSON,
-  importDatabaseJSON,
-  issueStockOp,
-  loadDatabase,
-  postStockCountOp,
-  receiveStockOp,
-  saveDatabase,
-  setItemActiveOp,
-  toggleQuarantineOp,
-  transferStockOp,
-  updatePRStatusOp,
-  updateSettingsOp,
-  updateStockCountEntryOp,
-  upsertItemOp,
-  upsertLocationOp,
-  type UpsertItemPayload,
-} from './data/repository';
-import { createSeedDatabase } from './data/seed';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { UpsertItemPayload } from './data/repository';
+import { classifyExpiry, getTodayWIB } from './domain/dates';
+import { formatQty } from './domain/qty';
 import { canWrite } from './domain/validation';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
+import { api, ApiError } from './services/api';
+import {
+  cacheWarehouseSnapshot,
+  clearUserCache,
+  deleteOutboxItem,
+  getOutboxItems,
+  loadCachedWarehouseSnapshot,
+  putOutboxItem,
+} from './services/offlineStore';
 import type {
+  AppNotification,
   AppRoute,
+  AuthUser,
   InventoryItem,
   PrintDocument,
   PurchaseRequest,
   PurchaseRequestStatus,
-  UserRole,
+  SyncQueueItem,
   WarehouseDatabase,
   WarehouseLocation,
   WarehouseSettings,
 } from './types/inventory';
+import { compressImageFile } from './utils/imageCompress';
 import { AppShell } from './components/layout/AppShell';
+import { CameraScannerModal } from './components/modals/CameraScannerModal';
 import { ItemDetailDrawer } from './components/modals/ItemDetailDrawer';
-import { ItemFormModal } from './components/modals/ItemFormModal';
+import {
+  ItemFormModal,
+  type PendingPhotoUpload,
+} from './components/modals/ItemFormModal';
+import { OfflineQueueDrawer } from './components/modals/OfflineQueueDrawer';
 import {
   TransactionModal,
+  type ReceiptAttachment,
   type TxModalMode,
 } from './components/modals/TransactionModal';
 import { PrintRoot } from './components/print/PrintRoot';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ConfirmModal } from './components/ui/Modal';
 import { ToastContainer, type ToastMessage } from './components/ui/Toast';
+import { AuthView } from './views/AuthView';
 import { DashboardView } from './views/DashboardView';
 import { InventoryView } from './views/InventoryView';
 import { LabelsPrintView } from './views/LabelsPrintView';
@@ -57,8 +56,17 @@ import { StockCardView } from './views/StockCardView';
 import { TransactionsView } from './views/TransactionsView';
 
 function StokCekApp() {
-  const [db, setDb] = useState<WarehouseDatabase>(() => loadDatabase());
+  const isOnline = useOnlineStatus();
   const { theme, toggleTheme } = useTheme();
+
+  // Auth & boot state
+  const [bootLoading, setBootLoading] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [db, setDb] = useState<WarehouseDatabase | null>(null);
+
+  // Navigation & UI state
   const [route, setRoute] = useState<AppRoute>('dashboard');
   const [globalSearch, setGlobalSearch] = useState('');
   const [inventoryStatusPreset, setInventoryStatusPreset] = useState<'all' | 'low' | 'out'>('all');
@@ -76,6 +84,15 @@ function StokCekApp() {
     posId?: string;
   }>({ open: false, mode: 'IN' });
 
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerTarget, setScannerTarget] = useState<'global' | 'tx'>('global');
+
+  const [outboxItems, setOutboxItems] = useState<SyncQueueItem[]>([]);
+  const [outboxOpen, setOutboxOpen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const syncingRef = useRef(false);
+
+  const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
   const [toggleActiveTarget, setToggleActiveTarget] = useState<InventoryItem | null>(null);
   const [printDoc, setPrintDoc] = useState<PrintDocument | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -89,20 +106,214 @@ function StokCekApp() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const commitDb = useCallback(
-    (next: WarehouseDatabase): string | null => {
-      try {
-        saveDatabase(next);
-        setDb(next);
-        return null;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gagal menyimpan ke penyimpanan lokal.';
-        pushToast('error', msg);
-        return msg;
+  const applyServerDb = useCallback(
+    (next: WarehouseDatabase, userIdOverride?: string) => {
+      setDb(next);
+      const uid = userIdOverride ?? currentUser?.id;
+      if (uid) {
+        void cacheWarehouseSnapshot(uid, next);
       }
     },
-    [pushToast]
+    [currentUser?.id]
   );
+
+  const refreshOutbox = useCallback(async () => {
+    const list = await getOutboxItems();
+    setOutboxItems(list);
+  }, []);
+
+  const loadAuthStatus = useCallback(async () => {
+    setBootLoading(true);
+    setBootError(null);
+    try {
+      const status = await api.authStatus();
+      setNeedsSetup(status.needsSetup);
+    } catch (err) {
+      setBootError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal terhubung ke server StokCek. Pastikan server aktif.'
+      );
+    } finally {
+      setBootLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAuthStatus();
+  }, [loadAuthStatus]);
+
+  const handleAuthenticated = useCallback(
+    async (user: AuthUser) => {
+      setCurrentUser(user);
+      setNeedsSetup(false);
+      await refreshOutbox();
+      try {
+        const res = await api.getState();
+        applyServerDb(res.db, user.id);
+      } catch (err) {
+        const cached = await loadCachedWarehouseSnapshot(user.id);
+        if (cached) {
+          setDb(cached);
+          pushToast('warning', 'Memuat snapshot offline terakhir dari perangkat.');
+        } else {
+          pushToast(
+            'error',
+            err instanceof Error ? err.message : 'Gagal memuat data gudang.'
+          );
+        }
+      }
+    },
+    [applyServerDb, pushToast, refreshOutbox]
+  );
+
+  const handleLogout = useCallback(async () => {
+    const prevUid = currentUser?.id;
+    try {
+      await api.logout();
+    } catch {
+      // Clear local memory even if server unreachable
+    }
+    if (prevUid) {
+      await clearUserCache(prevUid);
+    }
+    setCurrentUser(null);
+    setDb(null);
+    setSelectedItemId(null);
+    setItemFormOpen(false);
+    setTxModal({ open: false, mode: 'IN' });
+    setOutboxOpen(false);
+    setRoute('dashboard');
+    setGlobalSearch('');
+    setReadNotifIds(new Set());
+  }, [currentUser?.id]);
+
+  // Handle expired/revoked session token gracefully
+  const handleApiError = useCallback(
+    (err: unknown): string => {
+      if (err instanceof ApiError && err.status === 401) {
+        pushToast('warning', 'Sesi login Anda berakhir. Silakan masuk kembali.');
+        void handleLogout();
+        return 'Sesi berakhir.';
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast('error', msg);
+      return msg;
+    },
+    [handleLogout, pushToast]
+  );
+
+  // Flush offline outbox FIFO
+  const syncOutbox = useCallback(
+    async (silent = false) => {
+      if (!currentUser || syncingRef.current) return;
+      const queue = await getOutboxItems();
+      const pending = queue.filter((q) => q.status !== 'conflict');
+      if (pending.length === 0) {
+        setOutboxItems(queue);
+        return;
+      }
+
+      syncingRef.current = true;
+      setSyncing(true);
+      let syncedCount = 0;
+      let conflictCount = 0;
+      let latestDb: WarehouseDatabase | null = null;
+
+      try {
+        for (const entry of pending) {
+          const markSyncing: SyncQueueItem = { ...entry, status: 'syncing' };
+          await putOutboxItem(markSyncing);
+          setOutboxItems((prev) =>
+            prev.map((x) => (x.idempotencyKey === entry.idempotencyKey ? markSyncing : x))
+          );
+
+          try {
+            if (entry.kind === 'receive') {
+              const res = await api.receiveStock(entry.payload);
+              latestDb = res.db;
+              if (entry.receiptBlob && entry.receiptMime && res.txId) {
+                try {
+                  await api.uploadMedia('receipt', res.txId, entry.receiptBlob, entry.receiptMime);
+                  const refreshed = await api.getState();
+                  latestDb = refreshed.db;
+                } catch {
+                  // Transaction itself already synced safely
+                }
+              }
+            } else if (entry.kind === 'issue') {
+              const res = await api.issueStock(entry.payload);
+              latestDb = res.db;
+            } else if (entry.kind === 'transfer') {
+              const res = await api.transferStock(entry.payload);
+              latestDb = res.db;
+            } else {
+              const res = await api.toggleQuarantine(
+                entry.payload as {
+                  posId: string;
+                  target: 'active' | 'quarantine';
+                  reason: string;
+                }
+              );
+              latestDb = res.db;
+            }
+            await deleteOutboxItem(entry.idempotencyKey);
+            syncedCount++;
+          } catch (err) {
+            if (err instanceof ApiError && err.isNetwork) {
+              const backToPending: SyncQueueItem = {
+                ...entry,
+                status: 'pending',
+                errorMessage: 'Koneksi kembali terputus. Akan dicoba lagi saat online.',
+              };
+              await putOutboxItem(backToPending);
+              break;
+            }
+            if (err instanceof ApiError && err.status === 401) {
+              await putOutboxItem({ ...entry, status: 'pending' });
+              handleApiError(err);
+              return;
+            }
+            const conflictItem: SyncQueueItem = {
+              ...entry,
+              status: 'conflict',
+              errorMessage:
+                err instanceof Error ? err.message : 'Konflik validasi di server.',
+            };
+            await putOutboxItem(conflictItem);
+            conflictCount++;
+          }
+        }
+
+        if (latestDb) {
+          applyServerDb(latestDb);
+        }
+        await refreshOutbox();
+
+        if (!silent || syncedCount > 0 || conflictCount > 0) {
+          if (conflictCount > 0) {
+            pushToast(
+              'warning',
+              `${syncedCount} transaksi tersinkron, ${conflictCount} ditandai Perlu Tinjau.`
+            );
+          } else if (syncedCount > 0) {
+            pushToast('success', `${syncedCount} transaksi offline berhasil disinkronkan.`);
+          }
+        }
+      } finally {
+        syncingRef.current = false;
+        setSyncing(false);
+      }
+    },
+    [applyServerDb, currentUser, handleApiError, pushToast, refreshOutbox]
+  );
+
+  // Auto-sync when browser reconnects
+  useEffect(() => {
+    if (isOnline && currentUser && outboxItems.some((q) => q.status === 'pending')) {
+      void syncOutbox(true);
+    }
+  }, [isOnline, currentUser, outboxItems, syncOutbox]);
 
   // Trigger window.print cleanly once PrintRoot commits
   useEffect(() => {
@@ -119,216 +330,522 @@ function StokCekApp() {
     };
   }, [printDoc]);
 
-  const canEdit = canWrite(db.settings.activeRole);
+  const isAdmin = currentUser?.role === 'admin';
+  const canEdit = currentUser ? canWrite(currentUser.role) : false;
+
+  const effectiveSettings = useMemo<WarehouseSettings | null>(() => {
+    if (!db || !currentUser) return null;
+    return {
+      ...db.settings,
+      activeRole: currentUser.role,
+      activeOperatorName: currentUser.displayName,
+    };
+  }, [db, currentUser]);
 
   const selectedItem = useMemo(
-    () => db.items.find((i) => i.id === selectedItemId) ?? null,
-    [db.items, selectedItemId]
+    () => db?.items.find((i) => i.id === selectedItemId) ?? null,
+    [db?.items, selectedItemId]
   );
 
   const reorderAlertCount = useMemo(
     () =>
-      db.items.filter((i) => i.isActive && i.currentStock <= i.reorderPoint).length,
-    [db.items]
+      db ? db.items.filter((i) => i.isActive && i.currentStock <= i.reorderPoint).length : 0,
+    [db]
   );
 
   const activeOpnameCount = useMemo(
     () =>
-      db.stockCounts.filter(
-        (s) => s.status === 'in_progress' || s.status === 'draft'
-      ).length,
-    [db.stockCounts]
+      db
+        ? db.stockCounts.filter((s) => s.status === 'in_progress' || s.status === 'draft').length
+        : 0,
+    [db]
   );
 
-  const handleError = (err: unknown): string => {
-    const msg = err instanceof DomainError || err instanceof Error ? err.message : String(err);
-    pushToast('error', msg);
-    return msg;
-  };
+  const conflictCount = useMemo(
+    () => outboxItems.filter((q) => q.status === 'conflict').length,
+    [outboxItems]
+  );
 
-  const handleRoleChange = (role: UserRole) => {
-    try {
-      const next = updateSettingsOp(db, { activeRole: role });
-      commitDb(next);
-      pushToast('info', `Peran aktif diubah menjadi ${role.toUpperCase()}.`);
-    } catch (err) {
-      handleError(err);
-    }
-  };
+  const notifications = useMemo<AppNotification[]>(() => {
+    if (!db) return [];
+    const list: AppNotification[] = [];
+    const today = getTodayWIB();
+    const nowIso = new Date().toISOString();
 
-  const handleUpdateSettings = (patch: Partial<WarehouseSettings>): string | null => {
-    try {
-      const next = updateSettingsOp(db, patch);
-      const err = commitDb(next);
-      if (!err) pushToast('success', 'Pengaturan berhasil disimpan.');
-      return err;
-    } catch (err) {
-      return handleError(err);
-    }
-  };
-
-  const handleSaveItem = (payload: UpsertItemPayload): string | null => {
-    try {
-      const { db: next, item } = upsertItemOp(db, payload);
-      const err = commitDb(next);
-      if (!err) {
-        pushToast(
-          'success',
-          payload.id ? `Barang ${item.sku} diperbarui.` : `Barang ${item.sku} ditambahkan.`
-        );
+    for (const q of outboxItems) {
+      if (q.status === 'conflict') {
+        list.push({
+          id: `sync-conflict:${q.idempotencyKey}`,
+          severity: 'critical',
+          kind: 'sync_conflict',
+          title: 'Sinkronisasi Perlu Tinjau',
+          message: `${q.label} — ${q.errorMessage || 'Periksa stok di server.'}`,
+          createdAt: q.createdAt,
+        });
       }
-      return err;
-    } catch (err) {
-      return handleError(err);
+    }
+
+    for (const it of db.items) {
+      if (!it.isActive) continue;
+      if (it.currentStock <= 0) {
+        list.push({
+          id: `out:${it.id}`,
+          severity: 'critical',
+          kind: 'out_of_stock',
+          title: `Stok Habis · ${it.sku}`,
+          message: `${it.name} berada pada saldo 0 ${it.unit}.`,
+          itemId: it.id,
+          createdAt: it.updatedAt || nowIso,
+        });
+      } else if (it.currentStock <= it.reorderPoint) {
+        list.push({
+          id: `low:${it.id}`,
+          severity: 'warning',
+          kind: 'low_stock',
+          title: `Di Bawah ROP · ${it.sku}`,
+          message: `${it.name} tersisa ${formatQty(it.currentStock, it.unit)} (ROP ${formatQty(it.reorderPoint)}).`,
+          itemId: it.id,
+          createdAt: it.updatedAt || nowIso,
+        });
+      }
+    }
+
+    const itemMap = new Map(db.items.map((i) => [i.id, i]));
+    for (const b of db.batches) {
+      if (b.status !== 'active' || b.quantity <= 0 || !b.expiryDate) continue;
+      const exp = classifyExpiry(
+        b.expiryDate,
+        db.settings.expiryWarnDays,
+        db.settings.expiryCautionDays,
+        today
+      );
+      const it = itemMap.get(b.itemId);
+      if (!it) continue;
+      if (exp.status === 'expired') {
+        list.push({
+          id: `exp:${b.id}`,
+          severity: 'critical',
+          kind: 'expired',
+          title: `Batch Kedaluwarsa · ${b.lotNumber}`,
+          message: `${it.sku} (${it.name}) melewati tanggal ${b.expiryDate}.`,
+          itemId: it.id,
+          createdAt: b.updatedAt || nowIso,
+        });
+      } else if (exp.status === 'critical') {
+        list.push({
+          id: `expsoon:${b.id}`,
+          severity: 'warning',
+          kind: 'expiring_soon',
+          title: `Segera Kedaluwarsa · ${b.lotNumber}`,
+          message: `${it.sku} kedaluwarsa dalam ${exp.daysLeft ?? 0} hari (${b.expiryDate}).`,
+          itemId: it.id,
+          createdAt: b.updatedAt || nowIso,
+        });
+      }
+    }
+
+    return list.slice(0, 40);
+  }, [db, outboxItems]);
+
+  const handleSelectNotification = (notif: AppNotification) => {
+    setReadNotifIds((prev) => new Set(prev).add(notif.id));
+    if (notif.kind === 'sync_conflict') {
+      setOutboxOpen(true);
+    } else if (notif.itemId) {
+      setSelectedItemId(notif.itemId);
+    } else if (notif.route) {
+      setRoute(notif.route);
     }
   };
 
-  const handleReceive = (payload: Parameters<typeof receiveStockOp>[1]): string | null => {
+  // --- Camera Scan Handler ---
+  const handleBarcodeDetected = (rawCode: string) => {
+    setScannerOpen(false);
+    const code = rawCode.trim().toUpperCase();
+    if (!code || !db) return;
+
+    const matchedItem = db.items.find((i) => i.sku.toUpperCase() === code);
+    if (matchedItem) {
+      if (scannerTarget === 'tx' && txModal.open) {
+        setTxModal((prev) => ({ ...prev, itemId: matchedItem.id }));
+        pushToast('success', `Barang dipilih: ${matchedItem.sku} — ${matchedItem.name}`);
+      } else {
+        setSelectedItemId(matchedItem.id);
+        pushToast('success', `Ditemukan: ${matchedItem.sku} — ${matchedItem.name}`);
+      }
+      return;
+    }
+
+    const matchedLoc = db.locations.find((l) => l.code.toUpperCase() === code);
+    if (matchedLoc) {
+      setGlobalSearch(matchedLoc.code);
+      setRoute('inventory');
+      pushToast('info', `Menampilkan barang di lokasi rak ${matchedLoc.code}.`);
+      return;
+    }
+
+    setGlobalSearch(code);
+    setRoute('inventory');
+    pushToast('info', `Mencari kode "${code}" di inventaris.`);
+  };
+
+  // --- Server API Mutation Handlers ---
+  const handleUpdateSettings = async (
+    patch: Partial<WarehouseSettings>
+  ): Promise<string | null> => {
     try {
-      const { db: next, duplicate } = receiveStockOp(db, payload);
-      if (duplicate) {
+      const res = await api.updateSettings(patch);
+      applyServerDb(res.db);
+      pushToast('success', 'Pengaturan berhasil disimpan.');
+      return null;
+    } catch (err) {
+      return handleApiError(err);
+    }
+  };
+
+  const handleSaveItem = async (
+    payload: UpsertItemPayload,
+    pendingPhoto?: PendingPhotoUpload | null
+  ): Promise<string | null> => {
+    try {
+      const res = await api.saveItem(payload as unknown as Record<string, unknown>);
+      applyServerDb(res.db);
+
+      if (pendingPhoto && res.itemId) {
+        try {
+          await api.uploadMedia(
+            'item',
+            res.itemId,
+            pendingPhoto.blob,
+            pendingPhoto.mimeType
+          );
+          const refreshed = await api.getState();
+          applyServerDb(refreshed.db);
+        } catch (photoErr) {
+          pushToast(
+            'warning',
+            `Barang tersimpan, tetapi foto gagal diunggah: ${
+              photoErr instanceof Error ? photoErr.message : 'coba unggah ulang dari detail barang'
+            }.`
+          );
+        }
+      }
+
+      pushToast(
+        'success',
+        payload.id ? `Barang ${res.sku} diperbarui.` : `Barang ${res.sku} ditambahkan.`
+      );
+      return null;
+    } catch (err) {
+      return handleApiError(err);
+    }
+  };
+
+  const handleUploadItemPhoto = async (itemId: string, file: File) => {
+    try {
+      const compressed = await compressImageFile(file, 'item');
+      await api.uploadMedia('item', itemId, compressed.blob, compressed.mimeType);
+      const refreshed = await api.getState();
+      applyServerDb(refreshed.db);
+      pushToast('success', `Foto barang diperbarui (${Math.round(compressed.sizeBytes / 1024)} KB).`);
+    } catch (err) {
+      handleApiError(err);
+    }
+  };
+
+  const handleDeleteItemPhoto = async (mediaId: string) => {
+    try {
+      await api.deleteMedia(mediaId);
+      const refreshed = await api.getState();
+      applyServerDb(refreshed.db);
+      pushToast('info', 'Foto barang dihapus.');
+    } catch (err) {
+      handleApiError(err);
+    }
+  };
+
+  const enqueueOffline = async (
+    kind: SyncQueueItem['kind'],
+    idempotencyKey: string,
+    label: string,
+    payload: Record<string, unknown>,
+    receiptPhoto?: ReceiptAttachment | null
+  ) => {
+    const item: SyncQueueItem = {
+      idempotencyKey,
+      kind,
+      label,
+      payload,
+      receiptBlob: receiptPhoto?.blob,
+      receiptMime: receiptPhoto?.mimeType,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    await putOutboxItem(item);
+    await refreshOutbox();
+    pushToast(
+      'warning',
+      `Sedang offline — ${label} disimpan ke antrean sinkronisasi lokal.`
+    );
+  };
+
+  const handleReceive = async (
+    payload: {
+      idempotencyKey: string;
+      itemId: string;
+      qty: number;
+      locationCode: string;
+      lotNumber: string;
+      manufactureDate: string | null;
+      expiryDate: string | null;
+      supplierRef: string;
+      counterparty: string;
+      prId?: string;
+      notes: string;
+    },
+    receiptPhoto?: ReceiptAttachment | null
+  ): Promise<string | null> => {
+    const sku = db?.items.find((i) => i.id === payload.itemId)?.sku ?? 'ITEM';
+    if (!isOnline) {
+      await enqueueOffline(
+        'receive',
+        payload.idempotencyKey,
+        `IN ${sku} (+${payload.qty})`,
+        payload,
+        receiptPhoto
+      );
+      return null;
+    }
+
+    try {
+      const res = await api.receiveStock(payload);
+      if (res.duplicate) {
         pushToast('warning', 'Transaksi sudah pernah tercatat (dicegah idempotency).');
         return null;
       }
-      const err = commitDb(next);
-      if (!err) pushToast('success', 'Barang masuk berhasil dicatat.');
-      return err;
+      applyServerDb(res.db);
+      if (receiptPhoto && res.txId) {
+        try {
+          await api.uploadMedia(
+            'receipt',
+            res.txId,
+            receiptPhoto.blob,
+            receiptPhoto.mimeType
+          );
+          const refreshed = await api.getState();
+          applyServerDb(refreshed.db);
+        } catch {
+          pushToast('warning', 'Barang masuk tercatat, namun foto surat jalan gagal diunggah.');
+        }
+      }
+      pushToast('success', 'Barang masuk berhasil dicatat.');
+      return null;
     } catch (err) {
-      return handleError(err);
+      if (err instanceof ApiError && err.isNetwork) {
+        await enqueueOffline(
+          'receive',
+          payload.idempotencyKey,
+          `IN ${sku} (+${payload.qty})`,
+          payload,
+          receiptPhoto
+        );
+        return null;
+      }
+      return handleApiError(err);
     }
   };
 
-  const handleIssue = (payload: Parameters<typeof issueStockOp>[1]): string | null => {
+  const handleIssue = async (payload: {
+    idempotencyKey: string;
+    itemId: string;
+    qty: number;
+    mode: 'normal_fefo' | 'quarantine_scrap';
+    specificPosId?: string;
+    referenceDoc: string;
+    counterparty: string;
+    reason: string;
+    notes: string;
+  }): Promise<string | null> => {
+    const sku = db?.items.find((i) => i.id === payload.itemId)?.sku ?? 'ITEM';
+    if (!isOnline) {
+      await enqueueOffline(
+        'issue',
+        payload.idempotencyKey,
+        `OUT ${sku} (−${payload.qty})`,
+        payload
+      );
+      return null;
+    }
+
     try {
-      const { db: next, txs, duplicate } = issueStockOp(db, payload);
-      if (duplicate) {
+      const res = await api.issueStock(payload);
+      if (res.duplicate) {
         pushToast('warning', 'Transaksi sudah pernah tercatat (dicegah idempotency).');
         return null;
       }
-      const err = commitDb(next);
-      if (!err) {
-        pushToast(
-          'success',
-          txs.length > 1
-            ? `Barang keluar dicatat (auto-split FEFO ke ${txs.length} batch).`
-            : 'Barang keluar berhasil dicatat.'
+      applyServerDb(res.db);
+      pushToast(
+        'success',
+        res.count > 1
+          ? `Barang keluar dicatat (auto-split FEFO ke ${res.count} batch).`
+          : 'Barang keluar berhasil dicatat.'
+      );
+      return null;
+    } catch (err) {
+      if (err instanceof ApiError && err.isNetwork) {
+        await enqueueOffline(
+          'issue',
+          payload.idempotencyKey,
+          `OUT ${sku} (−${payload.qty})`,
+          payload
         );
+        return null;
       }
-      return err;
-    } catch (err) {
-      return handleError(err);
+      return handleApiError(err);
     }
   };
 
-  const handleTransfer = (payload: Parameters<typeof transferStockOp>[1]): string | null => {
+  const handleTransfer = async (payload: {
+    idempotencyKey: string;
+    posId: string;
+    toLocationCode: string;
+    qty: number;
+    referenceDoc: string;
+    notes: string;
+  }): Promise<string | null> => {
+    if (!isOnline) {
+      await enqueueOffline(
+        'transfer',
+        payload.idempotencyKey,
+        `TRANSFER → ${payload.toLocationCode} (${payload.qty})`,
+        payload
+      );
+      return null;
+    }
+
     try {
-      const { db: next } = transferStockOp(db, payload);
-      const err = commitDb(next);
-      if (!err) pushToast('success', 'Transfer antar lokasi bin berhasil.');
-      return err;
+      const res = await api.transferStock(payload);
+      applyServerDb(res.db);
+      pushToast('success', 'Transfer antar lokasi bin berhasil.');
+      return null;
     } catch (err) {
-      return handleError(err);
+      if (err instanceof ApiError && err.isNetwork) {
+        await enqueueOffline(
+          'transfer',
+          payload.idempotencyKey,
+          `TRANSFER → ${payload.toLocationCode} (${payload.qty})`,
+          payload
+        );
+        return null;
+      }
+      return handleApiError(err);
     }
   };
 
-  const handleToggleQuarantine = (
+  const handleToggleQuarantine = async (
     posId: string,
     target: 'active' | 'quarantine',
     reason: string
-  ): string | null => {
+  ): Promise<string | null> => {
     try {
-      const next = toggleQuarantineOp(db, posId, target, reason);
-      const err = commitDb(next);
-      if (!err) {
-        pushToast(
-          'success',
-          target === 'quarantine'
-            ? 'Batch dipindahkan ke status Karantina.'
-            : 'Batch dikembalikan ke status Aktif.'
-        );
-      }
-      return err;
+      const res = await api.toggleQuarantine({ posId, target, reason });
+      applyServerDb(res.db);
+      pushToast(
+        'success',
+        target === 'quarantine'
+          ? 'Batch dipindahkan ke status Karantina.'
+          : 'Batch dikembalikan ke status Aktif.'
+      );
+      return null;
     } catch (err) {
-      return handleError(err);
+      return handleApiError(err);
     }
   };
 
-  const handleCreateSession = (payload: Parameters<typeof createStockCountOp>[1]) => {
+  const handleCreateSession = async (payload: {
+    title: string;
+    scopeType: 'all' | 'zone' | 'category' | 'critical';
+    scopeValue: string;
+  }) => {
     try {
-      const { db: next, session } = createStockCountOp(db, payload);
-      const err = commitDb(next);
-      if (!err) pushToast('success', `Sesi opname ${session.code} dibuat.`);
-      return { error: err, sessionId: session.id };
+      const res = await api.createOpname(payload);
+      applyServerDb(res.db);
+      pushToast('success', `Sesi opname ${res.sessionCode} dibuat.`);
+      return { error: null, sessionId: res.sessionId };
     } catch (err) {
-      return { error: handleError(err) };
+      return { error: handleApiError(err) };
     }
   };
 
-  const handleUpdateOpnameEntry = (
+  const handleUpdateOpnameEntry = async (
     sessionId: string,
     entryId: string,
     physicalQty: number | null,
     reason: string
-  ): string | null => {
+  ): Promise<string | null> => {
     try {
-      const next = updateStockCountEntryOp(db, sessionId, entryId, physicalQty, reason);
-      return commitDb(next);
+      const res = await api.updateOpnameEntry(sessionId, entryId, physicalQty, reason);
+      applyServerDb(res.db);
+      return null;
     } catch (err) {
-      return handleError(err);
+      return handleApiError(err);
     }
   };
 
-  const handlePostSession = (sessionId: string): string | null => {
+  const handlePostSession = async (sessionId: string): Promise<string | null> => {
     try {
-      const { db: next, adjustedCount, conflictCount } = postStockCountOp(db, sessionId);
-      const err = commitDb(next);
-      if (!err) {
-        pushToast(
-          conflictCount > 0 ? 'warning' : 'success',
-          conflictCount > 0
-            ? `Opname diposting (${adjustedCount} penyesuaian, ${conflictCount} konflik live terdeteksi & disesuaikan).`
-            : `Opname selesai & dikunci (${adjustedCount} penyesuaian).`
-        );
-      }
-      return err;
+      const res = await api.postOpname(sessionId);
+      applyServerDb(res.db);
+      pushToast(
+        res.conflictCount > 0 ? 'warning' : 'success',
+        res.conflictCount > 0
+          ? `Opname diposting (${res.adjustedCount} penyesuaian, ${res.conflictCount} konflik live terdeteksi & disesuaikan).`
+          : `Opname selesai & dikunci (${res.adjustedCount} penyesuaian).`
+      );
+      return null;
     } catch (err) {
-      return handleError(err);
+      return handleApiError(err);
     }
   };
 
-  const handleCancelSession = (sessionId: string): string | null => {
+  const handleCancelSession = async (sessionId: string): Promise<string | null> => {
     try {
-      const next = cancelStockCountOp(db, sessionId);
-      const err = commitDb(next);
-      if (!err) pushToast('info', 'Sesi opname dibatalkan.');
-      return err;
+      const res = await api.cancelOpname(sessionId);
+      applyServerDb(res.db);
+      pushToast('info', 'Sesi opname dibatalkan.');
+      return null;
     } catch (err) {
-      return handleError(err);
+      return handleApiError(err);
     }
   };
 
-  const handleCreatePR = (payload: Parameters<typeof createPurchaseRequestOp>[1]): string | null => {
+  const handleCreatePR = async (payload: {
+    itemId: string;
+    requestedQty: number;
+    notes: string;
+    supplierName?: string;
+  }): Promise<string | null> => {
     try {
-      const { db: next, pr } = createPurchaseRequestOp(db, payload);
-      const err = commitDb(next);
-      if (!err) pushToast('success', `Draft PR ${pr.prNumber} berhasil dibuat.`);
-      return err;
+      const res = await api.createPR(payload);
+      applyServerDb(res.db);
+      pushToast('success', `Draft PR ${res.prNumber} berhasil dibuat.`);
+      return null;
     } catch (err) {
-      return handleError(err);
+      return handleApiError(err);
     }
   };
 
-  const handleUpdatePRStatus = (
+  const handleUpdatePRStatus = async (
     prId: string,
     nextStatus: PurchaseRequestStatus
-  ): string | null => {
+  ): Promise<string | null> => {
     try {
-      const next = updatePRStatusOp(db, prId, nextStatus);
-      const err = commitDb(next);
-      if (!err) pushToast('success', 'Status PR berhasil diperbarui.');
-      return err;
+      const res = await api.updatePRStatus(prId, nextStatus);
+      applyServerDb(res.db);
+      pushToast('success', 'Status PR berhasil diperbarui.');
+      return null;
     } catch (err) {
-      return handleError(err);
+      return handleApiError(err);
     }
   };
 
@@ -341,59 +858,71 @@ function StokCekApp() {
     });
   };
 
-  const handleSaveLocation = (
-    loc: Omit<WarehouseLocation, 'code'> & { code: string }
-  ): string | null => {
+  const handleSaveLocation = async (
+    loc: Omit<WarehouseLocation, 'code'> & { code: string; originalCode?: string }
+  ): Promise<string | null> => {
     try {
-      const next = upsertLocationOp(db, loc);
-      const err = commitDb(next);
-      if (!err) pushToast('success', `Lokasi ${loc.code.toUpperCase()} disimpan.`);
-      return err;
+      const res = await api.saveLocation(loc);
+      applyServerDb(res.db);
+      pushToast(
+        'success',
+        loc.originalCode
+          ? `Lokasi ${loc.code.toUpperCase()} diperbarui.`
+          : `Lokasi ${loc.code.toUpperCase()} disimpan.`
+      );
+      return null;
     } catch (err) {
-      return handleError(err);
+      return handleApiError(err);
     }
   };
 
-  const handleDeleteLocation = (code: string): string | null => {
+  const handleDeleteLocation = async (code: string): Promise<string | null> => {
     try {
-      const next = deleteLocationOp(db, code);
-      const err = commitDb(next);
-      if (!err) pushToast('info', `Lokasi ${code} dihapus.`);
-      return err;
+      const res = await api.deleteLocation(code);
+      applyServerDb(res.db);
+      pushToast('info', `Lokasi ${code} dihapus.`);
+      return null;
     } catch (err) {
-      return handleError(err);
+      return handleApiError(err);
     }
   };
 
-  const handleExportJSON = () => {
-    const json = exportDatabaseJSON(db);
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `stokcek-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    pushToast('success', 'Backup JSON berhasil diunduh.');
-  };
-
-  const handleImportJSON = (raw: string): string | null => {
+  const handleExportJSON = async () => {
     try {
-      const imported = importDatabaseJSON(raw);
-      const err = commitDb(imported);
-      if (!err) pushToast('success', 'Backup JSON berhasil dipulihkan.');
-      return err;
+      const json = await api.exportBackup();
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `stokcek-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      pushToast('success', 'Backup JSON database berhasil diunduh.');
     } catch (err) {
-      return handleError(err);
+      handleApiError(err);
     }
   };
 
-  const handleResetSeed = () => {
-    const seed = createSeedDatabase();
-    const err = commitDb(seed);
-    if (!err) {
+  const handleImportJSON = async (raw: string): Promise<string | null> => {
+    try {
+      const res = await api.importBackup(raw);
+      applyServerDb(res.db);
+      setSelectedItemId(null);
+      pushToast('success', 'Backup JSON berhasil dipulihkan.');
+      return null;
+    } catch (err) {
+      return handleApiError(err);
+    }
+  };
+
+  const handleResetSeed = async () => {
+    try {
+      const res = await api.resetSeed();
+      applyServerDb(res.db);
       setSelectedItemId(null);
       pushToast('success', 'Database direset ke data contoh PT Rayard Deli Indonesia.');
+    } catch (err) {
+      handleApiError(err);
     }
   };
 
@@ -409,6 +938,54 @@ function StokCekApp() {
     setRoute('labels');
   };
 
+  // --- Boot & Auth Screens ---
+  if (bootLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] text-sm text-[var(--color-text-secondary)]">
+        Menghubungkan ke server StokCek...
+      </div>
+    );
+  }
+
+  if (bootError) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4">
+        <div className="max-w-md w-full rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 text-center space-y-4">
+          <h1 className="text-lg font-bold text-[var(--color-text-primary)]">
+            Tidak Dapat Terhubung ke Server
+          </h1>
+          <p className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
+            {bootError}
+          </p>
+          <button
+            type="button"
+            onClick={() => void loadAuthStatus()}
+            className="min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
+          >
+            Coba Lagi
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return (
+      <>
+        <AuthView needsSetup={needsSetup} onAuthenticated={(u) => void handleAuthenticated(u)} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  if (!db || !effectiveSettings) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] text-sm text-[var(--color-text-secondary)]">
+        Memuat data inventaris gudang...
+      </div>
+    );
+  }
+
   return (
     <>
       <AppShell
@@ -417,15 +994,26 @@ function StokCekApp() {
           if (nextRoute !== 'inventory') setInventoryStatusPreset('all');
           setRoute(nextRoute);
         }}
-        companyName={db.settings.companyName}
-        activeRole={db.settings.activeRole}
-        operatorName={db.settings.activeOperatorName}
-        onRoleChange={handleRoleChange}
+        companyName={effectiveSettings.companyName}
+        currentUser={currentUser}
+        onLogout={() => void handleLogout()}
         theme={theme}
         onToggleTheme={toggleTheme}
         globalSearch={globalSearch}
         onGlobalSearchChange={setGlobalSearch}
         onSubmitGlobalSearch={() => setRoute('inventory')}
+        onOpenScanner={() => {
+          setScannerTarget('global');
+          setScannerOpen(true);
+        }}
+        isOnline={isOnline}
+        outboxCount={outboxItems.length}
+        conflictCount={conflictCount}
+        onOpenOfflineQueue={() => setOutboxOpen(true)}
+        notifications={notifications}
+        readNotifIds={readNotifIds}
+        onMarkAllNotifRead={() => setReadNotifIds(new Set(notifications.map((n) => n.id)))}
+        onSelectNotification={handleSelectNotification}
         reorderAlertCount={reorderAlertCount}
         activeOpnameCount={activeOpnameCount}
       >
@@ -435,8 +1023,8 @@ function StokCekApp() {
             batches={db.batches}
             transactions={db.transactions}
             purchaseRequests={db.purchaseRequests}
-            warnDays={db.settings.expiryWarnDays}
-            cautionDays={db.settings.expiryCautionDays}
+            warnDays={effectiveSettings.expiryWarnDays}
+            cautionDays={effectiveSettings.expiryCautionDays}
             canEdit={canEdit}
             onNavigate={setRoute}
             onOpenTx={(mode, itemId) => setTxModal({ open: true, mode, itemId })}
@@ -457,8 +1045,8 @@ function StokCekApp() {
             searchQuery={globalSearch}
             onSearchChange={setGlobalSearch}
             initialStatusFilter={inventoryStatusPreset}
-            warnDays={db.settings.expiryWarnDays}
-            cautionDays={db.settings.expiryCautionDays}
+            warnDays={effectiveSettings.expiryWarnDays}
+            cautionDays={effectiveSettings.expiryCautionDays}
             canEdit={canEdit}
             onAddItem={() => {
               setEditingItem(null);
@@ -466,6 +1054,10 @@ function StokCekApp() {
             }}
             onSelectItem={setSelectedItemId}
             onOpenTx={(mode, itemId) => setTxModal({ open: true, mode, itemId })}
+            onOpenScanner={() => {
+              setScannerTarget('global');
+              setScannerOpen(true);
+            }}
           />
         )}
 
@@ -496,6 +1088,7 @@ function StokCekApp() {
             items={db.items}
             purchaseRequests={db.purchaseRequests}
             canEdit={canEdit}
+            isAdmin={Boolean(isAdmin)}
             onCreatePR={handleCreatePR}
             onUpdatePRStatus={handleUpdatePRStatus}
             onReceiveFromPR={handleReceiveFromPR}
@@ -509,7 +1102,7 @@ function StokCekApp() {
             items={db.items}
             batches={db.batches}
             transactions={db.transactions}
-            companyName={db.settings.companyName}
+            companyName={effectiveSettings.companyName}
             initialItemId={stockCardItemId}
             onPrint={(itemId, startDate, endDate) =>
               setPrintDoc({ kind: 'stock-card', itemId, startDate, endDate })
@@ -522,18 +1115,25 @@ function StokCekApp() {
             key={labelsItemId ?? 'default'}
             items={db.items}
             locations={db.locations}
-            companyName={db.settings.companyName}
+            companyName={effectiveSettings.companyName}
             initialItemId={labelsItemId}
             onPrintLabels={(itemIds, format, copies) =>
               setPrintDoc({ kind: 'labels', itemIds, format, copies })
+            }
+            onPrintRackLabels={(locationCodes, format, copies) =>
+              setPrintDoc({ kind: 'rack-labels', locationCodes, format, copies })
             }
           />
         )}
 
         {route === 'settings' && (
           <SettingsView
-            settings={db.settings}
+            currentUser={currentUser}
+            settings={effectiveSettings}
             locations={db.locations}
+            outboxCount={outboxItems.length}
+            onOpenOfflineQueue={() => setOutboxOpen(true)}
+            onNotify={pushToast}
             onUpdateSettings={handleUpdateSettings}
             onSaveLocation={handleSaveLocation}
             onDeleteLocation={handleDeleteLocation}
@@ -547,9 +1147,10 @@ function StokCekApp() {
       <ItemDetailDrawer
         item={selectedItem}
         batches={db.batches}
-        warnDays={db.settings.expiryWarnDays}
-        cautionDays={db.settings.expiryCautionDays}
+        warnDays={effectiveSettings.expiryWarnDays}
+        cautionDays={effectiveSettings.expiryCautionDays}
         canEdit={canEdit}
+        isAdmin={Boolean(isAdmin)}
         onClose={() => setSelectedItemId(null)}
         onEditItem={(it) => {
           setEditingItem(it);
@@ -558,6 +1159,8 @@ function StokCekApp() {
         onOpenTx={(mode, itemId, posId) => setTxModal({ open: true, mode, itemId, posId })}
         onOpenStockCard={openStockCardFor}
         onOpenLabels={openLabelsFor}
+        onUploadItemPhoto={handleUploadItemPhoto}
+        onDeleteItemPhoto={handleDeleteItemPhoto}
         onToggleQuarantine={handleToggleQuarantine}
         onToggleActive={(it) => setToggleActiveTarget(it)}
       />
@@ -567,6 +1170,7 @@ function StokCekApp() {
         onClose={() => setItemFormOpen(false)}
         editingItem={editingItem}
         locations={db.locations}
+        isAdmin={Boolean(isAdmin)}
         onSave={handleSaveItem}
       />
 
@@ -581,34 +1185,54 @@ function StokCekApp() {
         batches={db.batches}
         locations={db.locations}
         purchaseRequests={db.purchaseRequests}
-        defaultDepartment={db.settings.activeDepartment}
+        defaultDepartment={effectiveSettings.activeDepartment}
+        isOnline={isOnline}
+        onOpenScanner={() => {
+          setScannerTarget('tx');
+          setScannerOpen(true);
+        }}
         onReceive={handleReceive}
         onIssue={handleIssue}
         onTransfer={handleTransfer}
       />
 
+      <CameraScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onDetected={handleBarcodeDetected}
+      />
+
+      <OfflineQueueDrawer
+        open={outboxOpen}
+        onClose={() => setOutboxOpen(false)}
+        items={outboxItems}
+        syncing={syncing}
+        isOnline={isOnline}
+        onSyncNow={() => void syncOutbox(false)}
+        onRemoveItem={(key) => {
+          void deleteOutboxItem(key).then(() => refreshOutbox());
+        }}
+      />
+
       <ConfirmModal
         open={Boolean(toggleActiveTarget)}
         onClose={() => setToggleActiveTarget(null)}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!toggleActiveTarget) return;
           try {
-            const next = setItemActiveOp(
-              db,
+            const res = await api.setItemActive(
               toggleActiveTarget.id,
               !toggleActiveTarget.isActive
             );
-            const err = commitDb(next);
-            if (!err) {
-              pushToast(
-                'info',
-                toggleActiveTarget.isActive
-                  ? `${toggleActiveTarget.sku} dinonaktifkan.`
-                  : `${toggleActiveTarget.sku} diaktifkan kembali.`
-              );
-            }
+            applyServerDb(res.db);
+            pushToast(
+              'info',
+              toggleActiveTarget.isActive
+                ? `${toggleActiveTarget.sku} dinonaktifkan.`
+                : `${toggleActiveTarget.sku} diaktifkan kembali.`
+            );
           } catch (err) {
-            handleError(err);
+            handleApiError(err);
           }
         }}
         title={
@@ -625,9 +1249,10 @@ function StokCekApp() {
 
       <PrintRoot
         doc={printDoc}
-        settings={db.settings}
+        settings={effectiveSettings}
         items={db.items}
         batches={db.batches}
+        locations={db.locations}
         transactions={db.transactions}
         purchaseRequests={db.purchaseRequests}
       />

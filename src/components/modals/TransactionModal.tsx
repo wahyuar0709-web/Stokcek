@@ -1,5 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, Ban, ShieldAlert } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Ban,
+  Camera,
+  Paperclip,
+  ShieldAlert,
+  Trash2,
+  WifiOff,
+} from 'lucide-react';
 import { addDaysISO, formatDateID, getTodayWIB } from '../../domain/dates';
 import { allocateFEFO, isPositionExpired, sortPositionsFEFO } from '../../domain/fefo';
 import { formatQty, subQty } from '../../domain/qty';
@@ -10,9 +19,16 @@ import type {
   StockBatch,
   WarehouseLocation,
 } from '../../types/inventory';
+import { compressImageFile } from '../../utils/imageCompress';
 import { Modal } from '../ui/Modal';
 
 export type TxModalMode = 'IN' | 'OUT' | 'TRANSFER';
+
+export interface ReceiptAttachment {
+  blob: Blob;
+  mimeType: 'image/webp' | 'image/jpeg';
+  sizeBytes: number;
+}
 
 interface TransactionModalProps {
   open: boolean;
@@ -26,19 +42,24 @@ interface TransactionModalProps {
   locations: WarehouseLocation[];
   purchaseRequests: PurchaseRequest[];
   defaultDepartment: string;
-  onReceive: (payload: {
-    idempotencyKey: string;
-    itemId: string;
-    qty: number;
-    locationCode: string;
-    lotNumber: string;
-    manufactureDate: string | null;
-    expiryDate: string | null;
-    supplierRef: string;
-    counterparty: string;
-    prId?: string;
-    notes: string;
-  }) => string | null;
+  isOnline?: boolean;
+  onOpenScanner?: () => void;
+  onReceive: (
+    payload: {
+      idempotencyKey: string;
+      itemId: string;
+      qty: number;
+      locationCode: string;
+      lotNumber: string;
+      manufactureDate: string | null;
+      expiryDate: string | null;
+      supplierRef: string;
+      counterparty: string;
+      prId?: string;
+      notes: string;
+    },
+    receiptPhoto?: ReceiptAttachment | null
+  ) => string | null | Promise<string | null>;
   onIssue: (payload: {
     idempotencyKey: string;
     itemId: string;
@@ -49,7 +70,7 @@ interface TransactionModalProps {
     counterparty: string;
     reason: string;
     notes: string;
-  }) => string | null;
+  }) => string | null | Promise<string | null>;
   onTransfer: (payload: {
     idempotencyKey: string;
     posId: string;
@@ -57,7 +78,7 @@ interface TransactionModalProps {
     qty: number;
     referenceDoc: string;
     notes: string;
-  }) => string | null;
+  }) => string | null | Promise<string | null>;
 }
 
 export const TransactionModal: React.FC<TransactionModalProps> = ({
@@ -72,6 +93,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   locations,
   purchaseRequests,
   defaultDepartment,
+  isOnline = true,
+  onOpenScanner,
   onReceive,
   onIssue,
   onTransfer,
@@ -93,13 +116,33 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState('');
+  const [receiptPhoto, setReceiptPhoto] = useState<ReceiptAttachment | null>(null);
+  const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
+  const [compressing, setCompressing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const receiptInputRef = useRef<HTMLInputElement>(null);
 
   const today = getTodayWIB();
+  const prevOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    return () => {
+      if (receiptPreview) URL.revokeObjectURL(receiptPreview);
+    };
+  }, [receiptPreview]);
+
+  useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
+
     setError(null);
+    setReceiptPhoto(null);
+    setReceiptPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     setIdempotencyKey(generateIdempotencyKey('TX'));
     setMode(initialMode);
 
@@ -123,8 +166,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setPrId(initialPrId ?? '');
     setOutSubMode('normal_fefo');
     setPosId(initialPosId ?? '');
+    const initialSrcLoc =
+      batches.find((b) => b.id === initialPosId)?.locationCode ??
+      chosenItem?.defaultLocationCode;
     setToLocationCode(
-      locations.find((l) => l.code !== chosenItem?.defaultLocationCode)?.code ?? ''
+      locations.find((l) => l.code !== initialSrcLoc)?.code ?? ''
     );
     setReason('');
     setNotes('');
@@ -147,6 +193,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     initialPrId,
     initialPosId,
     activeItems,
+    batches,
     locations,
     purchaseRequests,
     defaultDepartment,
@@ -195,6 +242,28 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     [itemPositions, posId]
   );
 
+  useEffect(() => {
+    if (mode !== 'TRANSFER' || !selectedTransferPos) return;
+    if (!toLocationCode || toLocationCode === selectedTransferPos.locationCode) {
+      const alt = locations.find((l) => l.code !== selectedTransferPos.locationCode);
+      setToLocationCode(alt?.code ?? '');
+    }
+  }, [mode, selectedTransferPos, toLocationCode, locations]);
+
+  const linkedPr = useMemo(
+    () => (prId ? eligiblePrs.find((p) => p.id === prId) ?? null : null),
+    [prId, eligiblePrs]
+  );
+  const prRemaining = linkedPr
+    ? Math.max(0, subQty(linkedPr.requestedQty, linkedPr.receivedQty))
+    : null;
+  const isOverReceiving =
+    mode === 'IN' &&
+    linkedPr !== null &&
+    prRemaining !== null &&
+    Number.isFinite(numericQty) &&
+    numericQty > prRemaining;
+
   const handleItemChange = (nextId: string) => {
     setItemId(nextId);
     setError(null);
@@ -212,60 +281,93 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setPosId('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleReceiptSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setCompressing(true);
+    setError(null);
+    try {
+      const compressed = await compressImageFile(file, 'receipt');
+      setReceiptPhoto({
+        blob: compressed.blob,
+        mimeType: compressed.mimeType,
+        sizeBytes: compressed.sizeBytes,
+      });
+      setReceiptPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(compressed.blob);
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memproses foto surat jalan.');
+    } finally {
+      setCompressing(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedItem) {
       setError('Pilih barang terlebih dahulu.');
       return;
     }
 
-    let err: string | null = null;
-    if (mode === 'IN') {
-      err = onReceive({
-        idempotencyKey,
-        itemId: selectedItem.id,
-        qty: Number(qty),
-        locationCode,
-        lotNumber,
-        manufactureDate: manufactureDate || null,
-        expiryDate: expiryDate || null,
-        supplierRef,
-        counterparty,
-        prId: prId || undefined,
-        notes,
-      });
-    } else if (mode === 'OUT') {
-      err = onIssue({
-        idempotencyKey,
-        itemId: selectedItem.id,
-        qty: Number(qty),
-        mode: outSubMode,
-        specificPosId: outSubMode === 'quarantine_scrap' ? posId : undefined,
-        referenceDoc: supplierRef,
-        counterparty,
-        reason,
-        notes,
-      });
-    } else {
-      if (!selectedTransferPos) {
-        setError('Tidak ada posisi stok yang bisa ditransfer.');
+    setSubmitting(true);
+    setError(null);
+    try {
+      let err: string | null = null;
+      if (mode === 'IN') {
+        err = await onReceive(
+          {
+            idempotencyKey,
+            itemId: selectedItem.id,
+            qty: Number(qty),
+            locationCode,
+            lotNumber,
+            manufactureDate: manufactureDate || null,
+            expiryDate: expiryDate || null,
+            supplierRef,
+            counterparty,
+            prId: prId || undefined,
+            notes,
+          },
+          receiptPhoto
+        );
+      } else if (mode === 'OUT') {
+        err = await onIssue({
+          idempotencyKey,
+          itemId: selectedItem.id,
+          qty: Number(qty),
+          mode: outSubMode,
+          specificPosId: outSubMode === 'quarantine_scrap' ? posId : undefined,
+          referenceDoc: supplierRef,
+          counterparty,
+          reason,
+          notes,
+        });
+      } else {
+        if (!selectedTransferPos) {
+          setError('Tidak ada posisi stok yang bisa ditransfer.');
+          return;
+        }
+        err = await onTransfer({
+          idempotencyKey,
+          posId: selectedTransferPos.id,
+          toLocationCode,
+          qty: Number(qty),
+          referenceDoc: supplierRef,
+          notes,
+        });
+      }
+
+      if (err) {
+        setError(err);
         return;
       }
-      err = onTransfer({
-        idempotencyKey,
-        posId: selectedTransferPos.id,
-        toLocationCode,
-        qty: Number(qty),
-        referenceDoc: supplierRef,
-        notes,
-      });
+      onClose();
+    } finally {
+      setSubmitting(false);
     }
-
-    if (err) {
-      setError(err);
-      return;
-    }
-    onClose();
   };
 
   const inputCls =
@@ -297,7 +399,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           <button
             type="submit"
             form="tx-form"
-            className={`min-h-[48px] sm:min-h-[40px] rounded-lg px-5 text-sm font-semibold hover:opacity-95 ${
+            disabled={submitting || compressing}
+            className={`min-h-[48px] sm:min-h-[40px] rounded-lg px-5 text-sm font-semibold hover:opacity-95 disabled:opacity-60 ${
               mode === 'IN'
                 ? 'bg-[var(--color-success)] text-white'
                 : mode === 'OUT'
@@ -305,13 +408,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
             }`}
           >
-            {mode === 'IN'
-              ? 'Simpan Barang Masuk'
-              : mode === 'OUT'
-                ? outSubMode === 'quarantine_scrap'
-                  ? 'Keluarkan Karantina'
-                  : 'Simpan Barang Keluar'
-                : 'Proses Transfer Bin'}
+            {submitting
+              ? 'Menyimpan...'
+              : mode === 'IN'
+                ? 'Simpan Barang Masuk'
+                : mode === 'OUT'
+                  ? outSubMode === 'quarantine_scrap'
+                    ? 'Keluarkan Karantina'
+                    : 'Simpan Barang Keluar'
+                  : 'Proses Transfer Bin'}
           </button>
         </>
       }
@@ -332,6 +437,12 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               onClick={() => {
                 setMode(id);
                 setError(null);
+                setSupplierRef('');
+                setReason('');
+                setPrId('');
+                setCounterparty(
+                  id === 'IN' ? selectedItem?.supplierName ?? '' : defaultDepartment
+                );
               }}
               className={`min-h-[40px] sm:min-h-[36px] rounded-md text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
                 mode === id
@@ -353,24 +464,49 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           </div>
         )}
 
+        {!isOnline && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-[var(--color-warning)]/50 bg-[var(--color-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--color-warning)]"
+          >
+            <WifiOff className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.75} />
+            <span>
+              Sedang offline — Transaksi akan disimpan aman di antrean lokal perangkat dan dikirim otomatis saat koneksi kembali.
+            </span>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="sm:col-span-2">
             <label htmlFor="tx-item" className={labelCls}>
               Pilih Barang *
             </label>
-            <select
-              id="tx-item"
-              value={itemId}
-              onChange={(e) => handleItemChange(e.target.value)}
-              required
-              className={inputCls}
-            >
-              {activeItems.map((it) => (
-                <option key={it.id} value={it.id}>
-                  {it.sku} — {it.name} (Stok: {formatQty(it.currentStock, it.unit)})
-                </option>
-              ))}
-            </select>
+            <div className="flex gap-2">
+              <select
+                id="tx-item"
+                value={itemId}
+                onChange={(e) => handleItemChange(e.target.value)}
+                required
+                className={`${inputCls} flex-1`}
+              >
+                {activeItems.map((it) => (
+                  <option key={it.id} value={it.id}>
+                    {it.sku} — {it.name} (Stok: {formatQty(it.currentStock, it.unit)})
+                  </option>
+                ))}
+              </select>
+              {onOpenScanner && (
+                <button
+                  type="button"
+                  onClick={onOpenScanner}
+                  aria-label="Scan barcode barang"
+                  title="Scan Barcode"
+                  className="mt-1 flex h-[44px] w-[44px] sm:h-[40px] sm:w-[40px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
+                >
+                  <Camera className="h-4 w-4" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
           </div>
           <div>
             <label htmlFor="tx-qty" className={labelCls}>
@@ -442,6 +578,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 </div>
               )}
             </div>
+
+            {isOverReceiving && linkedPr && prRemaining !== null && (
+              <div
+                role="status"
+                className="flex items-start gap-2 rounded-lg border border-[var(--color-warning)]/50 bg-[var(--color-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--color-warning)]"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={2} />
+                <span>
+                  Jumlah diterima melebihi sisa PR <strong>{linkedPr.prNumber}</strong> ({formatQty(prRemaining, linkedPr.unit)}). Pastikan kelebihan pengiriman sudah dikonfirmasi supplier.
+                </span>
+              </div>
+            )}
 
             {selectedItem.trackBatch && (
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 border-t border-[var(--color-border-default)] pt-4">
@@ -702,6 +850,66 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               required={outSubMode === 'quarantine_scrap'}
               className={inputCls}
             />
+          </div>
+        )}
+
+        {mode === 'IN' && (
+          <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Paperclip className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+                <span className="text-xs font-semibold text-[var(--color-text-primary)]">
+                  Foto Surat Jalan / Bukti Terima (Opsional)
+                </span>
+              </div>
+              <input
+                ref={receiptInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => void handleReceiptSelected(e)}
+              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={compressing}
+                  onClick={() => receiptInputRef.current?.click()}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+                >
+                  <Camera className="h-3.5 w-3.5 text-[var(--color-primary)]" strokeWidth={1.75} />
+                  {compressing ? 'Mengompres...' : receiptPhoto ? 'Ganti Foto' : 'Foto Surat Jalan'}
+                </button>
+                {receiptPhoto && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReceiptPhoto(null);
+                      setReceiptPreview((prev) => {
+                        if (prev) URL.revokeObjectURL(prev);
+                        return null;
+                      });
+                    }}
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    Hapus
+                  </button>
+                )}
+              </div>
+            </div>
+            {receiptPreview && receiptPhoto && (
+              <div className="flex items-center gap-3 pt-1">
+                <img
+                  src={receiptPreview}
+                  alt="Pratinjau foto surat jalan"
+                  className="h-16 w-16 rounded-lg border border-[var(--color-border-strong)] object-cover"
+                />
+                <p className="text-[11px] text-[var(--color-text-secondary)]">
+                  Siap dilampirkan ({Math.round(receiptPhoto.sizeBytes / 1024)} KB, sudah dikompres otomatis).
+                </p>
+              </div>
+            )}
           </div>
         )}
 

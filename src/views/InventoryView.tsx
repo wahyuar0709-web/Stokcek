@@ -3,6 +3,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Boxes,
+  Camera,
   Plus,
   Search,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import type {
   WarehouseLocation,
 } from '../types/inventory';
 import { CATEGORY_LABELS } from '../types/inventory';
+import { AuthImage } from '../components/ui/AuthImage';
 import { EmptyState } from '../components/ui/EmptyState';
 import {
   CriticalityLabel,
@@ -38,6 +40,7 @@ interface InventoryViewProps {
   onAddItem: () => void;
   onSelectItem: (itemId: string) => void;
   onOpenTx: (mode: TxModalMode, itemId: string) => void;
+  onOpenScanner: () => void;
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -53,6 +56,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onAddItem,
   onSelectItem,
   onOpenTx,
+  onOpenScanner,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | ItemCategory>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'safe'>(
@@ -63,6 +67,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [showInactive, setShowInactive] = useState(false);
 
   const today = getTodayWIB();
+
+  const locZoneMap = useMemo(
+    () => new Map(locations.map((l) => [l.code, l.zone])),
+    [locations]
+  );
 
   const zones = useMemo(
     () => Array.from(new Set(locations.map((l) => l.zone))).sort(),
@@ -94,9 +103,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       }
       if (zoneFilter !== 'all') {
         const itemBatches = batchesByItem.get(it.id) ?? [];
-        const matchesDefault = it.defaultLocationCode.startsWith(`${zoneFilter}-`);
-        const matchesAnyBatch = itemBatches.some((b) =>
-          b.locationCode.startsWith(`${zoneFilter}-`)
+        const matchesDefault = locZoneMap.get(it.defaultLocationCode) === zoneFilter;
+        const matchesAnyBatch = itemBatches.some(
+          (b) => locZoneMap.get(b.locationCode) === zoneFilter
         );
         if (!matchesDefault && !matchesAnyBatch) return false;
       }
@@ -126,6 +135,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     critFilter,
     zoneFilter,
     showInactive,
+    locZoneMap,
   ]);
 
   const controlCls =
@@ -173,19 +183,30 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* Filters */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
-        <div className="relative lg:col-span-5">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
-            strokeWidth={1.75}
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Cari SKU, nama, lot, mesin, atau lokasi rak..."
-            aria-label="Filter katalog barang"
-            className={`${controlCls} w-full pl-9 placeholder:text-[var(--color-text-muted)]`}
-          />
+        <div className="flex gap-2 lg:col-span-5">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
+              strokeWidth={1.75}
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Cari SKU, nama, lot, mesin, atau lokasi rak..."
+              aria-label="Filter katalog barang"
+              className={`${controlCls} w-full pl-9 placeholder:text-[var(--color-text-muted)]`}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={onOpenScanner}
+            aria-label="Scan barcode SKU atau rak"
+            title="Scan Kamera"
+            className="flex h-[44px] w-[48px] sm:h-[38px] sm:w-[40px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
+          >
+            <Camera className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
+          </button>
         </div>
         <select
           aria-label="Filter status stok"
@@ -277,9 +298,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <tbody className="divide-y divide-[var(--color-border-default)]">
                   {filtered.map((item) => {
                     const itemPos = sortPositionsFEFO(batchesByItem.get(item.id) ?? []);
-                    const nextBatch = itemPos.find((b) => b.status === 'active');
-                    const exp = nextBatch
-                      ? classifyExpiry(nextBatch.expiryDate, warnDays, cautionDays, today)
+                    const hasExpiredActive = itemPos.some(
+                      (b) => b.status === 'active' && b.expiryDate !== null && b.expiryDate < today
+                    );
+                    const nextPickableBatch = itemPos.find(
+                      (b) => b.status === 'active' && (b.expiryDate === null || b.expiryDate >= today)
+                    );
+                    const exp = nextPickableBatch
+                      ? classifyExpiry(nextPickableBatch.expiryDate, warnDays, cautionDays, today)
                       : null;
                     const locCount = new Set(itemPos.map((b) => b.locationCode)).size;
 
@@ -292,28 +318,33 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectItem(item.id)}
-                            className="text-left group"
+                            className="text-left group flex items-center gap-3"
                           >
-                            <p className="font-semibold text-[var(--color-text-primary)] group-hover:text-[var(--color-primary)]">
-                              {item.name}
-                            </p>
-                            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-                              <span className="font-mono text-[var(--color-text-secondary)]">
-                                {item.sku}
-                              </span>
-                              {item.machineRef && (
-                                <>
-                                  <span aria-hidden="true"> · </span>
-                                  <span>{item.machineRef}</span>
-                                </>
-                              )}
-                              {!item.isActive && (
-                                <>
-                                  <span aria-hidden="true"> · </span>
-                                  <span className="font-semibold text-[var(--color-danger)]">Nonaktif</span>
-                                </>
-                              )}
-                            </p>
+                            <div className="h-10 w-10 shrink-0 rounded-lg border border-[var(--color-border-default)] overflow-hidden bg-[var(--color-bg-subtle)]">
+                              <AuthImage mediaId={item.photoId} alt={item.name} />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-[var(--color-text-primary)] group-hover:text-[var(--color-primary)]">
+                                {item.name}
+                              </p>
+                              <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+                                <span className="font-mono text-[var(--color-text-secondary)]">
+                                  {item.sku}
+                                </span>
+                                {item.machineRef && (
+                                  <>
+                                    <span aria-hidden="true"> · </span>
+                                    <span>{item.machineRef}</span>
+                                  </>
+                                )}
+                                {!item.isActive && (
+                                  <>
+                                    <span aria-hidden="true"> · </span>
+                                    <span className="font-semibold text-[var(--color-danger)]">Nonaktif</span>
+                                  </>
+                                )}
+                              </p>
+                            </div>
                           </button>
                         </td>
                         <td className="py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
@@ -328,17 +359,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               </span>
                             )}
                           </p>
-                          {item.trackBatch && nextBatch?.expiryDate && (
+                          {item.trackBatch && hasExpiredActive && (
+                            <p className="mt-0.5 font-mono text-[11px] font-semibold text-[var(--color-danger)] whitespace-nowrap">
+                              Ada batch kedaluwarsa
+                            </p>
+                          )}
+                          {item.trackBatch && nextPickableBatch?.expiryDate && (
                             <p
                               className={`mt-0.5 font-mono text-[11px] whitespace-nowrap ${
-                                exp?.status === 'expired'
-                                  ? 'text-[var(--color-danger)] font-semibold'
-                                  : exp?.status === 'critical'
-                                    ? 'text-[var(--color-warning)] font-medium'
-                                    : 'text-[var(--color-text-muted)]'
+                                exp?.status === 'critical'
+                                  ? 'text-[var(--color-warning)] font-medium'
+                                  : 'text-[var(--color-text-muted)]'
                               }`}
                             >
-                              Exp {formatDateID(nextBatch.expiryDate)}
+                              FEFO {formatDateID(nextPickableBatch.expiryDate)}
                             </p>
                           )}
                         </td>
@@ -400,17 +434,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   onClick={() => onSelectItem(item.id)}
                   className="w-full text-left flex items-start justify-between gap-3"
                 >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">
-                      {item.name}
-                    </p>
-                    <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                      <span className="font-mono font-medium">{item.sku}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span className="font-mono">{item.defaultLocationCode}</span>
-                      <span aria-hidden="true"> · </span>
-                      <span>{CATEGORY_LABELS[item.category]}</span>
-                    </p>
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="h-12 w-12 shrink-0 rounded-lg border border-[var(--color-border-default)] overflow-hidden bg-[var(--color-bg-subtle)]">
+                      <AuthImage mediaId={item.photoId} alt={item.name} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">
+                        {item.name}
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                        <span className="font-mono font-medium">{item.sku}</span>
+                        <span aria-hidden="true"> · </span>
+                        <span className="font-mono">{item.defaultLocationCode}</span>
+                        <span aria-hidden="true"> · </span>
+                        <span>{CATEGORY_LABELS[item.category]}</span>
+                      </p>
+                    </div>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="font-mono text-base font-bold tabular-nums text-[var(--color-text-primary)]">

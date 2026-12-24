@@ -1,13 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  Camera,
   Edit3,
   FileText,
   Printer,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
 import { classifyExpiry, formatDateID, getTodayWIB } from '../../domain/dates';
@@ -15,6 +17,7 @@ import { sortPositionsFEFO } from '../../domain/fefo';
 import { formatCurrencyIDR, formatQty } from '../../domain/qty';
 import type { InventoryItem, StockBatch } from '../../types/inventory';
 import { CATEGORY_LABELS } from '../../types/inventory';
+import { AuthImage } from '../ui/AuthImage';
 import { BarcodeSvg } from '../ui/BarcodeSvg';
 import { Modal } from '../ui/Modal';
 import { CriticalityLabel, ExpiryLabel, StockStatusLabel } from '../ui/StatusIndicators';
@@ -26,16 +29,19 @@ interface ItemDetailDrawerProps {
   warnDays: number;
   cautionDays: number;
   canEdit: boolean;
+  isAdmin: boolean;
   onClose: () => void;
   onEditItem: (item: InventoryItem) => void;
   onOpenTx: (mode: TxModalMode, itemId: string, posId?: string) => void;
   onOpenStockCard: (itemId: string) => void;
   onOpenLabels: (itemId: string) => void;
+  onUploadItemPhoto: (itemId: string, file: File) => Promise<void>;
+  onDeleteItemPhoto: (mediaId: string) => Promise<void>;
   onToggleQuarantine: (
     posId: string,
     target: 'active' | 'quarantine',
     reason: string
-  ) => string | null;
+  ) => string | null | Promise<string | null>;
   onToggleActive: (item: InventoryItem) => void;
 }
 
@@ -45,11 +51,14 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   warnDays,
   cautionDays,
   canEdit,
+  isAdmin,
   onClose,
   onEditItem,
   onOpenTx,
   onOpenStockCard,
   onOpenLabels,
+  onUploadItemPhoto,
+  onDeleteItemPhoto,
   onToggleQuarantine,
   onToggleActive,
 }) => {
@@ -59,6 +68,8 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   } | null>(null);
   const [quarantineReason, setQuarantineReason] = useState('');
   const [qError, setQError] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const today = getTodayWIB();
 
@@ -68,6 +79,71 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
       batches.filter((b) => b.itemId === item.id && b.status !== 'depleted' && b.quantity > 0)
     );
   }, [batches, item]);
+
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  const hasQuarantineModalRef = useRef(false);
+  onCloseRef.current = onClose;
+  hasQuarantineModalRef.current = Boolean(quarantineTarget);
+
+  const itemId = item?.id ?? null;
+
+  useEffect(() => {
+    if (!itemId) return;
+    const prevOverflow = document.body.style.overflow;
+    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.body.style.overflow = 'hidden';
+
+    const panel = drawerRef.current;
+    if (panel && !panel.contains(document.activeElement)) {
+      panel.focus();
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (hasQuarantineModalRef.current) return;
+      const openDialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      const myDialog = drawerRef.current?.closest('[role="dialog"]');
+      if (openDialogs.length > 0 && myDialog && openDialogs[openDialogs.length - 1] !== myDialog) {
+        return;
+      }
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab' && drawerRef.current) {
+        const focusables = Array.from(
+          drawerRef.current.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (active === first || active === drawerRef.current || !drawerRef.current.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !drawerRef.current.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+      if (prevFocused && document.contains(prevFocused)) {
+        prevFocused.focus();
+      }
+    };
+  }, [itemId]);
 
   if (!item) return null;
 
@@ -81,7 +157,11 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl h-full flex flex-col border-l border-[var(--color-border-default)] bg-[var(--color-bg-surface)] shadow-2xl">
+      <div
+        ref={drawerRef}
+        tabIndex={-1}
+        className="w-full max-w-xl h-full flex flex-col border-l border-[var(--color-border-default)] bg-[var(--color-bg-surface)] shadow-2xl focus:outline-none"
+      >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border-default)] px-5 py-4">
           <div className="min-w-0">
@@ -114,6 +194,74 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
+          {/* Item Photo Preview */}
+          <div className="flex items-center gap-4 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 p-3">
+            <div className="h-20 w-20 shrink-0 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
+              <AuthImage mediaId={item.photoId} alt={item.name} />
+            </div>
+            <div className="flex-1 min-w-0 space-y-2">
+              <p className="text-xs font-semibold text-[var(--color-text-primary)]">
+                Foto Fisik Barang
+              </p>
+              {canEdit ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setPhotoBusy(true);
+                      try {
+                        await onUploadItemPhoto(item.id, file);
+                      } finally {
+                        setPhotoBusy(false);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={photoBusy}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
+                  >
+                    <Camera className="h-3.5 w-3.5 text-[var(--color-primary)]" strokeWidth={1.75} />
+                    {photoBusy ? 'Mengunggah...' : item.photoId ? 'Ganti Foto' : 'Unggah Foto'}
+                  </button>
+                  {item.photoId && (
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={async () => {
+                        if (!item.photoId) return;
+                        setPhotoBusy(true);
+                        try {
+                          await onDeleteItemPhoto(item.photoId);
+                        } finally {
+                          setPhotoBusy(false);
+                        }
+                      }}
+                      className="min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Hapus
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[11px] text-[var(--color-text-muted)]">
+                  {item.photoId
+                    ? 'Foto tersimpan di server gudang untuk referensi identifikasi.'
+                    : 'Belum ada foto untuk barang ini.'}
+                </p>
+              )}
+            </div>
+          </div>
+
           {/* Primary Stock Summary */}
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--color-border-default)] pb-5">
             <div>
@@ -199,12 +347,14 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
               <dt className="text-xs text-[var(--color-text-muted)]">Rak Default</dt>
               <dd className="mt-0.5 font-mono font-medium">{item.defaultLocationCode}</dd>
             </div>
-            <div>
-              <dt className="text-xs text-[var(--color-text-muted)]">Estimasi Nilai Stok</dt>
-              <dd className="mt-0.5 font-mono tabular-nums font-medium">
-                {formatCurrencyIDR(item.currentStock * item.unitCost)}
-              </dd>
-            </div>
+            {isAdmin && (
+              <div>
+                <dt className="text-xs text-[var(--color-text-muted)]">Estimasi Nilai Stok</dt>
+                <dd className="mt-0.5 font-mono tabular-nums font-medium">
+                  {formatCurrencyIDR(item.currentStock * item.unitCost)}
+                </dd>
+              </div>
+            )}
             <div>
               <dt className="text-xs text-[var(--color-text-muted)]">Lead Time Supplier</dt>
               <dd className="mt-0.5 tabular-nums font-medium">{item.leadTimeDays} hari</dd>
@@ -283,7 +433,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                         </span>
                       </div>
 
-                      {canEdit && (
+                      {canEdit && item.isActive && (
                         <div className="flex flex-wrap gap-2 pt-1">
                           <button
                             type="button"
@@ -369,9 +519,9 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 if (!quarantineTarget) return;
-                const err = onToggleQuarantine(
+                const err = await onToggleQuarantine(
                   quarantineTarget.pos.id,
                   quarantineTarget.next,
                   quarantineReason

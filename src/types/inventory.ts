@@ -50,6 +50,7 @@ export interface InventoryItem {
   maxStock: number;
   defaultLocationCode: string;
   unitCost: number;
+  photoId?: string | null;
   trackBatch: boolean;
   shelfLifeDays: number | null;
   criticality: CriticalityLevel;
@@ -97,6 +98,7 @@ export interface InventoryTransaction {
   counterparty: string;
   reason: string;
   notes: string;
+  attachmentIds?: string[];
   actorName: string;
   actorRole: UserRole;
   createdAt: string;
@@ -158,6 +160,49 @@ export interface PurchaseRequest {
   updatedAt: string;
 }
 
+export interface AuthUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MediaAttachment {
+  id: string;
+  entityType: 'item' | 'receipt';
+  entityId: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedByName: string;
+  createdAt: string;
+}
+
+export interface SyncQueueItem {
+  idempotencyKey: string;
+  kind: 'receive' | 'issue' | 'transfer' | 'quarantine';
+  label: string;
+  payload: Record<string, unknown>;
+  receiptBlob?: Blob;
+  receiptMime?: string;
+  status: 'pending' | 'syncing' | 'conflict';
+  errorMessage?: string;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  severity: 'critical' | 'warning' | 'info';
+  kind: 'out_of_stock' | 'low_stock' | 'expired' | 'expiring_soon' | 'sync_conflict';
+  title: string;
+  message: string;
+  itemId?: string;
+  route?: AppRoute;
+  createdAt: string;
+}
+
 export interface WarehouseDatabase {
   schemaVersion: 1;
   settings: WarehouseSettings;
@@ -167,6 +212,7 @@ export interface WarehouseDatabase {
   transactions: InventoryTransaction[];
   stockCounts: StockCountSession[];
   purchaseRequests: PurchaseRequest[];
+  media?: MediaAttachment[];
 }
 
 export type AppRoute =
@@ -189,6 +235,12 @@ export type PrintDocument =
   | {
       kind: 'labels';
       itemIds: string[];
+      format: 'a4-24' | 'a4-12' | 'rack-100x50';
+      copies: number;
+    }
+  | {
+      kind: 'rack-labels';
+      locationCodes: string[];
       format: 'a4-24' | 'a4-12' | 'rack-100x50';
       copies: number;
     }

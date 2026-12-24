@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, Trash2 } from 'lucide-react';
 import type { UpsertItemPayload } from '../../data/repository';
 import { isBulkUnit } from '../../domain/qty';
 import { normalizeSku } from '../../domain/validation';
@@ -9,14 +10,26 @@ import type {
   WarehouseLocation,
 } from '../../types/inventory';
 import { UNIT_OPTIONS } from '../../types/inventory';
+import { compressImageFile } from '../../utils/imageCompress';
+import { AuthImage } from '../ui/AuthImage';
 import { Modal } from '../ui/Modal';
+
+export interface PendingPhotoUpload {
+  blob: Blob;
+  mimeType: 'image/webp' | 'image/jpeg';
+  sizeBytes: number;
+}
 
 interface ItemFormModalProps {
   open: boolean;
   onClose: () => void;
   editingItem?: InventoryItem | null;
   locations: WarehouseLocation[];
-  onSave: (payload: UpsertItemPayload) => string | null;
+  isAdmin: boolean;
+  onSave: (
+    payload: UpsertItemPayload,
+    pendingPhoto?: PendingPhotoUpload | null
+  ) => string | null | Promise<string | null>;
 }
 
 export const ItemFormModal: React.FC<ItemFormModalProps> = ({
@@ -24,6 +37,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   onClose,
   editingItem,
   locations,
+  isAdmin,
   onSave,
 }) => {
   const [sku, setSku] = useState('');
@@ -43,11 +57,27 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const [machineRef, setMachineRef] = useState('');
   const [leadTimeDays, setLeadTimeDays] = useState('7');
   const [supplierName, setSupplierName] = useState('');
+  const [pendingPhoto, setPendingPhoto] = useState<PendingPhotoUpload | null>(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [compressing, setCompressing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (photoPreviewUrl) URL.revokeObjectURL(photoPreviewUrl);
+    };
+  }, [photoPreviewUrl]);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setPendingPhoto(null);
+    setPhotoPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
     if (editingItem) {
       setSku(editingItem.sku);
       setName(editingItem.name);
@@ -107,33 +137,64 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
     setAllowDecimal(isBulkUnit(next));
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const err = onSave({
-      id: editingItem?.id,
-      sku: normalizeSku(sku),
-      name,
-      category,
-      subCategory,
-      unit,
-      allowDecimal,
-      minStock: Number(minStock) || 0,
-      reorderPoint: Number(reorderPoint) || 0,
-      maxStock: Number(maxStock) || 0,
-      defaultLocationCode,
-      unitCost: Number(unitCost) || 0,
-      trackBatch,
-      shelfLifeDays: trackBatch ? Number(shelfLifeDays) || null : null,
-      criticality,
-      machineRef,
-      leadTimeDays: Number(leadTimeDays) || 0,
-      supplierName,
-    });
-    if (err) {
-      setError(err);
-      return;
+  const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setCompressing(true);
+    setError(null);
+    try {
+      const compressed = await compressImageFile(file, 'item');
+      setPendingPhoto({
+        blob: compressed.blob,
+        mimeType: compressed.mimeType,
+        sizeBytes: compressed.sizeBytes,
+      });
+      setPhotoPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(compressed.blob);
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memproses foto barang.');
+    } finally {
+      setCompressing(false);
     }
-    onClose();
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      const payload: UpsertItemPayload = {
+        id: editingItem?.id,
+        sku: normalizeSku(sku),
+        name,
+        category,
+        subCategory,
+        unit,
+        allowDecimal,
+        minStock: Number(minStock) || 0,
+        reorderPoint: Number(reorderPoint) || 0,
+        maxStock: Number(maxStock) || 0,
+        defaultLocationCode,
+        unitCost: isAdmin ? Number(unitCost) || 0 : editingItem?.unitCost ?? 0,
+        trackBatch,
+        shelfLifeDays: trackBatch ? Number(shelfLifeDays) || null : null,
+        criticality,
+        machineRef,
+        leadTimeDays: Number(leadTimeDays) || 0,
+        supplierName,
+      };
+      const err = await onSave(payload, pendingPhoto);
+      if (err) {
+        setError(err);
+        return;
+      }
+      onClose();
+    } finally {
+      setSaving(false);
+    }
   };
 
   const inputCls =
@@ -159,9 +220,14 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
           <button
             type="submit"
             form="item-form"
-            className="min-h-[48px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+            disabled={saving || compressing}
+            className="min-h-[48px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60"
           >
-            {editingItem ? 'Simpan Perubahan' : 'Simpan Barang'}
+            {saving
+              ? 'Menyimpan...'
+              : editingItem
+                ? 'Simpan Perubahan'
+                : 'Simpan Barang'}
           </button>
         </>
       }
@@ -221,6 +287,76 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
             required
             className={inputCls}
           />
+        </div>
+
+        {/* Optional Photo Upload */}
+        <div className="flex items-center gap-4 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 p-3">
+          <div className="h-16 w-16 shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] overflow-hidden">
+            {photoPreviewUrl ? (
+              <img
+                src={photoPreviewUrl}
+                alt="Pratinjau foto barang"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <AuthImage
+                mediaId={editingItem?.photoId}
+                alt={name || 'Foto barang'}
+              />
+            )}
+          </div>
+          <div className="flex-1 min-w-0 space-y-1.5">
+            <p className="text-xs font-semibold text-[var(--color-text-primary)]">
+              Foto Barang (Opsional)
+            </p>
+            <p className="text-[11px] text-[var(--color-text-muted)]">
+              Otomatis diperkecil (~50–120 KB WebP) agar hemat ruang server.
+              {pendingPhoto && (
+                <strong className="text-[var(--color-success)]">
+                  {' '}Siap diunggah ({Math.round(pendingPhoto.sizeBytes / 1024)} KB)
+                </strong>
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => void handlePhotoSelected(e)}
+              />
+              <button
+                type="button"
+                disabled={compressing}
+                onClick={() => photoInputRef.current?.click()}
+                className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+              >
+                <Camera className="h-3.5 w-3.5 text-[var(--color-primary)]" strokeWidth={1.75} />
+                {compressing
+                  ? 'Mengompres...'
+                  : editingItem?.photoId || pendingPhoto
+                    ? 'Ganti Foto'
+                    : 'Ambil / Pilih Foto'}
+              </button>
+              {pendingPhoto && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingPhoto(null);
+                    setPhotoPreviewUrl((prev) => {
+                      if (prev) URL.revokeObjectURL(prev);
+                      return null;
+                    });
+                  }}
+                  className="min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Batal
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -319,7 +455,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className={`grid grid-cols-1 ${isAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}>
           <div>
             <label htmlFor="item-crit" className={labelCls}>
               Tingkat Kritikalitas
@@ -335,20 +471,22 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
               <option value="standard">Standar</option>
             </select>
           </div>
-          <div>
-            <label htmlFor="item-cost" className={labelCls}>
-              Harga Satuan (Rp)
-            </label>
-            <input
-              id="item-cost"
-              type="number"
-              min="0"
-              step="100"
-              value={unitCost}
-              onChange={(e) => setUnitCost(e.target.value)}
-              className={`${inputCls} font-mono tabular-nums`}
-            />
-          </div>
+          {isAdmin && (
+            <div>
+              <label htmlFor="item-cost" className={labelCls}>
+                Harga Satuan (Rp)
+              </label>
+              <input
+                id="item-cost"
+                type="number"
+                min="0"
+                step="100"
+                value={unitCost}
+                onChange={(e) => setUnitCost(e.target.value)}
+                className={`${inputCls} font-mono tabular-nums`}
+              />
+            </div>
+          )}
           <div>
             <label htmlFor="item-lt" className={labelCls}>
               Lead Time (Hari)

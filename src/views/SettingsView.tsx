@@ -1,35 +1,48 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
+  Edit3,
   MapPin,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type {
-  UserRole,
+  AuthUser,
   WarehouseLocation,
   WarehouseSettings,
 } from '../types/inventory';
-import { ROLE_LABELS } from '../types/inventory';
+import { UserManagementSection } from '../components/settings/UserManagementSection';
 import { ConfirmModal } from '../components/ui/Modal';
 import { PWAInstallButton } from '../components/ui/PWAInstallButton';
 
 interface SettingsViewProps {
+  currentUser: AuthUser;
   settings: WarehouseSettings;
   locations: WarehouseLocation[];
-  onUpdateSettings: (patch: Partial<WarehouseSettings>) => string | null;
-  onSaveLocation: (loc: Omit<WarehouseLocation, 'code'> & { code: string }) => string | null;
-  onDeleteLocation: (code: string) => string | null;
-  onExportJSON: () => void;
-  onImportJSON: (raw: string) => string | null;
-  onResetSeed: () => void;
+  outboxCount: number;
+  onOpenOfflineQueue: () => void;
+  onNotify: (type: 'success' | 'error' | 'info', msg: string) => void;
+  onUpdateSettings: (patch: Partial<WarehouseSettings>) => string | null | Promise<string | null>;
+  onSaveLocation: (
+    loc: Omit<WarehouseLocation, 'code'> & { code: string; originalCode?: string }
+  ) => string | null | Promise<string | null>;
+  onDeleteLocation: (code: string) => string | null | Promise<string | null>;
+  onExportJSON: () => void | Promise<void>;
+  onImportJSON: (raw: string) => string | null | Promise<string | null>;
+  onResetSeed: () => void | Promise<void>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
+  currentUser,
   settings,
   locations,
+  outboxCount,
+  onOpenOfflineQueue,
+  onNotify,
   onUpdateSettings,
   onSaveLocation,
   onDeleteLocation,
@@ -37,15 +50,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onImportJSON,
   onResetSeed,
 }) => {
-  const isAdmin = settings.activeRole === 'admin';
-  const canEdit = settings.activeRole === 'admin' || settings.activeRole === 'editor';
+  const isAdmin = currentUser.role === 'admin';
+  const canEdit = currentUser.role === 'admin' || currentUser.role === 'editor';
 
-  const [operatorName, setOperatorName] = useState(settings.activeOperatorName);
   const [department, setDepartment] = useState(settings.activeDepartment);
   const [companyName, setCompanyName] = useState(settings.companyName);
   const [warnDays, setWarnDays] = useState(String(settings.expiryWarnDays));
   const [cautionDays, setCautionDays] = useState(String(settings.expiryCautionDays));
 
+  const [editingLocCode, setEditingLocCode] = useState<string | null>(null);
   const [locCode, setLocCode] = useState('');
   const [locZone, setLocZone] = useState('');
   const [locRack, setLocRack] = useState('');
@@ -56,13 +69,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    setDepartment(settings.activeDepartment);
+    setCompanyName(settings.companyName);
+    setWarnDays(String(settings.expiryWarnDays));
+    setCautionDays(String(settings.expiryCautionDays));
+  }, [settings]);
+
   const inputCls =
     'mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm disabled:opacity-60';
 
-  const handleAddLocation = (e: React.FormEvent) => {
+  const resetLocForm = () => {
+    setEditingLocCode(null);
+    setLocError(null);
+    setLocCode('');
+    setLocZone('');
+    setLocRack('');
+    setLocBin('');
+    setLocDesc('');
+  };
+
+  const handleEditLocation = (loc: WarehouseLocation) => {
+    setEditingLocCode(loc.code);
+    setLocError(null);
+    setLocCode(loc.code);
+    setLocZone(loc.zone);
+    setLocRack(loc.rack);
+    setLocBin(loc.bin);
+    setLocDesc(loc.description);
+  };
+
+  const handleSaveLocation = async (e: React.FormEvent) => {
     e.preventDefault();
-    const err = onSaveLocation({
+    const err = await onSaveLocation({
       code: locCode,
+      originalCode: editingLocCode ?? undefined,
       zone: locZone,
       rack: locRack,
       bin: locBin,
@@ -73,85 +114,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setLocError(err);
       return;
     }
-    setLocError(null);
-    setLocCode('');
-    setLocZone('');
-    setLocRack('');
-    setLocBin('');
-    setLocDesc('');
+    resetLocForm();
   };
 
   return (
     <div className="space-y-6 max-w-4xl">
-      {/* Session & Role Switcher */}
+      {/* Account Security & Admin User Management */}
+      <UserManagementSection currentUser={currentUser} onNotify={onNotify} />
+
+      {/* App Install & Offline Queue */}
       <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
-              Sesi Operator &amp; Simulasi Peran
+              Aplikasi PWA &amp; Antrean Offline
             </h2>
             <p className="text-xs text-[var(--color-text-secondary)]">
-              Tahap 1 berjalan tanpa login — ganti peran untuk menguji batas akses UI dan audit log.
+              Pasang StokCek di layar utama HP atau kelola transaksi yang tertunda saat koneksi terputus.
             </p>
           </div>
-          <PWAInstallButton />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label htmlFor="set-role" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-              Peran Aktif
-            </label>
-            <select
-              id="set-role"
-              value={settings.activeRole}
-              onChange={(e) => onUpdateSettings({ activeRole: e.target.value as UserRole })}
-              className={inputCls}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenOfflineQueue}
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
             >
-              {(['admin', 'editor', 'viewer'] as UserRole[]).map((r) => (
-                <option key={r} value={r}>
-                  {ROLE_LABELS[r]}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="set-opname" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-              Nama Operator Aktif
-            </label>
-            <input
-              id="set-opname"
-              type="text"
-              value={operatorName}
-              onChange={(e) => setOperatorName(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label htmlFor="set-dept" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-              Departemen Default
-            </label>
-            <input
-              id="set-dept"
-              type="text"
-              value={department}
-              onChange={(e) => setDepartment(e.target.value)}
-              className={inputCls}
-            />
+              <RefreshCw className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+              Antrean Sinkronisasi ({outboxCount})
+            </button>
+            <PWAInstallButton />
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            onUpdateSettings({
-              activeOperatorName: operatorName,
-              activeDepartment: department,
-            })
-          }
-          className="min-h-[44px] sm:min-h-[38px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95"
-        >
-          Simpan Konteks Operator
-        </button>
       </section>
 
       {/* Company & Thresholds (Admin) */}
@@ -165,8 +158,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="sm:col-span-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
             <label htmlFor="set-company" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
               Nama Perusahaan
             </label>
@@ -176,6 +169,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               disabled={!isAdmin}
               value={companyName}
               onChange={(e) => setCompanyName(e.target.value)}
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="set-dept" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+              Departemen Default
+            </label>
+            <input
+              id="set-dept"
+              type="text"
+              disabled={!isAdmin}
+              value={department}
+              onChange={(e) => setDepartment(e.target.value)}
               className={inputCls}
             />
           </div>
@@ -214,8 +220,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={() =>
-              onUpdateSettings({
+              void onUpdateSettings({
                 companyName,
+                activeDepartment: department,
                 expiryWarnDays: Number(warnDays) || 30,
                 expiryCautionDays: Number(cautionDays) || 60,
               })
@@ -251,21 +258,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
               {canEdit && (
-                <button
-                  type="button"
-                  onClick={() => onDeleteLocation(loc.code)}
-                  aria-label={`Hapus lokasi ${loc.code}`}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
-                >
-                  <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleEditLocation(loc)}
+                    aria-label={`Ubah lokasi ${loc.code}`}
+                    className="flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-primary)]"
+                  >
+                    <Edit3 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteLocation(loc.code)}
+                    aria-label={`Hapus lokasi ${loc.code}`}
+                    className="flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
+                  >
+                    <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </div>
               )}
             </div>
           ))}
         </div>
 
         {canEdit && (
-          <form onSubmit={handleAddLocation} className="space-y-3 pt-2 border-t border-[var(--color-border-default)]">
+          <form onSubmit={handleSaveLocation} className="space-y-3 pt-2 border-t border-[var(--color-border-default)]">
+            {editingLocCode && (
+              <div className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--color-primary)]">
+                <span>Mengubah lokasi <strong className="font-mono">{editingLocCode}</strong></span>
+                <button
+                  type="button"
+                  onClick={resetLocForm}
+                  className="inline-flex items-center gap-1 text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={2} />
+                  Batal ubah
+                </button>
+              </div>
+            )}
             {locError && (
               <p className="rounded-lg bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]">
                 {locError}
@@ -319,72 +349,79 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="submit"
                 className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] whitespace-nowrap"
               >
-                <Plus className="h-4 w-4" strokeWidth={2} />
-                Tambah Lokasi
+                {editingLocCode ? (
+                  <>
+                    <Edit3 className="h-4 w-4" strokeWidth={2} />
+                    Simpan Perubahan
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4" strokeWidth={2} />
+                    Tambah Lokasi
+                  </>
+                )}
               </button>
             </div>
           </form>
         )}
       </section>
 
-      {/* Backup & Reset */}
-      <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
-        <div>
-          <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
-            Backup Data Lokal (JSON) &amp; Reset Contoh
-          </h2>
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            Simpan snapshot database browser untuk dipindahkan ke perangkat lain atau diarsipkan ke GitHub/internal.
-          </p>
-        </div>
+      {/* Backup & Reset (Admin Only — contains full pricing data) */}
+      {isAdmin && (
+        <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
+          <div>
+            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
+              Backup Database Server (JSON) &amp; Reset Contoh
+            </h2>
+            <p className="text-xs text-[var(--color-text-secondary)]">
+              Khusus Admin (memuat seluruh data harga satuan). Untuk backup foto fisik, ikuti panduan <code>DEPLOYMENT.md</code>.
+            </p>
+          </div>
 
-        <div className="flex flex-wrap gap-2.5">
-          <button
-            type="button"
-            onClick={onExportJSON}
-            className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium hover:bg-[var(--color-bg-subtle)]"
-          >
-            <Download className="h-4 w-4" strokeWidth={1.75} />
-            Ekspor Backup JSON
-          </button>
-          {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium hover:bg-[var(--color-bg-subtle)]"
-              >
-                <Upload className="h-4 w-4" strokeWidth={1.75} />
-                Impor Backup JSON
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/json,.json"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  const reader = new FileReader();
-                  reader.onload = () => {
-                    onImportJSON(String(reader.result ?? ''));
-                  };
-                  reader.readAsText(file);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-danger)] px-4 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
-              >
-                <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
-                Reset ke Data Contoh
-              </button>
-            </>
-          )}
-        </div>
-      </section>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              onClick={() => void onExportJSON()}
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium hover:bg-[var(--color-bg-subtle)]"
+            >
+              <Download className="h-4 w-4" strokeWidth={1.75} />
+              Ekspor Backup JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium hover:bg-[var(--color-bg-subtle)]"
+            >
+              <Upload className="h-4 w-4" strokeWidth={1.75} />
+              Impor Backup JSON
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = () => {
+                  void onImportJSON(String(reader.result ?? ''));
+                };
+                reader.readAsText(file);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => setConfirmReset(true)}
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-danger)] px-4 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+            >
+              <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
+              Reset ke Data Contoh
+            </button>
+          </div>
+        </section>
+      )}
 
       <ConfirmModal
         open={confirmReset}

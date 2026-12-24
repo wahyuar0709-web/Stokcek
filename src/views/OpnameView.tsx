@@ -29,15 +29,17 @@ interface OpnameViewProps {
     title: string;
     scopeType: 'all' | 'zone' | 'category' | 'critical';
     scopeValue: string;
-  }) => { error: string | null; sessionId?: string };
+  }) =>
+    | { error: string | null; sessionId?: string }
+    | Promise<{ error: string | null; sessionId?: string }>;
   onUpdateEntry: (
     sessionId: string,
     entryId: string,
     physicalQty: number | null,
     reason: string
-  ) => string | null;
-  onPostSession: (sessionId: string) => string | null;
-  onCancelSession: (sessionId: string) => string | null;
+  ) => string | null | Promise<string | null>;
+  onPostSession: (sessionId: string) => string | null | Promise<string | null>;
+  onCancelSession: (sessionId: string) => string | null | Promise<string | null>;
 }
 
 export const OpnameView: React.FC<OpnameViewProps> = ({
@@ -58,6 +60,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmPost, setConfirmPost] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
   const zones = useMemo(
     () => Array.from(new Set(locations.map((l) => l.zone))).sort(),
@@ -85,9 +88,9 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
     setCreateOpen(true);
   };
 
-  const handleCreateSubmit = (e: React.FormEvent) => {
+  const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = onCreateSession({
+    const res = await onCreateSession({
       title,
       scopeType,
       scopeValue: scopeType === 'all' ? 'all' : scopeType === 'critical' ? 'critical' : scopeValue,
@@ -270,6 +273,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                 onClick={() => {
                                   const curr = entry.physicalQty ?? compareQty;
                                   const next = Math.max(0, subQty(curr, step));
+                                  setDrafts((prev) => {
+                                    const copy = { ...prev };
+                                    delete copy[entry.id];
+                                    return copy;
+                                  });
                                   onUpdateEntry(activeSession.id, entry.id, next, entry.reason);
                                 }}
                                 className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
@@ -281,15 +289,39 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                 aria-label={`Hasil hitung fisik ${entry.sku}`}
                                 min="0"
                                 step={entry.allowDecimal ? '0.001' : '1'}
-                                value={entry.physicalQty === null ? '' : entry.physicalQty}
+                                value={
+                                  drafts[entry.id] !== undefined
+                                    ? drafts[entry.id]
+                                    : entry.physicalQty === null
+                                      ? ''
+                                      : String(entry.physicalQty)
+                                }
                                 onChange={(e) => {
-                                  const val = e.target.value;
-                                  onUpdateEntry(
+                                  const raw = e.target.value;
+                                  setDrafts((prev) => ({ ...prev, [entry.id]: raw }));
+                                }}
+                                onBlur={() => {
+                                  const raw = drafts[entry.id];
+                                  if (raw === undefined) return;
+                                  const trimmed = raw.trim();
+                                  const err = onUpdateEntry(
                                     activeSession.id,
                                     entry.id,
-                                    val === '' ? null : Number(val),
+                                    trimmed === '' ? null : Number(trimmed),
                                     entry.reason
                                   );
+                                  if (!err) {
+                                    setDrafts((prev) => {
+                                      const copy = { ...prev };
+                                      delete copy[entry.id];
+                                      return copy;
+                                    });
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    (e.target as HTMLInputElement).blur();
+                                  }
                                 }}
                                 placeholder="Fisik"
                                 className="h-12 sm:h-10 w-24 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-center font-mono text-base sm:text-sm tabular-nums font-semibold"
@@ -300,6 +332,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                 onClick={() => {
                                   const curr = entry.physicalQty ?? compareQty;
                                   const next = addQty(curr, step);
+                                  setDrafts((prev) => {
+                                    const copy = { ...prev };
+                                    delete copy[entry.id];
+                                    return copy;
+                                  });
                                   onUpdateEntry(activeSession.id, entry.id, next, entry.reason);
                                 }}
                                 className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"

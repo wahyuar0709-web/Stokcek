@@ -15,6 +15,11 @@ interface LabelsPrintViewProps {
     format: 'a4-24' | 'a4-12' | 'rack-100x50',
     copies: number
   ) => void;
+  onPrintRackLabels: (
+    locationCodes: string[],
+    format: 'a4-24' | 'a4-12' | 'rack-100x50',
+    copies: number
+  ) => void;
 }
 
 export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
@@ -23,10 +28,15 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
   companyName,
   initialItemId,
   onPrintLabels,
+  onPrintRackLabels,
 }) => {
   const activeItems = useMemo(() => items.filter((i) => i.isActive), [items]);
+  const [labelType, setLabelType] = useState<'sku' | 'rack'>('sku');
   const [selectedIds, setSelectedIds] = useState<string[]>(
     initialItemId ? [initialItemId] : activeItems.slice(0, 6).map((i) => i.id)
+  );
+  const [selectedLocCodes, setSelectedLocCodes] = useState<string[]>(
+    locations.slice(0, 6).map((l) => l.code)
   );
   const [format, setFormat] = useState<'a4-24' | 'a4-12' | 'rack-100x50'>('a4-24');
   const [copies, setCopies] = useState(1);
@@ -37,10 +47,20 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
     [locations]
   );
 
+  const locZoneMap = useMemo(
+    () => new Map(locations.map((l) => [l.code, l.zone])),
+    [locations]
+  );
+
   const visibleItems = useMemo(() => {
     if (zoneFilter === 'all') return activeItems;
-    return activeItems.filter((i) => i.defaultLocationCode.startsWith(`${zoneFilter}-`));
-  }, [activeItems, zoneFilter]);
+    return activeItems.filter((i) => locZoneMap.get(i.defaultLocationCode) === zoneFilter);
+  }, [activeItems, zoneFilter, locZoneMap]);
+
+  const visibleLocs = useMemo(() => {
+    if (zoneFilter === 'all') return locations;
+    return locations.filter((l) => l.zone === zoneFilter);
+  }, [locations, zoneFilter]);
 
   const toggleId = (id: string) => {
     setSelectedIds((prev) =>
@@ -48,12 +68,24 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
     );
   };
 
-  const selectAllVisible = () => {
-    const ids = visibleItems.map((i) => i.id);
-    setSelectedIds(ids);
+  const toggleLocCode = (code: string) => {
+    setSelectedLocCodes((prev) =>
+      prev.includes(code) ? prev.filter((x) => x !== code) : [...prev, code]
+    );
   };
 
-  const clearSelection = () => setSelectedIds([]);
+  const selectAllVisible = () => {
+    if (labelType === 'sku') {
+      setSelectedIds(visibleItems.map((i) => i.id));
+    } else {
+      setSelectedLocCodes(visibleLocs.map((l) => l.code));
+    }
+  };
+
+  const clearSelection = () => {
+    if (labelType === 'sku') setSelectedIds([]);
+    else setSelectedLocCodes([]);
+  };
 
   const previewItems = useMemo(
     () =>
@@ -64,16 +96,52 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
     [selectedIds, activeItems]
   );
 
+  const previewLocs = useMemo(
+    () =>
+      selectedLocCodes
+        .map((code) => locations.find((l) => l.code === code))
+        .filter((x): x is WarehouseLocation => Boolean(x))
+        .slice(0, 6),
+    [selectedLocCodes, locations]
+  );
+
+  const currentCount = labelType === 'sku' ? selectedIds.length : selectedLocCodes.length;
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Selector Column */}
       <div className="lg:col-span-5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 sm:p-5 space-y-4">
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1">
+          <button
+            type="button"
+            onClick={() => setLabelType('sku')}
+            className={`min-h-[40px] sm:min-h-[34px] rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+              labelType === 'sku'
+                ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
+                : 'text-[var(--color-text-secondary)]'
+            }`}
+          >
+            Label Barang (SKU)
+          </button>
+          <button
+            type="button"
+            onClick={() => setLabelType('rack')}
+            className={`min-h-[40px] sm:min-h-[34px] rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+              labelType === 'rack'
+                ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
+                : 'text-[var(--color-text-secondary)]'
+            }`}
+          >
+            Label Rak (Bin)
+          </button>
+        </div>
+
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
-            Pilih Item untuk Label
+            {labelType === 'sku' ? 'Pilih Item untuk Label' : 'Pilih Lokasi Rak / Bin'}
           </h2>
           <span className="font-mono text-xs tabular-nums text-[var(--color-text-muted)]">
-            {selectedIds.length} dipilih
+            {currentCount} dipilih
           </span>
         </div>
 
@@ -82,7 +150,7 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
             aria-label="Filter zona rak label"
             value={zoneFilter}
             onChange={(e) => setZoneFilter(e.target.value)}
-            className="min-h-[40px] flex-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-sm"
+            className="min-h-[44px] sm:min-h-[38px] flex-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm"
           >
             <option value="all">Semua Zona</option>
             {zones.map((z) => (
@@ -94,45 +162,71 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
           <button
             type="button"
             onClick={selectAllVisible}
-            className="min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)]"
+            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)]"
           >
             Pilih Semua
           </button>
           <button
             type="button"
             onClick={clearSelection}
-            className="min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)]"
+            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)]"
           >
             Kosongkan
           </button>
         </div>
 
         <div className="max-h-80 overflow-y-auto divide-y divide-[var(--color-border-default)] rounded-lg border border-[var(--color-border-default)]">
-          {visibleItems.map((it) => {
-            const checked = selectedIds.includes(it.id);
-            return (
-              <button
-                key={it.id}
-                type="button"
-                onClick={() => toggleId(it.id)}
-                className="w-full p-3 flex items-center gap-3 text-left hover:bg-[var(--color-bg-subtle)]/60"
-              >
-                {checked ? (
-                  <CheckSquare className="h-4 w-4 shrink-0 text-[var(--color-primary)]" strokeWidth={2} />
-                ) : (
-                  <Square className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" strokeWidth={1.75} />
-                )}
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">
-                    {it.name}
-                  </p>
-                  <p className="font-mono text-xs text-[var(--color-text-muted)]">
-                    {it.sku} · {it.defaultLocationCode}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
+          {labelType === 'sku'
+            ? visibleItems.map((it) => {
+                const checked = selectedIds.includes(it.id);
+                return (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => toggleId(it.id)}
+                    className="w-full p-3 flex items-center gap-3 text-left hover:bg-[var(--color-bg-subtle)]/60"
+                  >
+                    {checked ? (
+                      <CheckSquare className="h-4 w-4 shrink-0 text-[var(--color-primary)]" strokeWidth={2} />
+                    ) : (
+                      <Square className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" strokeWidth={1.75} />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">
+                        {it.name}
+                      </p>
+                      <p className="font-mono text-xs text-[var(--color-text-muted)]">
+                        {it.sku} · {it.defaultLocationCode}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })
+            : visibleLocs.map((loc) => {
+                const checked = selectedLocCodes.includes(loc.code);
+                return (
+                  <button
+                    key={loc.code}
+                    type="button"
+                    onClick={() => toggleLocCode(loc.code)}
+                    className="w-full p-3 flex items-center gap-3 text-left hover:bg-[var(--color-bg-subtle)]/60"
+                  >
+                    {checked ? (
+                      <CheckSquare className="h-4 w-4 shrink-0 text-[var(--color-primary)]" strokeWidth={2} />
+                    ) : (
+                      <Square className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" strokeWidth={1.75} />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="font-mono text-sm font-semibold text-[var(--color-text-primary)]">
+                        {loc.code}
+                      </p>
+                      <p className="text-xs text-[var(--color-text-muted)] truncate">
+                        Zona {loc.zone} · {loc.description || `Rak ${loc.rack || '—'} Bin ${loc.bin || '—'}`}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
         </div>
 
         <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--color-border-default)]">
@@ -171,12 +265,16 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
 
         <button
           type="button"
-          disabled={selectedIds.length === 0}
-          onClick={() => onPrintLabels(selectedIds, format, copies)}
+          disabled={currentCount === 0}
+          onClick={() =>
+            labelType === 'sku'
+              ? onPrintLabels(selectedIds, format, copies)
+              : onPrintRackLabels(selectedLocCodes, format, copies)
+          }
           className="w-full min-h-[48px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40"
         >
           <Printer className="h-4 w-4" strokeWidth={2} />
-          Cetak {selectedIds.length * copies} Label Barcode
+          Cetak {currentCount * copies} {labelType === 'sku' ? 'Label Barcode' : 'Label Lokasi Rak'}
         </button>
       </div>
 
@@ -187,13 +285,52 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
             Pratinjau Stiker Code-128B (SVG Vektor)
           </h2>
           <span className="text-xs text-[var(--color-text-muted)]">
-            Quiet zone scanner-safe
+            {format === 'rack-100x50' ? 'Ukuran 100×50mm' : 'Quiet zone scanner-safe'}
           </span>
         </div>
 
-        {previewItems.length === 0 ? (
+        {labelType === 'sku' ? (
+          previewItems.length === 0 ? (
+            <p className="text-sm text-[var(--color-text-secondary)] py-8 text-center">
+              Centang minimal satu item di sebelah kiri untuk melihat pratinjau barcode.
+            </p>
+          ) : (
+            <div
+              className={`grid gap-3 ${
+                format === 'a4-24'
+                  ? 'grid-cols-1 sm:grid-cols-3'
+                  : format === 'a4-12'
+                    ? 'grid-cols-1 sm:grid-cols-2'
+                    : 'grid-cols-1 max-w-sm'
+              }`}
+            >
+              {previewItems.map((it) => (
+                <div
+                  key={it.id}
+                  className="rounded-lg border border-slate-900 bg-white text-black p-3 flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wide border-b border-black pb-1">
+                      <span className="truncate">{companyName}</span>
+                      <span className="font-mono shrink-0 ml-1">{it.defaultLocationCode}</span>
+                    </div>
+                    <p className="mt-1.5 text-xs font-bold leading-snug text-black line-clamp-2">
+                      {it.name}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[10px] text-neutral-700">
+                      {CATEGORY_LABELS[it.category]} · {formatQty(it.minStock)}/{formatQty(it.maxStock)} {it.unit}
+                    </p>
+                  </div>
+                  <div className="mt-2.5">
+                    <BarcodeSvg value={it.sku} height={format === 'a4-24' ? 32 : 42} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        ) : previewLocs.length === 0 ? (
           <p className="text-sm text-[var(--color-text-secondary)] py-8 text-center">
-            Centang minimal satu item di sebelah kiri untuk melihat pratinjau barcode.
+            Centang minimal satu lokasi rak untuk melihat pratinjau stiker.
           </p>
         ) : (
           <div
@@ -205,33 +342,33 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
                   : 'grid-cols-1 max-w-sm'
             }`}
           >
-            {previewItems.map((it) => (
+            {previewLocs.map((loc) => (
               <div
-                key={it.id}
+                key={loc.code}
                 className="rounded-lg border border-slate-900 bg-white text-black p-3 flex flex-col justify-between"
               >
                 <div>
                   <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wide border-b border-black pb-1">
                     <span className="truncate">{companyName}</span>
-                    <span className="font-mono shrink-0 ml-1">{it.defaultLocationCode}</span>
+                    <span className="font-mono shrink-0 ml-1">ZONA {loc.zone}</span>
                   </div>
-                  <p className="mt-1.5 text-xs font-bold leading-snug text-black line-clamp-2">
-                    {it.name}
+                  <p className="mt-1.5 font-mono text-lg font-bold tracking-tight text-black">
+                    {loc.code}
                   </p>
-                  <p className="mt-0.5 font-mono text-[10px] text-neutral-700">
-                    {CATEGORY_LABELS[it.category]} · {formatQty(it.minStock)}/{formatQty(it.maxStock)} {it.unit}
+                  <p className="mt-0.5 text-[10px] text-neutral-700 line-clamp-2">
+                    {loc.description || `Rak ${loc.rack || '—'} · Bin ${loc.bin || '—'}`}
                   </p>
                 </div>
                 <div className="mt-2.5">
-                  <BarcodeSvg value={it.sku} height={format === 'a4-24' ? 32 : 42} />
+                  <BarcodeSvg value={loc.code} height={format === 'a4-24' ? 32 : 42} />
                 </div>
               </div>
             ))}
           </div>
         )}
-        {selectedIds.length > 6 && (
+        {currentCount > 6 && (
           <p className="text-xs text-[var(--color-text-muted)]">
-            Menampilkan 6 label pertama; seluruh {selectedIds.length * copies} label akan ikut tercetak saat menekan tombol Cetak.
+            Menampilkan 6 label pertama; seluruh {currentCount * copies} label akan ikut tercetak saat menekan tombol Cetak.
           </p>
         )}
       </div>

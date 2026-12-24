@@ -1,4 +1,5 @@
-const CACHE_NAME = 'stokcek-static-v1';
+const CACHE_NAME = 'stokcek-static-v3';
+const FONT_CACHE = 'stokcek-fonts-v1';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -20,7 +21,9 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => caches.delete(key))
+        keys
+          .filter((key) => key !== CACHE_NAME && key !== FONT_CACHE)
+          .map((key) => caches.delete(key))
       )
     )
   );
@@ -32,6 +35,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
+  if (url.pathname.startsWith('/api/')) return;
   if (url.origin !== self.location.origin) {
     // Cache-first for Google Fonts only
     if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {

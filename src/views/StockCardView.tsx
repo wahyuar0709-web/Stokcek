@@ -138,7 +138,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
         </div>
 
         {/* Summary KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-sm">
           <div className="rounded-lg bg-[var(--color-bg-subtle)] p-3">
             <p className="text-[11px] font-medium text-[var(--color-text-secondary)]">Saldo Awal</p>
             <p className="mt-1 font-mono text-lg font-bold tabular-nums">
@@ -157,7 +157,14 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
               −{formatQty(summary.totalOut)}
             </p>
           </div>
-          <div className="rounded-lg bg-[var(--color-primary-soft)] p-3">
+          <div className="rounded-lg bg-[var(--color-warning-soft)] p-3">
+            <p className="text-[11px] font-medium text-[var(--color-warning)]">Penyesuaian</p>
+            <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-warning)]">
+              {summary.totalAdjustNet > 0 ? '+' : summary.totalAdjustNet < 0 ? '−' : ''}
+              {formatQty(Math.abs(summary.totalAdjustNet))}
+            </p>
+          </div>
+          <div className="col-span-2 sm:col-span-1 rounded-lg bg-[var(--color-primary-soft)] p-3">
             <p className="text-[11px] font-medium text-[var(--color-primary)]">Saldo Akhir</p>
             <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-primary)]">
               {formatQty(summary.closingBalance, selectedItem.unit)}
@@ -204,7 +211,10 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
                       <TxTypeText type={tx.type} />
                     </td>
                     <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap text-[var(--color-text-secondary)]">
-                      {tx.lotNumber} · {tx.toLocation || tx.fromLocation || '—'}
+                      {tx.lotNumber} ·{' '}
+                      {tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
+                        ? `${tx.fromLocation} → ${tx.toLocation}`
+                        : tx.toLocation || tx.fromLocation || '—'}
                     </td>
                     <td className="py-2.5 px-3 text-xs text-[var(--color-text-secondary)]">
                       <span className="font-mono text-[var(--color-text-primary)]">{tx.referenceDoc}</span> · {tx.counterparty}

@@ -2,14 +2,18 @@ import React, { useState } from 'react';
 import {
   ArrowLeftRight,
   Boxes,
+  Camera,
   ClipboardCheck,
+  CloudOff,
   FileText,
   LayoutDashboard,
+  LogOut,
   MoreHorizontal,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Printer,
+  RefreshCw,
   Search,
   Settings,
   ShoppingCart,
@@ -17,24 +21,32 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import type { ThemeMode } from '../../hooks/useTheme';
-import type { AppRoute, UserRole } from '../../types/inventory';
+import type { AppNotification, AppRoute, AuthUser } from '../../types/inventory';
 import { ROLE_LABELS } from '../../types/inventory';
+import { NotificationPopover } from '../ui/NotificationPopover';
 import { PWAInstallButton } from '../ui/PWAInstallButton';
 
 interface AppShellProps {
   route: AppRoute;
   onNavigate: (route: AppRoute) => void;
   companyName: string;
-  activeRole: UserRole;
-  operatorName: string;
-  onRoleChange: (role: UserRole) => void;
+  currentUser: AuthUser;
+  onLogout: () => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
   globalSearch: string;
   onGlobalSearchChange: (value: string) => void;
   onSubmitGlobalSearch: () => void;
+  onOpenScanner: () => void;
+  isOnline: boolean;
+  outboxCount: number;
+  conflictCount: number;
+  onOpenOfflineQueue: () => void;
+  notifications: AppNotification[];
+  readNotifIds: Set<string>;
+  onMarkAllNotifRead: () => void;
+  onSelectNotification: (notif: AppNotification) => void;
   reorderAlertCount: number;
   activeOpnameCount: number;
   children: React.ReactNode;
@@ -55,21 +67,28 @@ export const AppShell: React.FC<AppShellProps> = ({
   route,
   onNavigate,
   companyName,
-  activeRole,
-  operatorName,
-  onRoleChange,
+  currentUser,
+  onLogout,
   theme,
   onToggleTheme,
   globalSearch,
   onGlobalSearchChange,
   onSubmitGlobalSearch,
+  onOpenScanner,
+  isOnline,
+  outboxCount,
+  conflictCount,
+  onOpenOfflineQueue,
+  notifications,
+  readNotifIds,
+  onMarkAllNotifRead,
+  onSelectNotification,
   reorderAlertCount,
   activeOpnameCount,
   children,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const isOnline = useOnlineStatus();
 
   const navItems: Array<{
     id: AppRoute;
@@ -204,13 +223,23 @@ export const AppShell: React.FC<AppShellProps> = ({
               <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
             </button>
           ) : (
-            <div className="rounded-lg bg-[var(--color-bg-subtle)] px-3 py-2.5">
-              <p className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
-                {companyName}
-              </p>
-              <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)] truncate">
-                {operatorName} · {ROLE_LABELS[activeRole]}
-              </p>
+            <div className="rounded-lg bg-[var(--color-bg-subtle)] px-3 py-2.5 space-y-2">
+              <div>
+                <p className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
+                  {companyName}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)] truncate">
+                  {currentUser.displayName} · {ROLE_LABELS[currentUser.role]}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onLogout}
+                className="w-full min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
+              >
+                <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Keluar
+              </button>
             </div>
           )}
         </div>
@@ -256,23 +285,46 @@ export const AppShell: React.FC<AppShellProps> = ({
             />
           </form>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton compact />
-
-            <label className="sr-only" htmlFor="role-switcher">
-              Pilih peran aktif
-            </label>
-            <select
-              id="role-switcher"
-              value={activeRole}
-              onChange={(e) => onRoleChange(e.target.value as UserRole)}
-              aria-label="Simulasi peran pengguna"
-              className="min-h-[40px] sm:min-h-[36px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)]"
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              aria-label="Scan barcode lewat kamera"
+              title="Scan Barcode"
+              className="flex h-10 w-10 sm:h-9 sm:w-auto sm:px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
             >
-              <option value="admin">Admin</option>
-              <option value="editor">Editor</option>
-              <option value="viewer">Viewer</option>
-            </select>
+              <Camera className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+              <span className="hidden xl:inline text-xs font-semibold">Scan</span>
+            </button>
+
+            {(outboxCount > 0 || !isOnline) && (
+              <button
+                type="button"
+                onClick={onOpenOfflineQueue}
+                aria-label={`Antrean sinkronisasi offline (${outboxCount} transaksi)`}
+                className={`flex h-10 sm:h-9 px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold ${
+                  conflictCount > 0
+                    ? 'border-[var(--color-danger)] bg-[var(--color-danger-soft)] text-[var(--color-danger)]'
+                    : 'border-[var(--color-warning)]/60 bg-[var(--color-warning-soft)] text-[var(--color-warning)]'
+                }`}
+              >
+                {outboxCount > 0 ? (
+                  <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
+                ) : (
+                  <CloudOff className="h-3.5 w-3.5" strokeWidth={2} />
+                )}
+                <span className="font-mono tabular-nums">{outboxCount}</span>
+              </button>
+            )}
+
+            <NotificationPopover
+              notifications={notifications}
+              readIds={readNotifIds}
+              onMarkAllRead={onMarkAllNotifRead}
+              onSelectNotification={onSelectNotification}
+            />
+
+            <PWAInstallButton compact />
 
             <button
               type="button"
@@ -286,6 +338,16 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <Moon className="h-4 w-4" strokeWidth={1.75} />
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Keluar dari akun"
+              title="Keluar"
+              className="lg:hidden flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
+            >
+              <LogOut className="h-4 w-4" strokeWidth={1.75} />
+            </button>
           </div>
         </header>
 
@@ -294,22 +356,29 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center justify-center gap-2 border-b border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] px-4 py-2 text-xs font-medium text-[var(--color-warning)]"
+            className="flex flex-wrap items-center justify-center gap-2 border-b border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] px-4 py-2 text-xs font-medium text-[var(--color-warning)]"
           >
             <WifiOff className="h-4 w-4 shrink-0" strokeWidth={1.75} />
             <span>
-              Mode Offline — Aplikasi tetap dapat membaca, mencari, dan mencetak data lokal yang tersimpan.
+              Mode Offline — Transaksi baru ditampung di antrean lokal{outboxCount > 0 ? ` (${outboxCount} menunggu sinkron)` : ''}.
             </span>
+            <button
+              type="button"
+              onClick={onOpenOfflineQueue}
+              className="underline font-semibold hover:opacity-80"
+            >
+              Lihat Antrean
+            </button>
           </div>
         )}
 
-        {activeRole === 'viewer' && (
+        {currentUser.role === 'viewer' && (
           <div
             role="status"
             className="flex items-center justify-center gap-2 border-b border-[var(--color-info)]/30 bg-[var(--color-info-soft)] px-4 py-1.5 text-xs font-medium text-[var(--color-info)]"
           >
             <span>
-              Mode <strong>Viewer (Baca Saja)</strong> — Aksi tambah, ubah, dan transaksi dinonaktifkan. Ubah peran di pojok kanan atas untuk menguji pengeditan.
+              Mode <strong>Viewer (Baca Saja)</strong> — Anda dapat melihat stok, foto barang, dan mencetak kartu stok PDF. Hubungi Admin bila memerlukan akses edit.
             </span>
           </div>
         )}

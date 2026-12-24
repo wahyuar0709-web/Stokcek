@@ -8,6 +8,7 @@ import type {
   PrintDocument,
   PurchaseRequest,
   StockBatch,
+  WarehouseLocation,
   WarehouseSettings,
 } from '../../types/inventory';
 import { CATEGORY_LABELS, PR_STATUS_LABELS, TX_TYPE_LABELS } from '../../types/inventory';
@@ -16,6 +17,7 @@ import { BarcodeSvg } from '../ui/BarcodeSvg';
 interface PrintRootProps {
   doc: PrintDocument | null;
   settings: WarehouseSettings;
+  locations: WarehouseLocation[];
   items: InventoryItem[];
   batches: StockBatch[];
   transactions: InventoryTransaction[];
@@ -25,6 +27,7 @@ interface PrintRootProps {
 export const PrintRoot: React.FC<PrintRootProps> = ({
   doc,
   settings,
+  locations,
   items,
   batches,
   transactions,
@@ -122,7 +125,11 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
                     {TX_TYPE_LABELS[tx.type]} · <span className="font-mono">{tx.referenceDoc}</span>
                   </td>
                   <td className="border border-black px-2 py-1.5 font-mono whitespace-nowrap">
-                    {tx.lotNumber} ({tx.toLocation || tx.fromLocation || '—'})
+                    {tx.lotNumber} (
+                    {tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
+                      ? `${tx.fromLocation} → ${tx.toLocation}`
+                      : tx.toLocation || tx.fromLocation || '—'}
+                    )
                   </td>
                   <td className="border border-black px-2 py-1.5">
                     {tx.counterparty} {tx.reason ? `· ${tx.reason}` : ''}
@@ -139,6 +146,18 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
                 </tr>
               ))
             )}
+            <tr className="bg-neutral-50 text-[11px]">
+              <td colSpan={4} className="border border-black px-2 py-1 font-medium">
+                Ringkasan Penyesuaian Opname (Net ADJUST)
+              </td>
+              <td colSpan={2} className="border border-black px-2 py-1 text-right font-mono tabular-nums font-semibold">
+                {summary.totalAdjustNet > 0 ? '+' : summary.totalAdjustNet < 0 ? '−' : ''}
+                {formatQty(Math.abs(summary.totalAdjustNet), item.unit)}
+              </td>
+              <td className="border border-black px-2 py-1 text-right font-mono text-[10px] text-neutral-700">
+                Awal + In − Out
+              </td>
+            </tr>
             <tr className="font-bold bg-neutral-100">
               <td colSpan={4} className="border border-black px-2 py-1.5">
                 Saldo Akhir Periode
@@ -226,13 +245,19 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
           ? 'grid-cols-2 gap-3'
           : 'grid-cols-1 gap-4 max-w-[100mm]';
 
+    const isThermal = doc.format === 'rack-100x50';
     return (
       <div id="print-root" className="bg-white text-black">
+        {isThermal && (
+          <style>{`@media print { @page { size: 100mm 50mm; margin: 2.5mm; } }`}</style>
+        )}
         <div className={`grid ${gridCls}`}>
           {expanded.map((it, idx) => (
             <div
               key={`${it.id}-${idx}`}
-              className="print-avoid-break border border-black rounded p-2.5 flex flex-col justify-between bg-white"
+              className={`print-avoid-break border border-black rounded p-2.5 flex flex-col justify-between bg-white ${
+                isThermal ? 'h-[45mm] break-after-page' : ''
+              }`}
             >
               <div>
                 <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wide border-b border-black pb-0.5">
@@ -259,8 +284,63 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
     );
   }
 
+  if (doc.kind === 'rack-labels') {
+    const selectedLocs = doc.locationCodes
+      .map((code) => locations.find((l) => l.code === code))
+      .filter((loc): loc is WarehouseLocation => Boolean(loc));
+    const expanded: WarehouseLocation[] = [];
+    for (const loc of selectedLocs) {
+      for (let c = 0; c < doc.copies; c++) expanded.push(loc);
+    }
+    const gridCls =
+      doc.format === 'a4-24'
+        ? 'grid-cols-3 gap-2'
+        : doc.format === 'a4-12'
+          ? 'grid-cols-2 gap-3'
+          : 'grid-cols-1 gap-4 max-w-[100mm]';
+    const isThermal = doc.format === 'rack-100x50';
+
+    return (
+      <div id="print-root" className="bg-white text-black">
+        {isThermal && (
+          <style>{`@media print { @page { size: 100mm 50mm; margin: 2.5mm; } }`}</style>
+        )}
+        <div className={`grid ${gridCls}`}>
+          {expanded.map((loc, idx) => (
+            <div
+              key={`${loc.code}-${idx}`}
+              className={`print-avoid-break border border-black rounded p-2.5 flex flex-col justify-between bg-white ${
+                isThermal ? 'h-[45mm] break-after-page' : ''
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wide border-b border-black pb-0.5">
+                  <span>{settings.companyName}</span>
+                  <span className="font-mono">ZONA {loc.zone}</span>
+                </div>
+                <p className={`mt-1 font-mono font-bold tracking-tight ${doc.format === 'a4-24' ? 'text-base' : 'text-xl'}`}>
+                  {loc.code}
+                </p>
+                <p className="text-[9px] text-neutral-700 mt-0.5 leading-tight">
+                  {loc.description || `Rak ${loc.rack || '—'} · Bin ${loc.bin || '—'}`}
+                </p>
+              </div>
+              <div className="mt-2 pt-1">
+                <BarcodeSvg
+                  value={loc.code}
+                  height={doc.format === 'a4-24' ? 30 : 42}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   // Purchase Requests A4 Summary
   const prs = purchaseRequests.filter((p) => doc.prIds.includes(p.id));
+  const showCost = settings.activeRole === 'admin';
   const totalEst = prs.reduce((s, p) => s + p.estimatedCost, 0);
 
   return (
@@ -278,7 +358,7 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
             <th className="border border-black px-2 py-1.5 text-left">Supplier</th>
             <th className="border border-black px-2 py-1.5 text-left">Status</th>
             <th className="border border-black px-2 py-1.5 text-right">Diterima / Diminta</th>
-            <th className="border border-black px-2 py-1.5 text-right">Est. Biaya</th>
+            {showCost && <th className="border border-black px-2 py-1.5 text-right">Est. Biaya</th>}
           </tr>
         </thead>
         <tbody>
@@ -293,19 +373,23 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
               <td className="border border-black px-2 py-1.5 text-right font-mono tabular-nums">
                 {formatQty(pr.receivedQty)} / {formatQty(pr.requestedQty, pr.unit)}
               </td>
-              <td className="border border-black px-2 py-1.5 text-right font-mono tabular-nums">
-                {formatCurrencyIDR(pr.estimatedCost)}
-              </td>
+              {showCost && (
+                <td className="border border-black px-2 py-1.5 text-right font-mono tabular-nums">
+                  {formatCurrencyIDR(pr.estimatedCost)}
+                </td>
+              )}
             </tr>
           ))}
-          <tr className="font-bold bg-neutral-100">
-            <td colSpan={5} className="border border-black px-2 py-1.5 text-right">
-              Total Estimasi Pembelian
-            </td>
-            <td className="border border-black px-2 py-1.5 text-right font-mono tabular-nums">
-              {formatCurrencyIDR(totalEst)}
-            </td>
-          </tr>
+          {showCost && (
+            <tr className="font-bold bg-neutral-100">
+              <td colSpan={5} className="border border-black px-2 py-1.5 text-right">
+                Total Estimasi Pembelian
+              </td>
+              <td className="border border-black px-2 py-1.5 text-right font-mono tabular-nums">
+                {formatCurrencyIDR(totalEst)}
+              </td>
+            </tr>
+          )}
         </tbody>
       </table>
       <div className="print-avoid-break grid grid-cols-2 gap-12 mt-10 text-xs text-center">

@@ -274,30 +274,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-2 items-end h-44 pt-4">
-            {chartDays.map((day) => {
-              const inH = Math.round((day.inCount / maxBar) * 100);
-              const outH = Math.round((day.outCount / maxBar) * 100);
-              return (
-                <div key={day.key} className="flex flex-col items-center h-full justify-end gap-2">
-                  <div className="flex items-end gap-1 h-32 w-full justify-center">
-                    <div
-                      title={`Masuk: ${day.inCount}`}
-                      className="w-3 sm:w-4 rounded-t-sm bg-[var(--color-success)] transition-all"
-                      style={{ height: day.inCount > 0 ? `${Math.max(12, inH)}%` : '3px', opacity: day.inCount > 0 ? 1 : 0.18 }}
-                    />
-                    <div
-                      title={`Keluar: ${day.outCount}`}
-                      className="w-3 sm:w-4 rounded-t-sm bg-[var(--color-danger)] transition-all"
-                      style={{ height: day.outCount > 0 ? `${Math.max(12, outH)}%` : '3px', opacity: day.outCount > 0 ? 1 : 0.18 }}
-                    />
-                  </div>
-                  <span className="text-[10px] sm:text-[11px] font-mono tabular-nums text-[var(--color-text-muted)] whitespace-nowrap">
-                    {day.label}
-                  </span>
-                </div>
-              );
-            })}
+          <div className="w-full h-44">
+            <svg
+              viewBox="0 0 700 170"
+              className="w-full h-full"
+              role="img"
+              aria-label="Grafik aktivitas barang masuk dan keluar 7 hari terakhir"
+            >
+              <line x1="0" y1="136" x2="700" y2="136" stroke="var(--color-border-default)" strokeWidth="1" />
+              {chartDays.map((day, idx) => {
+                const centerX = idx * 100 + 50;
+                const inH = day.inCount > 0 ? Math.max(12, Math.round((day.inCount / maxBar) * 116)) : 3;
+                const outH = day.outCount > 0 ? Math.max(12, Math.round((day.outCount / maxBar) * 116)) : 3;
+                return (
+                  <g key={day.key}>
+                    <rect
+                      x={centerX - 18}
+                      y={136 - inH}
+                      width="15"
+                      height={inH}
+                      rx="3"
+                      fill="var(--color-success)"
+                      opacity={day.inCount > 0 ? 1 : 0.2}
+                    >
+                      <title>{`${day.label} — Masuk: ${day.inCount}`}</title>
+                    </rect>
+                    <rect
+                      x={centerX + 3}
+                      y={136 - outH}
+                      width="15"
+                      height={outH}
+                      rx="3"
+                      fill="var(--color-danger)"
+                      opacity={day.outCount > 0 ? 1 : 0.2}
+                    >
+                      <title>{`${day.label} — Keluar: ${day.outCount}`}</title>
+                    </rect>
+                    <text
+                      x={centerX}
+                      y="158"
+                      textAnchor="middle"
+                      fontSize="12"
+                      fill="var(--color-text-muted)"
+                      fontFamily="var(--font-mono)"
+                    >
+                      {day.label}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
           </div>
         </section>
 
