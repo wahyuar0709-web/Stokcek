@@ -1,0 +1,423 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  Plus,
+  Printer,
+  ShoppingCart,
+} from 'lucide-react';
+import { formatDateID } from '../domain/dates';
+import { formatCurrencyIDR, formatQty, subQty } from '../domain/qty';
+import { ALLOWED_PR_TRANSITIONS, isActivePRStatus } from '../domain/validation';
+import type {
+  InventoryItem,
+  PurchaseRequest,
+  PurchaseRequestStatus,
+} from '../types/inventory';
+import { PR_STATUS_LABELS } from '../types/inventory';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Modal } from '../components/ui/Modal';
+import {
+  CriticalityLabel,
+  PRStatusText,
+  StockStatusLabel,
+} from '../components/ui/StatusIndicators';
+
+interface ReorderPRViewProps {
+  items: InventoryItem[];
+  purchaseRequests: PurchaseRequest[];
+  canEdit: boolean;
+  onCreatePR: (payload: {
+    itemId: string;
+    requestedQty: number;
+    notes: string;
+    supplierName?: string;
+  }) => string | null;
+  onUpdatePRStatus: (prId: string, nextStatus: PurchaseRequestStatus) => string | null;
+  onReceiveFromPR: (pr: PurchaseRequest) => void;
+  onPrintPRs: (prIds: string[]) => void;
+}
+
+export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
+  items,
+  purchaseRequests,
+  canEdit,
+  onCreatePR,
+  onUpdatePRStatus,
+  onReceiveFromPR,
+  onPrintPRs,
+}) => {
+  const [tab, setTab] = useState<'alerts' | 'prs'>('alerts');
+  const [prModalItem, setPrModalItem] = useState<InventoryItem | null>(null);
+  const [reqQty, setReqQty] = useState('');
+  const [supplier, setSupplier] = useState('');
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const activePrByItem = useMemo(() => {
+    const map = new Map<string, PurchaseRequest[]>();
+    for (const pr of purchaseRequests) {
+      if (!isActivePRStatus(pr.status)) continue;
+      const list = map.get(pr.itemId) ?? [];
+      list.push(pr);
+      map.set(pr.itemId, list);
+    }
+    return map;
+  }, [purchaseRequests]);
+
+  const reorderItems = useMemo(() => {
+    return items
+      .filter((it) => it.isActive && it.currentStock <= it.reorderPoint)
+      .sort((a, b) => {
+        const rank = (it: InventoryItem) =>
+          (it.currentStock <= 0 ? 0 : 10) +
+          (it.criticality === 'critical' ? 0 : it.criticality === 'essential' ? 2 : 4);
+        return rank(a) - rank(b);
+      });
+  }, [items]);
+
+  const openPRModal = (item: InventoryItem) => {
+    setPrModalItem(item);
+    const suggested = Math.max(
+      item.reorderPoint > 0 ? item.reorderPoint : 1,
+      subQty(item.maxStock, item.currentStock)
+    );
+    setReqQty(String(suggested > 0 ? suggested : 1));
+    setSupplier(item.supplierName);
+    setNotes('');
+    setError(null);
+  };
+
+  const handleSubmitPR = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!prModalItem) return;
+    const err = onCreatePR({
+      itemId: prModalItem.id,
+      requestedQty: Number(reqQty),
+      supplierName: supplier,
+      notes,
+    });
+    if (err) {
+      setError(err);
+      return;
+    }
+    setPrModalItem(null);
+    setTab('prs');
+  };
+
+  const activePRsForPrint = purchaseRequests
+    .filter((p) => p.status !== 'cancelled')
+    .map((p) => p.id);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1 w-fit">
+          <button
+            type="button"
+            onClick={() => setTab('alerts')}
+            className={`min-h-[40px] sm:min-h-[34px] rounded-md px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap ${
+              tab === 'alerts'
+                ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-semibold shadow-xs'
+                : 'text-[var(--color-text-secondary)]'
+            }`}
+          >
+            Peringatan Reorder ({reorderItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('prs')}
+            className={`min-h-[40px] sm:min-h-[34px] rounded-md px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap ${
+              tab === 'prs'
+                ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-semibold shadow-xs'
+                : 'text-[var(--color-text-secondary)]'
+            }`}
+          >
+            Daftar PR ({purchaseRequests.length})
+          </button>
+        </div>
+
+        {tab === 'prs' && activePRsForPrint.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onPrintPRs(activePRsForPrint)}
+            className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+          >
+            <Printer className="h-4 w-4" strokeWidth={1.75} />
+            Cetak Daftar PR
+          </button>
+        )}
+      </div>
+
+      {tab === 'alerts' ? (
+        reorderItems.length === 0 ? (
+          <EmptyState
+            icon={ShoppingCart}
+            title="Tidak ada item di bawah Reorder Point"
+            description="Seluruh barang aktif memiliki saldo di atas titik pemesanan ulang."
+          />
+        ) : (
+          <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-[var(--color-bg-subtle)] border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                  <tr>
+                    <th className="py-3 pl-4 pr-3">Barang</th>
+                    <th className="py-3 px-3">Kritikalitas</th>
+                    <th className="py-3 px-3 text-right">Stok / ROP / Max</th>
+                    <th className="py-3 px-3 text-right">Saran Pesan</th>
+                    <th className="py-3 px-3">Status PR Aktif</th>
+                    {canEdit && <th className="py-3 pl-3 pr-4 text-right">Aksi</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--color-border-default)]">
+                  {reorderItems.map((item) => {
+                    const existingPRs = activePrByItem.get(item.id) ?? [];
+                    const suggested = Math.max(0, subQty(item.maxStock, item.currentStock));
+                    return (
+                      <tr key={item.id} className="hover:bg-[var(--color-bg-subtle)]/50">
+                        <td className="py-3 pl-4 pr-3">
+                          <p className="font-semibold text-[var(--color-text-primary)]">
+                            {item.name}
+                          </p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-muted)]">
+                            <span className="font-mono">{item.sku}</span>
+                            <span aria-hidden="true">·</span>
+                            <StockStatusLabel item={item} />
+                            <span aria-hidden="true">·</span>
+                            <span>{item.supplierName || 'Tanpa supplier'}</span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <CriticalityLabel level={item.criticality} />
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                          <strong className="text-[var(--color-text-primary)]">
+                            {formatQty(item.currentStock)}
+                          </strong>{' '}
+                          / {formatQty(item.reorderPoint)} / {formatQty(item.maxStock)} {item.unit}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[var(--color-primary)] whitespace-nowrap">
+                          {formatQty(suggested, item.unit)}
+                        </td>
+                        <td className="py-3 px-3 text-xs">
+                          {existingPRs.length > 0 ? (
+                            <div className="inline-flex items-center gap-1.5 font-medium text-[var(--color-warning)]">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
+                              <span>
+                                {existingPRs.length} PR aktif (
+                                {existingPRs.map((p) => p.prNumber).join(', ')})
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[var(--color-text-muted)]">Belum ada PR</span>
+                          )}
+                        </td>
+                        {canEdit && (
+                          <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openPRModal(item)}
+                              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+                            >
+                              <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                              Buat PR
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      ) : purchaseRequests.length === 0 ? (
+        <EmptyState
+          icon={ShoppingCart}
+          title="Belum ada Permintaan Beli"
+          description="Buat PR dari tab Peringatan Reorder untuk mulai melacak pengadaan barang."
+        />
+      ) : (
+        <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-[var(--color-bg-subtle)] border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                <tr>
+                  <th className="py-3 pl-4 pr-3">No. PR / Tanggal</th>
+                  <th className="py-3 px-3">Barang</th>
+                  <th className="py-3 px-3">Status</th>
+                  <th className="py-3 px-3 text-right">Diterima / Diminta</th>
+                  <th className="py-3 px-3 text-right">Est. Nilai</th>
+                  {canEdit && <th className="py-3 pl-3 pr-4 text-right">Tindak Lanjut</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--color-border-default)]">
+                {purchaseRequests.map((pr) => {
+                  const nextStates = ALLOWED_PR_TRANSITIONS[pr.status].filter(
+                    (st) => st !== 'partial' && st !== 'received'
+                  );
+                  const canReceive = pr.status === 'approved' || pr.status === 'partial';
+                  return (
+                    <tr key={pr.id} className="hover:bg-[var(--color-bg-subtle)]/50">
+                      <td className="py-3 pl-4 pr-3 whitespace-nowrap">
+                        <p className="font-mono text-xs font-semibold text-[var(--color-text-primary)]">
+                          {pr.prNumber}
+                        </p>
+                        <p className="text-[11px] text-[var(--color-text-muted)]">
+                          {formatDateID(pr.createdAt)} · {pr.requestedByName}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3">
+                        <p className="font-medium text-[var(--color-text-primary)]">
+                          {pr.itemName}
+                        </p>
+                        <p className="text-xs text-[var(--color-text-muted)]">
+                          <span className="font-mono">{pr.sku}</span> · {pr.supplierName || '—'}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3">
+                        <PRStatusText status={pr.status} />
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                        <strong className="text-[var(--color-text-primary)]">
+                          {formatQty(pr.receivedQty)}
+                        </strong>{' '}
+                        / {formatQty(pr.requestedQty, pr.unit)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                        {formatCurrencyIDR(pr.estimatedCost)}
+                      </td>
+                      {canEdit && (
+                        <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {canReceive && (
+                              <button
+                                type="button"
+                                onClick={() => onReceiveFromPR(pr)}
+                                className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[var(--color-success)] px-2.5 text-xs font-semibold text-white"
+                              >
+                                <ArrowDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
+                                Terima IN
+                              </button>
+                            )}
+                            {nextStates.map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => onUpdatePRStatus(pr.id, st)}
+                                className={`min-h-[34px] rounded-md border border-[var(--color-border-strong)] px-2.5 text-xs font-medium hover:bg-[var(--color-bg-subtle)] ${
+                                  st === 'cancelled'
+                                    ? 'text-[var(--color-danger)]'
+                                    : 'text-[var(--color-text-primary)]'
+                                }`}
+                              >
+                                {st === 'submitted'
+                                  ? 'Ajukan'
+                                  : st === 'approved'
+                                    ? 'Setujui'
+                                    : st === 'draft'
+                                      ? 'Ke Draft'
+                                      : PR_STATUS_LABELS[st]}
+                              </button>
+                            ))}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Create PR Modal */}
+      <Modal
+        open={Boolean(prModalItem)}
+        onClose={() => setPrModalItem(null)}
+        title={prModalItem ? `Buat Permintaan Beli · ${prModalItem.sku}` : 'Buat PR'}
+        subtitle={prModalItem?.name}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPrModalItem(null)}
+              className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              form="pr-form"
+              className="min-h-[44px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)]"
+            >
+              Simpan Draft PR
+            </button>
+          </>
+        }
+      >
+        {prModalItem && (
+          <form id="pr-form" onSubmit={handleSubmitPR} className="space-y-4">
+            {error && (
+              <p className="rounded-lg bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]">
+                {error}
+              </p>
+            )}
+            {(activePrByItem.get(prModalItem.id)?.length ?? 0) > 0 && (
+              <div className="flex items-start gap-2 rounded-lg bg-[var(--color-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--color-warning)]">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={2} />
+                <span>
+                  Perhatian: item ini sudah memiliki PR aktif. Pastikan tidak terjadi pemesanan ganda.
+                </span>
+              </div>
+            )}
+            <div>
+              <label htmlFor="pr-qty" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+                Jumlah Diminta ({prModalItem.unit}) *
+              </label>
+              <input
+                id="pr-qty"
+                type="number"
+                min={prModalItem.allowDecimal ? '0.001' : '1'}
+                step={prModalItem.allowDecimal ? '0.001' : '1'}
+                value={reqQty}
+                onChange={(e) => setReqQty(e.target.value)}
+                required
+                className="mt-1 w-full min-h-[44px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 font-mono text-base sm:text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="pr-supplier" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+                Supplier Tujuan
+              </label>
+              <input
+                id="pr-supplier"
+                type="text"
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+                className="mt-1 w-full min-h-[44px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="pr-notes" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+                Catatan Prioritas / Kebutuhan
+              </label>
+              <textarea
+                id="pr-notes"
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Contoh: Diperlukan sebelum jadwal PM minggu depan."
+                className="mt-1 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 py-2 text-base sm:text-sm"
+              />
+            </div>
+          </form>
+        )}
+      </Modal>
+    </div>
+  );
+};

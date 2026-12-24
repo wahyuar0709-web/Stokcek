@@ -1,0 +1,496 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
+  Minus,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import { formatDateTimeID } from '../domain/dates';
+import { addQty, formatQty, subQty } from '../domain/qty';
+import type {
+  ItemCategory,
+  StockBatch,
+  StockCountSession,
+  WarehouseLocation,
+} from '../types/inventory';
+import { CATEGORY_LABELS } from '../types/inventory';
+import { EmptyState } from '../components/ui/EmptyState';
+import { ConfirmModal, Modal } from '../components/ui/Modal';
+import { OpnameStatusText } from '../components/ui/StatusIndicators';
+
+interface OpnameViewProps {
+  sessions: StockCountSession[];
+  batches: StockBatch[];
+  locations: WarehouseLocation[];
+  canEdit: boolean;
+  onCreateSession: (payload: {
+    title: string;
+    scopeType: 'all' | 'zone' | 'category' | 'critical';
+    scopeValue: string;
+  }) => { error: string | null; sessionId?: string };
+  onUpdateEntry: (
+    sessionId: string,
+    entryId: string,
+    physicalQty: number | null,
+    reason: string
+  ) => string | null;
+  onPostSession: (sessionId: string) => string | null;
+  onCancelSession: (sessionId: string) => string | null;
+}
+
+export const OpnameView: React.FC<OpnameViewProps> = ({
+  sessions,
+  batches,
+  locations,
+  canEdit,
+  onCreateSession,
+  onUpdateEntry,
+  onPostSession,
+  onCancelSession,
+}) => {
+  const [selectedId, setSelectedId] = useState<string>(sessions[0]?.id ?? '');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [title, setTitle] = useState('');
+  const [scopeType, setScopeType] = useState<'all' | 'zone' | 'category' | 'critical'>('zone');
+  const [scopeValue, setScopeValue] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [confirmPost, setConfirmPost] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+
+  const zones = useMemo(
+    () => Array.from(new Set(locations.map((l) => l.zone))).sort(),
+    [locations]
+  );
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === selectedId) ?? sessions[0] ?? null,
+    [sessions, selectedId]
+  );
+
+  const livePosMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const b of batches) {
+      map.set(b.id, b.status === 'depleted' ? 0 : b.quantity);
+    }
+    return map;
+  }, [batches]);
+
+  const handleOpenCreate = () => {
+    setFormError(null);
+    setTitle('');
+    setScopeType('zone');
+    setScopeValue(zones[0] ?? 'RM');
+    setCreateOpen(true);
+  };
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = onCreateSession({
+      title,
+      scopeType,
+      scopeValue: scopeType === 'all' ? 'all' : scopeType === 'critical' ? 'critical' : scopeValue,
+    });
+    if (res.error) {
+      setFormError(res.error);
+      return;
+    }
+    if (res.sessionId) setSelectedId(res.sessionId);
+    setCreateOpen(false);
+  };
+
+  const countedCount = activeSession
+    ? activeSession.entries.filter((e) => e.physicalQty !== null).length
+    : 0;
+  const isLocked =
+    activeSession?.status === 'completed' || activeSession?.status === 'cancelled';
+
+  const inputCls =
+    'mt-1 w-full min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm';
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-sm text-[var(--color-text-secondary)]">
+          Hitung fisik per zona, kategori, atau spare part kritis dengan deteksi konflik stok <em>live</em> sebelum posting.
+        </p>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={handleOpenCreate}
+            className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" strokeWidth={2} />
+            Buat Sesi Opname
+          </button>
+        )}
+      </div>
+
+      {sessions.length === 0 ? (
+        <EmptyState
+          icon={ClipboardCheck}
+          title="Belum ada sesi Stock Opname"
+          description="Buat sesi cycle count untuk mencocokkan stok fisik di rak dengan saldo sistem."
+        />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Session List */}
+          <div className="lg:col-span-4 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] divide-y divide-[var(--color-border-default)] overflow-hidden">
+            {sessions.map((session) => {
+              const selected = activeSession?.id === session.id;
+              const done = session.entries.filter((e) => e.physicalQty !== null).length;
+              return (
+                <button
+                  key={session.id}
+                  type="button"
+                  onClick={() => setSelectedId(session.id)}
+                  className={`w-full text-left p-4 transition-colors ${
+                    selected
+                      ? 'bg-[var(--color-primary-soft)]/60'
+                      : 'hover:bg-[var(--color-bg-subtle)]/60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold text-[var(--color-text-secondary)]">
+                      {session.code}
+                    </span>
+                    <OpnameStatusText status={session.status} />
+                  </div>
+                  <p className="mt-1 text-sm font-semibold text-[var(--color-text-primary)]">
+                    {session.title}
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                    <span className="font-mono tabular-nums">
+                      {done}/{session.entries.length}
+                    </span>{' '}
+                    posisi dihitung · {session.createdByName}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Session Detail */}
+          {activeSession && (
+            <div className="lg:col-span-8 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
+              <div className="p-4 sm:p-5 border-b border-[var(--color-border-default)] flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-muted)]">
+                    <span className="font-mono font-semibold text-[var(--color-text-primary)]">
+                      {activeSession.code}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <OpnameStatusText status={activeSession.status} />
+                    <span aria-hidden="true">·</span>
+                    <span>{formatDateTimeID(activeSession.createdAt)}</span>
+                  </div>
+                  <h2 className="mt-1 text-base font-bold text-[var(--color-text-primary)]">
+                    {activeSession.title}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
+                    Progres hitung: <strong className="font-mono tabular-nums">{countedCount}/{activeSession.entries.length}</strong> posisi
+                    {activeSession.postedAt && ` · Diposting ${formatDateTimeID(activeSession.postedAt)}`}
+                  </p>
+                </div>
+                {canEdit && !isLocked && (
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCancel(true)}
+                      aria-label="Batalkan sesi opname"
+                      className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+                    >
+                      <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                      Batalkan
+                    </button>
+                    <button
+                      type="button"
+                      disabled={countedCount < activeSession.entries.length}
+                      onClick={() => setConfirmPost(true)}
+                      className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
+                      Posting Penyesuaian
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="divide-y divide-[var(--color-border-default)]">
+                {activeSession.entries.map((entry) => {
+                  const liveQty = livePosMap.get(entry.posId) ?? 0;
+                  const drift = !isLocked && liveQty !== entry.snapshotSystemQty;
+                  const compareQty = isLocked
+                    ? entry.liveStockAtPost ?? entry.snapshotSystemQty
+                    : liveQty;
+                  const variance =
+                    entry.physicalQty !== null ? subQty(entry.physicalQty, compareQty) : null;
+                  const step = entry.allowDecimal ? 0.5 : 1;
+
+                  return (
+                    <div key={entry.id} className="p-4 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[var(--color-text-primary)]">
+                            {entry.itemName}
+                          </p>
+                          <p className="mt-0.5 text-xs font-mono text-[var(--color-text-secondary)]">
+                            {entry.sku} · {entry.lotNumber} · {entry.locationCode}
+                          </p>
+                          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                            Snapshot: <strong className="font-mono tabular-nums">{formatQty(entry.snapshotSystemQty, entry.unit)}</strong>
+                            {!isLocked && (
+                              <>
+                                {' '}· Stok Live: <strong className="font-mono tabular-nums">{formatQty(liveQty, entry.unit)}</strong>
+                              </>
+                            )}
+                            {entry.hadConflict && (
+                              <span className="ml-2 inline-flex items-center gap-1 font-semibold text-[var(--color-warning)]">
+                                <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
+                                Konflik live terdeteksi saat posting
+                              </span>
+                            )}
+                          </p>
+                          {drift && (
+                            <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-warning)]">
+                              <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
+                              Stok berubah selama sesi berlangsung — selisih dihitung terhadap stok live.
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Count Input (>=48px stepper on mobile) */}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {canEdit && !isLocked ? (
+                            <>
+                              <button
+                                type="button"
+                                aria-label={`Kurangi hitung ${entry.sku}`}
+                                onClick={() => {
+                                  const curr = entry.physicalQty ?? compareQty;
+                                  const next = Math.max(0, subQty(curr, step));
+                                  onUpdateEntry(activeSession.id, entry.id, next, entry.reason);
+                                }}
+                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+                              >
+                                <Minus className="h-4 w-4" strokeWidth={2} />
+                              </button>
+                              <input
+                                type="number"
+                                aria-label={`Hasil hitung fisik ${entry.sku}`}
+                                min="0"
+                                step={entry.allowDecimal ? '0.001' : '1'}
+                                value={entry.physicalQty === null ? '' : entry.physicalQty}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  onUpdateEntry(
+                                    activeSession.id,
+                                    entry.id,
+                                    val === '' ? null : Number(val),
+                                    entry.reason
+                                  );
+                                }}
+                                placeholder="Fisik"
+                                className="h-12 sm:h-10 w-24 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-center font-mono text-base sm:text-sm tabular-nums font-semibold"
+                              />
+                              <button
+                                type="button"
+                                aria-label={`Tambah hitung ${entry.sku}`}
+                                onClick={() => {
+                                  const curr = entry.physicalQty ?? compareQty;
+                                  const next = addQty(curr, step);
+                                  onUpdateEntry(activeSession.id, entry.id, next, entry.reason);
+                                }}
+                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+                              >
+                                <Plus className="h-4 w-4" strokeWidth={2} />
+                              </button>
+                            </>
+                          ) : (
+                            <span className="font-mono text-sm font-bold tabular-nums text-[var(--color-text-primary)]">
+                              Fisik: {entry.physicalQty === null ? '—' : formatQty(entry.physicalQty, entry.unit)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {variance !== null && (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
+                          <span
+                            className={`font-mono font-semibold tabular-nums whitespace-nowrap ${
+                              variance === 0
+                                ? 'text-[var(--color-success)]'
+                                : variance > 0
+                                  ? 'text-[var(--color-info)]'
+                                  : 'text-[var(--color-danger)]'
+                            }`}
+                          >
+                            Selisih: {variance > 0 ? '+' : ''}
+                            {formatQty(variance, entry.unit)}
+                          </span>
+                          {canEdit && !isLocked && variance !== 0 && (
+                            <input
+                              type="text"
+                              value={entry.reason}
+                              onChange={(e) =>
+                                onUpdateEntry(
+                                  activeSession.id,
+                                  entry.id,
+                                  entry.physicalQty,
+                                  e.target.value
+                                )
+                              }
+                              placeholder="Alasan selisih (mis. susut / salah catat)..."
+                              className="flex-1 min-h-[38px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-sm"
+                            />
+                          )}
+                          {isLocked && entry.adjustmentTxId && (
+                            <span className="font-mono text-[var(--color-text-muted)]">
+                              · ID Adjust: {entry.adjustmentTxId}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Create Opname Modal */}
+      <Modal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Buat Sesi Stock Opname"
+        subtitle="Snapshot saldo saat ini akan direkam sebagai acuan deteksi konflik live."
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              form="opname-create-form"
+              className="min-h-[44px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)]"
+            >
+              Mulai Hitung
+            </button>
+          </>
+        }
+      >
+        <form id="opname-create-form" onSubmit={handleCreateSubmit} className="space-y-4">
+          {formError && (
+            <p className="rounded-lg bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]">
+              {formError}
+            </p>
+          )}
+          <div>
+            <label htmlFor="so-title" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+              Judul Sesi *
+            </label>
+            <input
+              id="so-title"
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Contoh: Cycle Count Zona RM — Akhir Bulan"
+              required
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="so-scope" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+              Cakupan Hitung
+            </label>
+            <select
+              id="so-scope"
+              value={scopeType}
+              onChange={(e) => {
+                const next = e.target.value as 'all' | 'zone' | 'category' | 'critical';
+                setScopeType(next);
+                if (next === 'zone') setScopeValue(zones[0] ?? 'RM');
+                if (next === 'category') setScopeValue('spare_part');
+              }}
+              className={inputCls}
+            >
+              <option value="zone">Per Zona Rak</option>
+              <option value="category">Per Kategori Barang</option>
+              <option value="critical">Spare Part &amp; Bahan Kritis</option>
+              <option value="all">Seluruh Gudang</option>
+            </select>
+          </div>
+          {scopeType === 'zone' && (
+            <div>
+              <label htmlFor="so-zone" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+                Pilih Zona
+              </label>
+              <select
+                id="so-zone"
+                value={scopeValue}
+                onChange={(e) => setScopeValue(e.target.value)}
+                className={`${inputCls} font-mono`}
+              >
+                {zones.map((z) => (
+                  <option key={z} value={z}>
+                    Zona {z}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {scopeType === 'category' && (
+            <div>
+              <label htmlFor="so-cat" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+                Pilih Kategori
+              </label>
+              <select
+                id="so-cat"
+                value={scopeValue}
+                onChange={(e) => setScopeValue(e.target.value)}
+                className={inputCls}
+              >
+                {(Object.keys(CATEGORY_LABELS) as ItemCategory[]).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {CATEGORY_LABELS[cat]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      <ConfirmModal
+        open={confirmPost}
+        onClose={() => setConfirmPost(false)}
+        onConfirm={() => {
+          if (activeSession) onPostSession(activeSession.id);
+        }}
+        title="Setujui & Posting Stock Opname?"
+        description="Sistem akan membaca ulang stok live setiap posisi, mencatat transaksi penyesuaian (ADJUST) bagi item berselisih, dan mengunci sesi ini secara permanen."
+        confirmLabel="Posting Penyesuaian"
+      />
+
+      <ConfirmModal
+        open={confirmCancel}
+        onClose={() => setConfirmCancel(false)}
+        onConfirm={() => {
+          if (activeSession) onCancelSession(activeSession.id);
+        }}
+        title="Batalkan Sesi Opname?"
+        description="Sesi akan dikunci sebagai dibatalkan tanpa mengubah saldo stok."
+        confirmLabel="Ya, Batalkan"
+        danger
+      />
+    </div>
+  );
+};

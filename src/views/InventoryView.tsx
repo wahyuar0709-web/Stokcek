@@ -1,0 +1,457 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  Boxes,
+  Plus,
+  Search,
+} from 'lucide-react';
+import { classifyExpiry, formatDateID, getTodayWIB } from '../domain/dates';
+import { sortPositionsFEFO } from '../domain/fefo';
+import { formatQty } from '../domain/qty';
+import type {
+  CriticalityLevel,
+  InventoryItem,
+  ItemCategory,
+  StockBatch,
+  WarehouseLocation,
+} from '../types/inventory';
+import { CATEGORY_LABELS } from '../types/inventory';
+import { EmptyState } from '../components/ui/EmptyState';
+import {
+  CriticalityLabel,
+  getItemStockState,
+  StockStatusLabel,
+} from '../components/ui/StatusIndicators';
+import type { TxModalMode } from '../components/modals/TransactionModal';
+
+interface InventoryViewProps {
+  items: InventoryItem[];
+  batches: StockBatch[];
+  locations: WarehouseLocation[];
+  searchQuery: string;
+  onSearchChange: (value: string) => void;
+  initialStatusFilter?: 'all' | 'low' | 'out';
+  warnDays: number;
+  cautionDays: number;
+  canEdit: boolean;
+  onAddItem: () => void;
+  onSelectItem: (itemId: string) => void;
+  onOpenTx: (mode: TxModalMode, itemId: string) => void;
+}
+
+export const InventoryView: React.FC<InventoryViewProps> = ({
+  items,
+  batches,
+  locations,
+  searchQuery,
+  onSearchChange,
+  initialStatusFilter = 'all',
+  warnDays,
+  cautionDays,
+  canEdit,
+  onAddItem,
+  onSelectItem,
+  onOpenTx,
+}) => {
+  const [categoryFilter, setCategoryFilter] = useState<'all' | ItemCategory>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'safe'>(
+    initialStatusFilter
+  );
+  const [critFilter, setCritFilter] = useState<'all' | CriticalityLevel>('all');
+  const [zoneFilter, setZoneFilter] = useState('all');
+  const [showInactive, setShowInactive] = useState(false);
+
+  const today = getTodayWIB();
+
+  const zones = useMemo(
+    () => Array.from(new Set(locations.map((l) => l.zone))).sort(),
+    [locations]
+  );
+
+  const batchesByItem = useMemo(() => {
+    const map = new Map<string, StockBatch[]>();
+    for (const b of batches) {
+      if (b.status === 'depleted' || b.quantity <= 0) continue;
+      const arr = map.get(b.itemId) ?? [];
+      arr.push(b);
+      map.set(b.itemId, arr);
+    }
+    return map;
+  }, [batches]);
+
+  const filtered = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((it) => {
+      if (!showInactive && !it.isActive) return false;
+      if (categoryFilter !== 'all' && it.category !== categoryFilter) return false;
+      if (critFilter !== 'all' && it.criticality !== critFilter) return false;
+      if (statusFilter !== 'all') {
+        const st = getItemStockState(it);
+        if (statusFilter === 'low' && st !== 'low' && st !== 'out') return false;
+        if (statusFilter === 'out' && st !== 'out') return false;
+        if (statusFilter === 'safe' && st !== 'safe') return false;
+      }
+      if (zoneFilter !== 'all') {
+        const itemBatches = batchesByItem.get(it.id) ?? [];
+        const matchesDefault = it.defaultLocationCode.startsWith(`${zoneFilter}-`);
+        const matchesAnyBatch = itemBatches.some((b) =>
+          b.locationCode.startsWith(`${zoneFilter}-`)
+        );
+        if (!matchesDefault && !matchesAnyBatch) return false;
+      }
+      if (q) {
+        const itemBatches = batchesByItem.get(it.id) ?? [];
+        const hay = [
+          it.sku,
+          it.name,
+          it.subCategory,
+          it.defaultLocationCode,
+          it.machineRef,
+          it.supplierName,
+          ...itemBatches.map((b) => `${b.lotNumber} ${b.locationCode}`),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    items,
+    batchesByItem,
+    searchQuery,
+    categoryFilter,
+    statusFilter,
+    critFilter,
+    zoneFilter,
+    showInactive,
+  ]);
+
+  const controlCls =
+    'min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)]';
+
+  return (
+    <div className="space-y-4">
+      {/* Toolbar */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1 w-fit max-w-full overflow-x-auto">
+          {(
+            [
+              ['all', 'Semua'],
+              ['raw_material', 'Raw Material'],
+              ['spare_part', 'Spare Part'],
+              ['tools_indirect', 'Tools & Indirect'],
+            ] as Array<['all' | ItemCategory, string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setCategoryFilter(id)}
+              className={`min-h-[40px] sm:min-h-[34px] rounded-md px-3 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+                categoryFilter === id
+                  ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-semibold shadow-xs'
+                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {canEdit && (
+          <button
+            type="button"
+            onClick={onAddItem}
+            className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" strokeWidth={2} />
+            Tambah Barang
+          </button>
+        )}
+      </div>
+
+      {/* Filters */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+        <div className="relative lg:col-span-5">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
+            strokeWidth={1.75}
+          />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Cari SKU, nama, lot, mesin, atau lokasi rak..."
+            aria-label="Filter katalog barang"
+            className={`${controlCls} w-full pl-9 placeholder:text-[var(--color-text-muted)]`}
+          />
+        </div>
+        <select
+          aria-label="Filter status stok"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'all' | 'low' | 'out' | 'safe')}
+          className={`${controlCls} lg:col-span-2`}
+        >
+          <option value="all">Semua Status</option>
+          <option value="low">Di Bawah ROP</option>
+          <option value="out">Stok Habis (0)</option>
+          <option value="safe">Stok Aman</option>
+        </select>
+        <select
+          aria-label="Filter kritikalitas"
+          value={critFilter}
+          onChange={(e) => setCritFilter(e.target.value as 'all' | CriticalityLevel)}
+          className={`${controlCls} lg:col-span-2`}
+        >
+          <option value="all">Semua Kritikalitas</option>
+          <option value="critical">Kritis</option>
+          <option value="essential">Esensial</option>
+          <option value="standard">Standar</option>
+        </select>
+        <select
+          aria-label="Filter zona rak"
+          value={zoneFilter}
+          onChange={(e) => setZoneFilter(e.target.value)}
+          className={`${controlCls} lg:col-span-2`}
+        >
+          <option value="all">Semua Zona</option>
+          {zones.map((z) => (
+            <option key={z} value={z}>
+              Zona {z}
+            </option>
+          ))}
+        </select>
+        <label className="lg:col-span-1 inline-flex items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap cursor-pointer min-h-[38px]">
+          <input
+            type="checkbox"
+            checked={showInactive}
+            onChange={(e) => setShowInactive(e.target.checked)}
+            className="h-4 w-4 rounded accent-[var(--color-primary)]"
+          />
+          Arsip
+        </label>
+      </div>
+
+      {/* Results Count */}
+      <p className="text-xs text-[var(--color-text-muted)]">
+        Menampilkan <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{filtered.length}</strong> item
+      </p>
+
+      {filtered.length === 0 ? (
+        <EmptyState
+          icon={Boxes}
+          title="Tidak ada barang yang cocok"
+          description="Coba ubah kata kunci pencarian atau filter kategori dan status stok."
+          action={
+            canEdit && (
+              <button
+                type="button"
+                onClick={onAddItem}
+                className="min-h-[44px] inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)]"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2} />
+                Tambah Barang Pertama
+              </button>
+            )
+          }
+        />
+      ) : (
+        <>
+          {/* Desktop Table */}
+          <div className="hidden md:block rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-[var(--color-bg-subtle)] border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                  <tr>
+                    <th className="py-3 pl-4 pr-3">SKU &amp; Nama Barang</th>
+                    <th className="py-3 px-3">Kategori</th>
+                    <th className="py-3 px-3">Lokasi / Batch FEFO</th>
+                    <th className="py-3 px-3">Kritikalitas</th>
+                    <th className="py-3 px-3 text-right">Stok Saat Ini</th>
+                    <th className="py-3 px-3 text-right">ROP</th>
+                    <th className="py-3 px-3">Status</th>
+                    {canEdit && <th className="py-3 pl-3 pr-4 text-right">Aksi Cepat</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--color-border-default)]">
+                  {filtered.map((item) => {
+                    const itemPos = sortPositionsFEFO(batchesByItem.get(item.id) ?? []);
+                    const nextBatch = itemPos.find((b) => b.status === 'active');
+                    const exp = nextBatch
+                      ? classifyExpiry(nextBatch.expiryDate, warnDays, cautionDays, today)
+                      : null;
+                    const locCount = new Set(itemPos.map((b) => b.locationCode)).size;
+
+                    return (
+                      <tr
+                        key={item.id}
+                        className="hover:bg-[var(--color-bg-subtle)]/55 transition-colors"
+                      >
+                        <td className="py-3 pl-4 pr-3">
+                          <button
+                            type="button"
+                            onClick={() => onSelectItem(item.id)}
+                            className="text-left group"
+                          >
+                            <p className="font-semibold text-[var(--color-text-primary)] group-hover:text-[var(--color-primary)]">
+                              {item.name}
+                            </p>
+                            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+                              <span className="font-mono text-[var(--color-text-secondary)]">
+                                {item.sku}
+                              </span>
+                              {item.machineRef && (
+                                <>
+                                  <span aria-hidden="true"> · </span>
+                                  <span>{item.machineRef}</span>
+                                </>
+                              )}
+                              {!item.isActive && (
+                                <>
+                                  <span aria-hidden="true"> · </span>
+                                  <span className="font-semibold text-[var(--color-danger)]">Nonaktif</span>
+                                </>
+                              )}
+                            </p>
+                          </button>
+                        </td>
+                        <td className="py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
+                          {CATEGORY_LABELS[item.category]}
+                        </td>
+                        <td className="py-3 px-3 text-xs">
+                          <p className="font-mono text-[var(--color-text-primary)] whitespace-nowrap">
+                            {item.defaultLocationCode}
+                            {locCount > 1 && (
+                              <span className="text-[var(--color-text-muted)]">
+                                {' '}(+{locCount - 1} bin)
+                              </span>
+                            )}
+                          </p>
+                          {item.trackBatch && nextBatch?.expiryDate && (
+                            <p
+                              className={`mt-0.5 font-mono text-[11px] whitespace-nowrap ${
+                                exp?.status === 'expired'
+                                  ? 'text-[var(--color-danger)] font-semibold'
+                                  : exp?.status === 'critical'
+                                    ? 'text-[var(--color-warning)] font-medium'
+                                    : 'text-[var(--color-text-muted)]'
+                              }`}
+                            >
+                              Exp {formatDateID(nextBatch.expiryDate)}
+                            </p>
+                          )}
+                        </td>
+                        <td className="py-3 px-3">
+                          <CriticalityLabel level={item.criticality} />
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[var(--color-text-primary)] whitespace-nowrap">
+                          {formatQty(item.currentStock, item.unit)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                          {formatQty(item.reorderPoint)}
+                        </td>
+                        <td className="py-3 px-3">
+                          <StockStatusLabel item={item} />
+                        </td>
+                        {canEdit && (
+                          <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={!item.isActive}
+                                onClick={() => onOpenTx('IN', item.id)}
+                                aria-label={`Catat barang masuk ${item.sku}`}
+                                title="Barang Masuk"
+                                className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--color-border-strong)] text-[var(--color-success)] hover:bg-[var(--color-success-soft)] disabled:opacity-40"
+                              >
+                                <ArrowDownLeft className="h-4 w-4" strokeWidth={2} />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!item.isActive || item.currentStock <= 0}
+                                onClick={() => onOpenTx('OUT', item.id)}
+                                aria-label={`Catat barang keluar ${item.sku}`}
+                                title="Barang Keluar"
+                                className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--color-border-strong)] text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] disabled:opacity-40"
+                              >
+                                <ArrowUpRight className="h-4 w-4" strokeWidth={2} />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Mobile Card List (>= 48px touch targets) */}
+          <div className="md:hidden space-y-2.5">
+            {filtered.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 space-y-3"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectItem(item.id)}
+                  className="w-full text-left flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">
+                      {item.name}
+                    </p>
+                    <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                      <span className="font-mono font-medium">{item.sku}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span className="font-mono">{item.defaultLocationCode}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span>{CATEGORY_LABELS[item.category]}</span>
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-mono text-base font-bold tabular-nums text-[var(--color-text-primary)]">
+                      {formatQty(item.currentStock)}
+                    </p>
+                    <p className="text-[11px] text-[var(--color-text-muted)]">{item.unit}</p>
+                  </div>
+                </button>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--color-border-default)]">
+                  <div className="flex items-center gap-2.5">
+                    <StockStatusLabel item={item} />
+                    <span aria-hidden="true" className="text-[var(--color-border-strong)]">·</span>
+                    <CriticalityLabel level={item.criticality} />
+                  </div>
+                  {canEdit && item.isActive && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onOpenTx('IN', item.id)}
+                        aria-label={`Barang masuk ${item.sku}`}
+                        className="flex h-12 w-12 items-center justify-center rounded-lg border border-[var(--color-border-strong)] text-[var(--color-success)]"
+                      >
+                        <ArrowDownLeft className="h-5 w-5" strokeWidth={2} />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={item.currentStock <= 0}
+                        onClick={() => onOpenTx('OUT', item.id)}
+                        aria-label={`Barang keluar ${item.sku}`}
+                        className="flex h-12 w-12 items-center justify-center rounded-lg border border-[var(--color-border-strong)] text-[var(--color-danger)] disabled:opacity-40"
+                      >
+                        <ArrowUpRight className="h-5 w-5" strokeWidth={2} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};

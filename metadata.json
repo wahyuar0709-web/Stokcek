@@ -1,0 +1,6 @@
+{
+  "name": "StokCek — Inventaris Gudang",
+  "description": "Sistem pencatatan inventaris gudang industri PT Rayard Deli Indonesia untuk Raw Material, Spare Part/MRO, dan Tools/Indirect dengan pelacakan lot/batch FEFO, stock opname dinamis, peringatan reorder & PR parsial, cetak kartu stok PDF, label barcode Code-128B, dan PWA offline-first.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

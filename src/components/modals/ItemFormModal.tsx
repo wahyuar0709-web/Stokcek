@@ -1,0 +1,437 @@
+import React, { useEffect, useState } from 'react';
+import type { UpsertItemPayload } from '../../data/repository';
+import { isBulkUnit } from '../../domain/qty';
+import { normalizeSku } from '../../domain/validation';
+import type {
+  CriticalityLevel,
+  InventoryItem,
+  ItemCategory,
+  WarehouseLocation,
+} from '../../types/inventory';
+import { UNIT_OPTIONS } from '../../types/inventory';
+import { Modal } from '../ui/Modal';
+
+interface ItemFormModalProps {
+  open: boolean;
+  onClose: () => void;
+  editingItem?: InventoryItem | null;
+  locations: WarehouseLocation[];
+  onSave: (payload: UpsertItemPayload) => string | null;
+}
+
+export const ItemFormModal: React.FC<ItemFormModalProps> = ({
+  open,
+  onClose,
+  editingItem,
+  locations,
+  onSave,
+}) => {
+  const [sku, setSku] = useState('');
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState<ItemCategory>('spare_part');
+  const [subCategory, setSubCategory] = useState('');
+  const [unit, setUnit] = useState('PCS');
+  const [allowDecimal, setAllowDecimal] = useState(false);
+  const [minStock, setMinStock] = useState('5');
+  const [reorderPoint, setReorderPoint] = useState('10');
+  const [maxStock, setMaxStock] = useState('30');
+  const [defaultLocationCode, setDefaultLocationCode] = useState('');
+  const [unitCost, setUnitCost] = useState('0');
+  const [trackBatch, setTrackBatch] = useState(false);
+  const [shelfLifeDays, setShelfLifeDays] = useState('180');
+  const [criticality, setCriticality] = useState<CriticalityLevel>('standard');
+  const [machineRef, setMachineRef] = useState('');
+  const [leadTimeDays, setLeadTimeDays] = useState('7');
+  const [supplierName, setSupplierName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setError(null);
+    if (editingItem) {
+      setSku(editingItem.sku);
+      setName(editingItem.name);
+      setCategory(editingItem.category);
+      setSubCategory(editingItem.subCategory);
+      setUnit(editingItem.unit);
+      setAllowDecimal(editingItem.allowDecimal);
+      setMinStock(String(editingItem.minStock));
+      setReorderPoint(String(editingItem.reorderPoint));
+      setMaxStock(String(editingItem.maxStock));
+      setDefaultLocationCode(editingItem.defaultLocationCode);
+      setUnitCost(String(editingItem.unitCost));
+      setTrackBatch(editingItem.trackBatch);
+      setShelfLifeDays(editingItem.shelfLifeDays ? String(editingItem.shelfLifeDays) : '180');
+      setCriticality(editingItem.criticality);
+      setMachineRef(editingItem.machineRef);
+      setLeadTimeDays(String(editingItem.leadTimeDays));
+      setSupplierName(editingItem.supplierName);
+    } else {
+      setSku('');
+      setName('');
+      setCategory('spare_part');
+      setSubCategory('');
+      setUnit('PCS');
+      setAllowDecimal(false);
+      setMinStock('5');
+      setReorderPoint('10');
+      setMaxStock('30');
+      setDefaultLocationCode(locations[0]?.code ?? '');
+      setUnitCost('0');
+      setTrackBatch(false);
+      setShelfLifeDays('180');
+      setCriticality('standard');
+      setMachineRef('');
+      setLeadTimeDays('7');
+      setSupplierName('');
+    }
+  }, [open, editingItem, locations]);
+
+  const handleCategoryChange = (next: ItemCategory) => {
+    setCategory(next);
+    if (!editingItem) {
+      if (next === 'raw_material') {
+        setTrackBatch(true);
+        setUnit('KG');
+        setAllowDecimal(true);
+      } else {
+        setTrackBatch(false);
+        setUnit('PCS');
+        setAllowDecimal(false);
+      }
+    }
+  };
+
+  const handleUnitChange = (next: string) => {
+    setUnit(next);
+    setAllowDecimal(isBulkUnit(next));
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const err = onSave({
+      id: editingItem?.id,
+      sku: normalizeSku(sku),
+      name,
+      category,
+      subCategory,
+      unit,
+      allowDecimal,
+      minStock: Number(minStock) || 0,
+      reorderPoint: Number(reorderPoint) || 0,
+      maxStock: Number(maxStock) || 0,
+      defaultLocationCode,
+      unitCost: Number(unitCost) || 0,
+      trackBatch,
+      shelfLifeDays: trackBatch ? Number(shelfLifeDays) || null : null,
+      criticality,
+      machineRef,
+      leadTimeDays: Number(leadTimeDays) || 0,
+      supplierName,
+    });
+    if (err) {
+      setError(err);
+      return;
+    }
+    onClose();
+  };
+
+  const inputCls =
+    'mt-1 w-full min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]';
+  const labelCls = 'block text-xs font-semibold text-[var(--color-text-secondary)]';
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={editingItem ? `Ubah Barang · ${editingItem.sku}` : 'Tambah Master Barang'}
+      subtitle="Kode SKU divalidasi ASCII aman untuk barcode Code-128B dan wajib unik."
+      size="lg"
+      footer={
+        <>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+          >
+            Batal
+          </button>
+          <button
+            type="submit"
+            form="item-form"
+            className="min-h-[48px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+          >
+            {editingItem ? 'Simpan Perubahan' : 'Simpan Barang'}
+          </button>
+        </>
+      }
+    >
+      <form id="item-form" onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div
+            role="alert"
+            className="rounded-lg border border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3.5 py-2.5 text-sm font-medium text-[var(--color-danger)]"
+          >
+            {error}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="item-sku" className={labelCls}>
+              Kode SKU (Barcode-Safe) *
+            </label>
+            <input
+              id="item-sku"
+              type="text"
+              value={sku}
+              onChange={(e) => setSku(e.target.value.toUpperCase())}
+              placeholder="Contoh: SP-BRG-6205"
+              required
+              className={`${inputCls} font-mono`}
+            />
+          </div>
+          <div>
+            <label htmlFor="item-category" className={labelCls}>
+              Kategori Barang *
+            </label>
+            <select
+              id="item-category"
+              value={category}
+              onChange={(e) => handleCategoryChange(e.target.value as ItemCategory)}
+              className={inputCls}
+            >
+              <option value="raw_material">Raw Material</option>
+              <option value="spare_part">Spare Part / MRO</option>
+              <option value="tools_indirect">Tools & Indirect</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="item-name" className={labelCls}>
+            Nama Barang *
+          </label>
+          <input
+            id="item-name"
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Contoh: Deep Groove Ball Bearing SKF 6205-2RS"
+            required
+            className={inputCls}
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label htmlFor="item-subcat" className={labelCls}>
+              Sub-Kategori
+            </label>
+            <input
+              id="item-subcat"
+              type="text"
+              value={subCategory}
+              onChange={(e) => setSubCategory(e.target.value)}
+              placeholder="Polimer / Bearing / APD"
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="item-unit" className={labelCls}>
+              Satuan *
+            </label>
+            <select
+              id="item-unit"
+              value={unit}
+              onChange={(e) => handleUnitChange(e.target.value)}
+              className={inputCls}
+            >
+              {UNIT_OPTIONS.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="item-loc" className={labelCls}>
+              Lokasi Rak Default *
+            </label>
+            <select
+              id="item-loc"
+              value={defaultLocationCode}
+              onChange={(e) => setDefaultLocationCode(e.target.value)}
+              required
+              className={`${inputCls} font-mono`}
+            >
+              {locations.map((loc) => (
+                <option key={loc.code} value={loc.code}>
+                  {loc.code}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3">
+          <div>
+            <label htmlFor="item-min" className={labelCls}>
+              Safety Stock
+            </label>
+            <input
+              id="item-min"
+              type="number"
+              min="0"
+              step={allowDecimal ? '0.001' : '1'}
+              value={minStock}
+              onChange={(e) => setMinStock(e.target.value)}
+              className={`${inputCls} font-mono tabular-nums`}
+            />
+          </div>
+          <div>
+            <label htmlFor="item-rop" className={labelCls}>
+              Reorder Point
+            </label>
+            <input
+              id="item-rop"
+              type="number"
+              min="0"
+              step={allowDecimal ? '0.001' : '1'}
+              value={reorderPoint}
+              onChange={(e) => setReorderPoint(e.target.value)}
+              className={`${inputCls} font-mono tabular-nums`}
+            />
+          </div>
+          <div>
+            <label htmlFor="item-max" className={labelCls}>
+              Stok Maksimum
+            </label>
+            <input
+              id="item-max"
+              type="number"
+              min="0"
+              step={allowDecimal ? '0.001' : '1'}
+              value={maxStock}
+              onChange={(e) => setMaxStock(e.target.value)}
+              className={`${inputCls} font-mono tabular-nums`}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label htmlFor="item-crit" className={labelCls}>
+              Tingkat Kritikalitas
+            </label>
+            <select
+              id="item-crit"
+              value={criticality}
+              onChange={(e) => setCriticality(e.target.value as CriticalityLevel)}
+              className={inputCls}
+            >
+              <option value="critical">Kritis (Stop Produksi)</option>
+              <option value="essential">Esensial</option>
+              <option value="standard">Standar</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="item-cost" className={labelCls}>
+              Harga Satuan (Rp)
+            </label>
+            <input
+              id="item-cost"
+              type="number"
+              min="0"
+              step="100"
+              value={unitCost}
+              onChange={(e) => setUnitCost(e.target.value)}
+              className={`${inputCls} font-mono tabular-nums`}
+            />
+          </div>
+          <div>
+            <label htmlFor="item-lt" className={labelCls}>
+              Lead Time (Hari)
+            </label>
+            <input
+              id="item-lt"
+              type="number"
+              min="0"
+              step="1"
+              value={leadTimeDays}
+              onChange={(e) => setLeadTimeDays(e.target.value)}
+              className={`${inputCls} font-mono tabular-nums`}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label htmlFor="item-machine" className={labelCls}>
+              Mesin / Lini Terkait
+            </label>
+            <input
+              id="item-machine"
+              type="text"
+              value={machineRef}
+              onChange={(e) => setMachineRef(e.target.value)}
+              placeholder="Contoh: Extruder Line 1"
+              className={inputCls}
+            />
+          </div>
+          <div>
+            <label htmlFor="item-supplier" className={labelCls}>
+              Supplier Utama
+            </label>
+            <input
+              id="item-supplier"
+              type="text"
+              value={supplierName}
+              onChange={(e) => setSupplierName(e.target.value)}
+              placeholder="Contoh: PT Bearing Mandiri"
+              className={inputCls}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-t border-[var(--color-border-default)] pt-4">
+          <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[var(--color-text-primary)] cursor-pointer min-h-[40px]">
+            <input
+              type="checkbox"
+              checked={trackBatch}
+              onChange={(e) => setTrackBatch(e.target.checked)}
+              className="h-4 w-4 rounded accent-[var(--color-primary)]"
+            />
+            Pelacakan Lot/Batch &amp; Kedaluwarsa (FEFO)
+          </label>
+          <label className="inline-flex items-center gap-2.5 text-sm font-medium text-[var(--color-text-primary)] cursor-pointer min-h-[40px]">
+            <input
+              type="checkbox"
+              checked={allowDecimal}
+              onChange={(e) => setAllowDecimal(e.target.checked)}
+              className="h-4 w-4 rounded accent-[var(--color-primary)]"
+            />
+            Izinkan Angka Desimal (maks 3 digit)
+          </label>
+        </div>
+
+        {trackBatch && (
+          <div className="max-w-xs">
+            <label htmlFor="item-shelf" className={labelCls}>
+              Umur Simpan Default (Hari)
+            </label>
+            <input
+              id="item-shelf"
+              type="number"
+              min="1"
+              step="1"
+              value={shelfLifeDays}
+              onChange={(e) => setShelfLifeDays(e.target.value)}
+              className={`${inputCls} font-mono tabular-nums`}
+            />
+          </div>
+        )}
+      </form>
+    </Modal>
+  );
+};

@@ -1,0 +1,464 @@
+import React, { useMemo } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Boxes,
+  Clock,
+  ShieldAlert,
+  ShoppingCart,
+} from 'lucide-react';
+import { addDaysISO, classifyExpiry, formatDateID, getDateKeyWIB, getTodayWIB } from '../domain/dates';
+import { formatQty } from '../domain/qty';
+import { isActivePRStatus } from '../domain/validation';
+import type {
+  AppRoute,
+  InventoryItem,
+  InventoryTransaction,
+  PurchaseRequest,
+  StockBatch,
+} from '../types/inventory';
+import { ExpiryLabel, StockStatusLabel, TxTypeText } from '../components/ui/StatusIndicators';
+import type { TxModalMode } from '../components/modals/TransactionModal';
+
+interface DashboardViewProps {
+  items: InventoryItem[];
+  batches: StockBatch[];
+  transactions: InventoryTransaction[];
+  purchaseRequests: PurchaseRequest[];
+  warnDays: number;
+  cautionDays: number;
+  canEdit: boolean;
+  onNavigate: (route: AppRoute) => void;
+  onOpenTx: (mode: TxModalMode, itemId?: string) => void;
+  onSelectItem: (itemId: string) => void;
+  onJumpLowStock: () => void;
+}
+
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  items,
+  batches,
+  transactions,
+  purchaseRequests,
+  warnDays,
+  cautionDays,
+  canEdit,
+  onNavigate,
+  onOpenTx,
+  onSelectItem,
+  onJumpLowStock,
+}) => {
+  const today = getTodayWIB();
+  const activeItems = useMemo(() => items.filter((i) => i.isActive), [items]);
+  const itemMap = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+
+  const kpis = useMemo(() => {
+    const lowOrOut = activeItems.filter((i) => i.currentStock <= i.reorderPoint).length;
+    const criticalAlert = activeItems.filter(
+      (i) => i.criticality === 'critical' && i.currentStock <= i.reorderPoint
+    ).length;
+    const expiringCount = batches.filter((b) => {
+      if (b.status === 'depleted' || b.quantity <= 0) return false;
+      const cls = classifyExpiry(b.expiryDate, warnDays, cautionDays, today);
+      return cls.status === 'expired' || cls.status === 'critical' || cls.status === 'warning';
+    }).length;
+    const openPRs = purchaseRequests.filter((p) => isActivePRStatus(p.status)).length;
+    return {
+      totalSkus: activeItems.length,
+      lowOrOut,
+      criticalAlert,
+      expiringCount,
+      openPRs,
+    };
+  }, [activeItems, batches, purchaseRequests, warnDays, cautionDays, today]);
+
+  const chartDays = useMemo(() => {
+    const days: Array<{ key: string; label: string; inCount: number; outCount: number }> = [];
+    for (let i = 6; i >= 0; i--) {
+      const key = addDaysISO(today, -i);
+      const [y, m, d] = key.split('-').map(Number);
+      const label = new Intl.DateTimeFormat('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        timeZone: 'UTC',
+      }).format(new Date(Date.UTC(y, m - 1, d)));
+      days.push({ key, label, inCount: 0, outCount: 0 });
+    }
+    const dayMap = new Map(days.map((d) => [d.key, d]));
+    for (const tx of transactions) {
+      const bucket = dayMap.get(getDateKeyWIB(tx.createdAt));
+      if (!bucket) continue;
+      if (tx.type === 'IN') bucket.inCount += 1;
+      else if (tx.type === 'OUT') bucket.outCount += 1;
+    }
+    return days;
+  }, [transactions, today]);
+
+  const maxBar = Math.max(
+    1,
+    ...chartDays.map((d) => Math.max(d.inCount, d.outCount))
+  );
+
+  const fefoAlerts = useMemo(() => {
+    return batches
+      .filter((b) => b.status !== 'depleted' && b.quantity > 0 && (b.expiryDate || b.status === 'quarantine'))
+      .map((b) => ({
+        batch: b,
+        item: itemMap.get(b.itemId),
+        exp: classifyExpiry(b.expiryDate, warnDays, cautionDays, today),
+      }))
+      .filter(
+        (entry) =>
+          entry.item &&
+          (entry.batch.status === 'quarantine' ||
+            entry.exp.status === 'expired' ||
+            entry.exp.status === 'critical' ||
+            entry.exp.status === 'warning')
+      )
+      .sort((a, b) => (a.exp.daysLeft ?? 999) - (b.exp.daysLeft ?? 999))
+      .slice(0, 6);
+  }, [batches, itemMap, warnDays, cautionDays, today]);
+
+  const priorityStock = useMemo(() => {
+    return activeItems
+      .filter((i) => i.currentStock <= i.reorderPoint)
+      .sort((a, b) => {
+        const score = (it: InventoryItem) =>
+          (it.currentStock <= 0 ? 0 : 10) + (it.criticality === 'critical' ? 0 : it.criticality === 'essential' ? 2 : 4);
+        return score(a) - score(b);
+      })
+      .slice(0, 5);
+  }, [activeItems]);
+
+  const recentTxs = transactions.slice(0, 6);
+
+  return (
+    <div className="space-y-6">
+      {/* Action Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <p className="text-sm text-[var(--color-text-secondary)]">
+            Pantau saldo stok, antrean FEFO, spare part kritis, dan pergerakan harian gudang.
+          </p>
+        </div>
+        {canEdit && (
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onOpenTx('IN')}
+              className="min-h-[48px] sm:min-h-[40px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 whitespace-nowrap"
+            >
+              <ArrowDownLeft className="h-4 w-4" strokeWidth={2} />
+              Barang Masuk
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenTx('OUT')}
+              className="min-h-[48px] sm:min-h-[40px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap"
+            >
+              <ArrowUpRight className="h-4 w-4" strokeWidth={2} />
+              Barang Keluar
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <button
+          type="button"
+          onClick={() => onNavigate('inventory')}
+          className="text-left rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 hover:border-[var(--color-border-strong)] transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
+              SKU Aktif
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
+              <Boxes className="h-4 w-4" strokeWidth={1.75} />
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-2xl sm:text-[28px] font-bold tabular-nums text-[var(--color-text-primary)]">
+            {kpis.totalSkus}
+          </p>
+          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+            Raw Material · MRO · Tools
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={onJumpLowStock}
+          className="text-left rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 hover:border-[var(--color-border-strong)] transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
+              Di Bawah ROP
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-warning-soft)] text-[var(--color-warning)]">
+              <AlertTriangle className="h-4 w-4" strokeWidth={1.75} />
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-2xl sm:text-[28px] font-bold tabular-nums text-[var(--color-text-primary)]">
+            {kpis.lowOrOut}
+          </p>
+          <p className="mt-1 text-xs text-[var(--color-danger)] font-medium">
+            {kpis.criticalAlert} spare part / bahan kritis
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('inventory')}
+          className="text-left rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 hover:border-[var(--color-border-strong)] transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
+              Perhatian FEFO
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-danger-soft)] text-[var(--color-danger)]">
+              <Clock className="h-4 w-4" strokeWidth={1.75} />
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-2xl sm:text-[28px] font-bold tabular-nums text-[var(--color-text-primary)]">
+            {kpis.expiringCount}
+          </p>
+          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+            Batch ≤ {cautionDays} hr / expired
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('reorder')}
+          className="text-left rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 hover:border-[var(--color-border-strong)] transition-colors"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
+              PR Aktif
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-info-soft)] text-[var(--color-info)]">
+              <ShoppingCart className="h-4 w-4" strokeWidth={1.75} />
+            </span>
+          </div>
+          <p className="mt-2 font-mono text-2xl sm:text-[28px] font-bold tabular-nums text-[var(--color-text-primary)]">
+            {kpis.openPRs}
+          </p>
+          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+            Draft, diajukan &amp; parsial
+          </p>
+        </button>
+      </div>
+
+      {/* Main Split: 7-day movement + FEFO Queue */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <section className="lg:col-span-7 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
+            <div>
+              <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
+                Aktivitas Pergerakan 7 Hari Terakhir
+              </h2>
+              <p className="text-xs text-[var(--color-text-muted)]">
+                Jumlah transaksi Barang Masuk (IN) dan Keluar (OUT)
+              </p>
+            </div>
+            <div className="flex items-center gap-4 text-xs font-medium text-[var(--color-text-secondary)]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-[var(--color-success)]" />
+                Masuk
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-[var(--color-danger)]" />
+                Keluar
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-2 items-end h-44 pt-4">
+            {chartDays.map((day) => {
+              const inH = Math.round((day.inCount / maxBar) * 100);
+              const outH = Math.round((day.outCount / maxBar) * 100);
+              return (
+                <div key={day.key} className="flex flex-col items-center h-full justify-end gap-2">
+                  <div className="flex items-end gap-1 h-32 w-full justify-center">
+                    <div
+                      title={`Masuk: ${day.inCount}`}
+                      className="w-3 sm:w-4 rounded-t-sm bg-[var(--color-success)] transition-all"
+                      style={{ height: day.inCount > 0 ? `${Math.max(12, inH)}%` : '3px', opacity: day.inCount > 0 ? 1 : 0.18 }}
+                    />
+                    <div
+                      title={`Keluar: ${day.outCount}`}
+                      className="w-3 sm:w-4 rounded-t-sm bg-[var(--color-danger)] transition-all"
+                      style={{ height: day.outCount > 0 ? `${Math.max(12, outH)}%` : '3px', opacity: day.outCount > 0 ? 1 : 0.18 }}
+                    />
+                  </div>
+                  <span className="text-[10px] sm:text-[11px] font-mono tabular-nums text-[var(--color-text-muted)] whitespace-nowrap">
+                    {day.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="lg:col-span-5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 flex flex-col">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
+              Antrean FEFO &amp; Karantina
+            </h2>
+            <span className="text-xs text-[var(--color-text-muted)]">Prioritas tanggal</span>
+          </div>
+
+          {fefoAlerts.length === 0 ? (
+            <p className="text-sm text-[var(--color-text-secondary)] py-6">
+              Semua batch aktif berada dalam masa simpan aman.
+            </p>
+          ) : (
+            <div className="divide-y divide-[var(--color-border-default)] flex-1">
+              {fefoAlerts.map(({ batch, item, exp }) => (
+                <button
+                  key={batch.id}
+                  type="button"
+                  onClick={() => item && onSelectItem(item.id)}
+                  className="w-full py-3 text-left hover:bg-[var(--color-bg-subtle)]/60 -mx-2 px-2 rounded-lg transition-colors flex items-start justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">
+                      {item?.name}
+                    </p>
+                    <p className="mt-0.5 text-xs font-mono text-[var(--color-text-secondary)] truncate">
+                      {batch.lotNumber} · {batch.locationCode}
+                      {batch.expiryDate ? ` · ${formatDateID(batch.expiryDate)}` : ''}
+                    </p>
+                    <div className="mt-1">
+                      {batch.status === 'quarantine' ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-info)]">
+                          <ShieldAlert className="h-3.5 w-3.5" strokeWidth={2} />
+                          Karantina
+                        </span>
+                      ) : (
+                        <ExpiryLabel status={exp.status} daysLeft={exp.daysLeft} />
+                      )}
+                    </div>
+                  </div>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-[var(--color-text-primary)] shrink-0">
+                    {formatQty(batch.quantity, item?.unit)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Bottom Split: Priority Reorder & Recent Ledger */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <section className="lg:col-span-5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
+              Prioritas Reorder
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('reorder')}
+              className="text-xs font-semibold text-[var(--color-primary)] hover:underline whitespace-nowrap"
+            >
+              Kelola PR
+            </button>
+          </div>
+          {priorityStock.length === 0 ? (
+            <p className="text-sm text-[var(--color-text-secondary)] py-4">
+              Seluruh stok berada di atas Reorder Point.
+            </p>
+          ) : (
+            <div className="divide-y divide-[var(--color-border-default)]">
+              {priorityStock.map((it) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  onClick={() => onSelectItem(it.id)}
+                  className="w-full py-3 text-left hover:bg-[var(--color-bg-subtle)]/60 -mx-2 px-2 rounded-lg flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">
+                      {it.name}
+                    </p>
+                    <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+                      <span className="font-mono">{it.sku}</span>
+                      <span aria-hidden="true">·</span>
+                      <StockStatusLabel item={it} />
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-mono text-sm font-bold tabular-nums text-[var(--color-text-primary)]">
+                      {formatQty(it.currentStock, it.unit)}
+                    </p>
+                    <p className="font-mono text-[11px] tabular-nums text-[var(--color-text-muted)]">
+                      ROP {formatQty(it.reorderPoint)}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="lg:col-span-7 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
+              Mutasi Terbaru
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('transactions')}
+              className="text-xs font-semibold text-[var(--color-primary)] hover:underline whitespace-nowrap"
+            >
+              Lihat Semua
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-muted)]">
+                  <th className="py-2 pr-3">Jenis</th>
+                  <th className="py-2 pr-3">Barang</th>
+                  <th className="py-2 pr-3">Lot / Ref</th>
+                  <th className="py-2 text-right">Jumlah</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--color-border-default)]">
+                {recentTxs.map((tx) => (
+                  <tr key={tx.id} className="hover:bg-[var(--color-bg-subtle)]/50">
+                    <td className="py-2.5 pr-3">
+                      <TxTypeText type={tx.type} />
+                    </td>
+                    <td className="py-2.5 pr-3 max-w-[200px] truncate text-[var(--color-text-primary)]">
+                      {tx.itemName}
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
+                      {tx.lotNumber} · {tx.referenceDoc}
+                    </td>
+                    <td className="py-2.5 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
+                      <span
+                        className={
+                          tx.signedDelta > 0
+                            ? 'text-[var(--color-success)]'
+                            : tx.signedDelta < 0
+                              ? 'text-[var(--color-danger)]'
+                              : 'text-[var(--color-info)]'
+                        }
+                      >
+                        {tx.signedDelta > 0 ? '+' : tx.signedDelta < 0 ? '−' : ''}
+                        {formatQty(tx.qty, tx.unit)}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};

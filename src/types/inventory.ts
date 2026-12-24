@@ -1,0 +1,255 @@
+export type UserRole = 'admin' | 'editor' | 'viewer';
+
+export type ItemCategory = 'raw_material' | 'spare_part' | 'tools_indirect';
+
+export type CriticalityLevel = 'critical' | 'essential' | 'standard';
+
+export type BatchStatus = 'active' | 'quarantine' | 'depleted';
+
+export type TransactionType = 'IN' | 'OUT' | 'TRANSFER' | 'ADJUST' | 'QUARANTINE';
+
+export type StockCountStatus = 'draft' | 'in_progress' | 'completed' | 'cancelled';
+
+export type PurchaseRequestStatus =
+  | 'draft'
+  | 'submitted'
+  | 'approved'
+  | 'partial'
+  | 'received'
+  | 'cancelled';
+
+export interface WarehouseSettings {
+  companyName: string;
+  expiryWarnDays: number;
+  expiryCautionDays: number;
+  activeRole: UserRole;
+  activeOperatorName: string;
+  activeDepartment: string;
+}
+
+export interface WarehouseLocation {
+  code: string;
+  zone: string;
+  rack: string;
+  bin: string;
+  description: string;
+  isActive: boolean;
+}
+
+export interface InventoryItem {
+  id: string;
+  sku: string;
+  name: string;
+  category: ItemCategory;
+  subCategory: string;
+  unit: string;
+  allowDecimal: boolean;
+  currentStock: number;
+  minStock: number;
+  reorderPoint: number;
+  maxStock: number;
+  defaultLocationCode: string;
+  unitCost: number;
+  trackBatch: boolean;
+  shelfLifeDays: number | null;
+  criticality: CriticalityLevel;
+  machineRef: string;
+  leadTimeDays: number;
+  supplierName: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StockBatch {
+  id: string;
+  itemId: string;
+  lotNumber: string;
+  locationCode: string;
+  manufactureDate: string | null;
+  expiryDate: string | null;
+  quantity: number;
+  status: BatchStatus;
+  supplierRef: string;
+  receivedAt: string;
+  updatedAt: string;
+}
+
+export interface InventoryTransaction {
+  id: string; // idempotencyKey
+  groupRef?: string;
+  type: TransactionType;
+  itemId: string;
+  sku: string;
+  itemName: string;
+  unit: string;
+  posId: string;
+  lotNumber: string;
+  expiryDate: string | null;
+  qty: number; // signed delta for clarity on ADJUST, positive magnitude for IN/OUT/TRANSFER/QUARANTINE
+  signedDelta: number; // exact delta applied to item.currentStock
+  balanceBefore: number;
+  balanceAfter: number;
+  fromLocation?: string;
+  toLocation?: string;
+  prId?: string;
+  referenceDoc: string;
+  counterparty: string;
+  reason: string;
+  notes: string;
+  actorName: string;
+  actorRole: UserRole;
+  createdAt: string;
+}
+
+export interface StockCountEntry {
+  id: string;
+  itemId: string;
+  sku: string;
+  itemName: string;
+  unit: string;
+  allowDecimal: boolean;
+  posId: string;
+  lotNumber: string;
+  locationCode: string;
+  expiryDate: string | null;
+  snapshotSystemQty: number;
+  physicalQty: number | null;
+  liveStockAtPost: number | null;
+  varianceAtPost: number | null;
+  hadConflict: boolean;
+  adjusted: boolean;
+  adjustmentTxId: string | null;
+  reason: string;
+}
+
+export interface StockCountSession {
+  id: string;
+  code: string;
+  title: string;
+  scopeType: 'all' | 'zone' | 'category' | 'critical';
+  scopeValue: string;
+  status: StockCountStatus;
+  createdByName: string;
+  postedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  entries: StockCountEntry[];
+}
+
+export interface PurchaseRequest {
+  id: string;
+  prNumber: string;
+  itemId: string;
+  sku: string;
+  itemName: string;
+  unit: string;
+  criticality: CriticalityLevel;
+  currentStockAtCreate: number;
+  reorderPoint: number;
+  requestedQty: number;
+  receivedQty: number;
+  estimatedCost: number;
+  supplierName: string;
+  status: PurchaseRequestStatus;
+  notes: string;
+  requestedByName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WarehouseDatabase {
+  schemaVersion: 1;
+  settings: WarehouseSettings;
+  locations: WarehouseLocation[];
+  items: InventoryItem[];
+  batches: StockBatch[];
+  transactions: InventoryTransaction[];
+  stockCounts: StockCountSession[];
+  purchaseRequests: PurchaseRequest[];
+}
+
+export type AppRoute =
+  | 'dashboard'
+  | 'inventory'
+  | 'transactions'
+  | 'opname'
+  | 'reorder'
+  | 'stock-card'
+  | 'labels'
+  | 'settings';
+
+export type PrintDocument =
+  | {
+      kind: 'stock-card';
+      itemId: string;
+      startDate: string;
+      endDate: string;
+    }
+  | {
+      kind: 'labels';
+      itemIds: string[];
+      format: 'a4-24' | 'a4-12' | 'rack-100x50';
+      copies: number;
+    }
+  | {
+      kind: 'purchase-requests';
+      prIds: string[];
+    };
+
+export const CATEGORY_LABELS: Record<ItemCategory, string> = {
+  raw_material: 'Raw Material',
+  spare_part: 'Spare Part / MRO',
+  tools_indirect: 'Tools & Indirect',
+};
+
+export const CRITICALITY_LABELS: Record<CriticalityLevel, string> = {
+  critical: 'Kritis',
+  essential: 'Esensial',
+  standard: 'Standar',
+};
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+  admin: 'Admin',
+  editor: 'Editor',
+  viewer: 'Viewer',
+};
+
+export const PR_STATUS_LABELS: Record<PurchaseRequestStatus, string> = {
+  draft: 'Draft',
+  submitted: 'Diajukan',
+  approved: 'Disetujui',
+  partial: 'Diterima Sebagian',
+  received: 'Selesai Diterima',
+  cancelled: 'Dibatalkan',
+};
+
+export const OPNAME_STATUS_LABELS: Record<StockCountStatus, string> = {
+  draft: 'Draft',
+  in_progress: 'Sedang Dihitung',
+  completed: 'Selesai & Dikunci',
+  cancelled: 'Dibatalkan',
+};
+
+export const TX_TYPE_LABELS: Record<TransactionType, string> = {
+  IN: 'Barang Masuk',
+  OUT: 'Barang Keluar',
+  TRANSFER: 'Transfer Bin',
+  ADJUST: 'Penyesuaian',
+  QUARANTINE: 'Karantina',
+};
+
+export const UNIT_OPTIONS = [
+  'PCS',
+  'SET',
+  'UNIT',
+  'EA',
+  'PACK',
+  'BOX',
+  'KG',
+  'GRAM',
+  'LITER',
+  'ML',
+  'METER',
+  'ROLL',
+];
