@@ -66,6 +66,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [locDesc, setLocDesc] = useState('');
   const [locError, setLocError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [deleteLocTarget, setDeleteLocTarget] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -263,15 +264,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     type="button"
                     onClick={() => handleEditLocation(loc)}
                     aria-label={`Ubah lokasi ${loc.code}`}
-                    className="flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-primary)]"
+                    className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-primary)]"
                   >
                     <Edit3 className="h-4 w-4" strokeWidth={1.75} />
                   </button>
                   <button
                     type="button"
-                    onClick={() => onDeleteLocation(loc.code)}
+                    onClick={() => setDeleteLocTarget(loc.code)}
                     aria-label={`Hapus lokasi ${loc.code}`}
-                    className="flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
+                    className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
                   >
                     <Trash2 className="h-4 w-4" strokeWidth={1.75} />
                   </button>
@@ -430,6 +431,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         title="Reset Seluruh Data ke Contoh Awal?"
         description="Semua item, batch, transaksi, PR, dan sesi opname lokal saat ini akan diganti dengan dataset contoh PT Rayard Deli Indonesia. Pastikan Anda sudah mengekspor backup JSON jika diperlukan."
         confirmLabel="Ya, Reset Data"
+        danger
+      />
+
+      <ConfirmModal
+        open={Boolean(deleteLocTarget)}
+        onClose={() => setDeleteLocTarget(null)}
+        onConfirm={() => {
+          if (deleteLocTarget) void onDeleteLocation(deleteLocTarget);
+        }}
+        title={`Hapus Lokasi ${deleteLocTarget ?? ''}?`}
+        description="Lokasi rak/bin akan dihapus permanen dari master lokasi. Penghapusan otomatis ditolak jika masih ada stok aktif di lokasi tersebut."
+        confirmLabel="Ya, Hapus Lokasi"
         danger
       />
     </div>

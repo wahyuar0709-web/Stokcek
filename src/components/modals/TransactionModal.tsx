@@ -125,6 +125,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const today = getTodayWIB();
   const prevOpenRef = useRef(false);
+  const prevInitialItemIdRef = useRef<string | undefined>(initialItemId);
 
   useEffect(() => {
     return () => {
@@ -136,6 +137,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     const justOpened = open && !prevOpenRef.current;
     prevOpenRef.current = open;
     if (!justOpened) return;
+    prevInitialItemIdRef.current = initialItemId;
 
     setError(null);
     setReceiptPhoto(null);
@@ -199,6 +201,30 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     defaultDepartment,
     today,
   ]);
+
+  // Update selected item when scanning a barcode while modal is already open
+  useEffect(() => {
+    if (!open) {
+      prevInitialItemIdRef.current = initialItemId;
+      return;
+    }
+    if (initialItemId && initialItemId !== prevInitialItemIdRef.current) {
+      prevInitialItemIdRef.current = initialItemId;
+      const scanned = activeItems.find((i) => i.id === initialItemId);
+      if (scanned) {
+        setItemId(scanned.id);
+        setLocationCode(scanned.defaultLocationCode ?? locations[0]?.code ?? '');
+        setExpiryDate(
+          scanned.trackBatch ? addDaysISO(today, scanned.shelfLifeDays ?? 180) : ''
+        );
+        if (mode === 'IN') {
+          setCounterparty(scanned.supplierName ?? '');
+        }
+        setPosId('');
+        setError(null);
+      }
+    }
+  }, [open, initialItemId, activeItems, locations, mode, today]);
 
   const selectedItem = useMemo(
     () => activeItems.find((i) => i.id === itemId) ?? null,
@@ -378,6 +404,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
+      disableClose={submitting || compressing}
       title={
         mode === 'IN'
           ? 'Catat Barang Masuk (IN)'
@@ -391,8 +418,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         <>
           <button
             type="button"
+            disabled={submitting || compressing}
             onClick={onClose}
-            className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+            className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
           >
             Batal
           </button>
@@ -402,9 +430,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             disabled={submitting || compressing}
             className={`min-h-[48px] sm:min-h-[40px] rounded-lg px-5 text-sm font-semibold hover:opacity-95 disabled:opacity-60 ${
               mode === 'IN'
-                ? 'bg-[var(--color-success)] text-white'
+                ? 'bg-[var(--color-success)] text-[var(--color-on-success)]'
                 : mode === 'OUT'
-                  ? 'bg-[var(--color-danger)] text-white'
+                  ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)]'
                   : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
             }`}
           >

@@ -292,7 +292,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenTx('IN', item.id)}
-                  className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg bg-[var(--color-success)] px-3.5 text-sm font-semibold text-white hover:opacity-95"
+                  className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg bg-[var(--color-success)] px-3.5 text-sm font-semibold text-[var(--color-on-success)] hover:opacity-95"
                 >
                   <ArrowDownLeft className="h-4 w-4" strokeWidth={2} />
                   Masuk (IN)
@@ -300,7 +300,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenTx('OUT', item.id)}
-                  className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg bg-[var(--color-danger)] px-3.5 text-sm font-semibold text-white hover:opacity-95"
+                  className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg bg-[var(--color-danger)] px-3.5 text-sm font-semibold text-[var(--color-on-danger)] hover:opacity-95"
                 >
                   <ArrowUpRight className="h-4 w-4" strokeWidth={2} />
                   Keluar (OUT)

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -61,6 +61,16 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
   const [confirmPost, setConfirmPost] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [reasonDrafts, setReasonDrafts] = useState<Record<string, string>>({});
+  const [busyAction, setBusyAction] = useState<'post' | 'cancel' | null>(null);
+  const reasonTimersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const timers = reasonTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((t) => window.clearTimeout(t));
+    };
+  }, []);
 
   const zones = useMemo(
     () => Array.from(new Set(locations.map((l) => l.zone))).sort(),
@@ -200,21 +210,22 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                   <div className="flex flex-wrap gap-2 shrink-0">
                     <button
                       type="button"
+                      disabled={busyAction !== null}
                       onClick={() => setConfirmCancel(true)}
                       aria-label="Batalkan sesi opname"
-                      className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+                      className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] disabled:opacity-45"
                     >
                       <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                      Batalkan
+                      {busyAction === 'cancel' ? 'Membatalkan...' : 'Batalkan'}
                     </button>
                     <button
                       type="button"
-                      disabled={countedCount < activeSession.entries.length}
+                      disabled={countedCount < activeSession.entries.length || busyAction !== null}
                       onClick={() => setConfirmPost(true)}
-                      className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40 whitespace-nowrap"
+                      className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40 whitespace-nowrap"
                     >
                       <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
-                      Posting Penyesuaian
+                      {busyAction === 'post' ? 'Memposting...' : 'Posting Penyesuaian'}
                     </button>
                   </div>
                 )}
@@ -371,17 +382,63 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                           {canEdit && !isLocked && variance !== 0 && (
                             <input
                               type="text"
-                              value={entry.reason}
-                              onChange={(e) =>
-                                onUpdateEntry(
-                                  activeSession.id,
-                                  entry.id,
-                                  entry.physicalQty,
-                                  e.target.value
-                                )
+                              value={
+                                reasonDrafts[entry.id] !== undefined
+                                  ? reasonDrafts[entry.id]
+                                  : entry.reason
                               }
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setReasonDrafts((prev) => ({ ...prev, [entry.id]: val }));
+                                const prevTimer = reasonTimersRef.current[entry.id];
+                                if (prevTimer) window.clearTimeout(prevTimer);
+                                reasonTimersRef.current[entry.id] = window.setTimeout(() => {
+                                  delete reasonTimersRef.current[entry.id];
+                                  void (async () => {
+                                    const err = await onUpdateEntry(
+                                      activeSession.id,
+                                      entry.id,
+                                      entry.physicalQty,
+                                      val
+                                    );
+                                    if (!err) {
+                                      setReasonDrafts((prev) => {
+                                        if (prev[entry.id] !== val) return prev;
+                                        const copy = { ...prev };
+                                        delete copy[entry.id];
+                                        return copy;
+                                      });
+                                    }
+                                  })();
+                                }, 450);
+                              }}
+                              onBlur={() => {
+                                const val = reasonDrafts[entry.id];
+                                if (val === undefined) return;
+                                const prevTimer = reasonTimersRef.current[entry.id];
+                                if (prevTimer) {
+                                  window.clearTimeout(prevTimer);
+                                  delete reasonTimersRef.current[entry.id];
+                                }
+                                void (async () => {
+                                  const err = await onUpdateEntry(
+                                    activeSession.id,
+                                    entry.id,
+                                    entry.physicalQty,
+                                    val
+                                  );
+                                  if (!err) {
+                                    setReasonDrafts((prev) => {
+                                      if (prev[entry.id] !== val) return prev;
+                                      const copy = { ...prev };
+                                      delete copy[entry.id];
+                                      return copy;
+                                    });
+                                  }
+                                })();
+                              }}
                               placeholder="Alasan selisih (mis. susut / salah catat)..."
-                              className="flex-1 min-h-[38px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-sm"
+                              className="flex-1 min-h-[44px] sm:min-h-[38px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-base sm:text-sm"
                             />
                           )}
                           {isLocked && entry.adjustmentTxId && (
@@ -512,7 +569,9 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
         open={confirmPost}
         onClose={() => setConfirmPost(false)}
         onConfirm={() => {
-          if (activeSession) onPostSession(activeSession.id);
+          if (!activeSession) return;
+          setBusyAction('post');
+          void Promise.resolve(onPostSession(activeSession.id)).finally(() => setBusyAction(null));
         }}
         title="Setujui & Posting Stock Opname?"
         description="Sistem akan membaca ulang stok live setiap posisi, mencatat transaksi penyesuaian (ADJUST) bagi item berselisih, dan mengunci sesi ini secara permanen."
@@ -523,7 +582,9 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
         open={confirmCancel}
         onClose={() => setConfirmCancel(false)}
         onConfirm={() => {
-          if (activeSession) onCancelSession(activeSession.id);
+          if (!activeSession) return;
+          setBusyAction('cancel');
+          void Promise.resolve(onCancelSession(activeSession.id)).finally(() => setBusyAction(null));
         }}
         title="Batalkan Sesi Opname?"
         description="Sesi akan dikunci sebagai dibatalkan tanpa mengubah saldo stok."

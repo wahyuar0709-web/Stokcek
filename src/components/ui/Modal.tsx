@@ -7,6 +7,7 @@ interface ModalProps {
   title: string;
   subtitle?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl';
+  disableClose?: boolean;
   children: React.ReactNode;
   footer?: React.ReactNode;
 }
@@ -24,12 +25,15 @@ export const Modal: React.FC<ModalProps> = ({
   title,
   subtitle,
   size = 'md',
+  disableClose = false,
   children,
   footer,
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
+  const disableCloseRef = useRef(disableClose);
   onCloseRef.current = onClose;
+  disableCloseRef.current = disableClose;
 
   useEffect(() => {
     if (!open) return;
@@ -49,7 +53,7 @@ export const Modal: React.FC<ModalProps> = ({
         return;
       }
       if (e.key === 'Escape') {
-        onCloseRef.current();
+        if (!disableCloseRef.current) onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && dialogRef.current) {
@@ -95,7 +99,7 @@ export const Modal: React.FC<ModalProps> = ({
       aria-modal="true"
       aria-label={title}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !disableClose) onClose();
       }}
     >
       <div
@@ -114,9 +118,10 @@ export const Modal: React.FC<ModalProps> = ({
           </div>
           <button
             type="button"
+            disabled={disableClose}
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="flex h-10 w-10 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+            className="flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)] disabled:opacity-40"
           >
             <X className="h-5 w-5" strokeWidth={1.75} />
           </button>
@@ -170,8 +175,10 @@ export const ConfirmModal: React.FC<{
               onConfirm();
               onClose();
             }}
-            className={`min-h-[44px] sm:min-h-[40px] rounded-lg px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95 ${
-              danger ? 'bg-[var(--color-danger)]' : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+            className={`min-h-[48px] sm:min-h-[40px] rounded-lg px-4 text-sm font-semibold transition-opacity hover:opacity-95 ${
+              danger
+                ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)]'
+                : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
             }`}
           >
             {confirmLabel}

@@ -24,10 +24,12 @@
 
   --color-success: #15803d;
   --color-success-soft: #dcfce7;
+  --color-on-success: #ffffff;
   --color-warning: #b45309;
   --color-warning-soft: #fef3c7;
   --color-danger: #b91c1c;
   --color-danger-soft: #fee2e2;
+  --color-on-danger: #ffffff;
   --color-info: #0369a1;
   --color-info-soft: #e0f2fe;
 
@@ -53,10 +55,12 @@
 
   --color-success: #4ade80;
   --color-success-soft: rgba(74, 222, 128, 0.15);
+  --color-on-success: #0b1120;
   --color-warning: #fbbf24;
   --color-warning-soft: rgba(251, 191, 36, 0.15);
   --color-danger: #f87171;
   --color-danger-soft: rgba(248, 113, 113, 0.15);
+  --color-on-danger: #0b1120;
   --color-info: #38bdf8;
   --color-info-soft: rgba(56, 189, 248, 0.15);
 

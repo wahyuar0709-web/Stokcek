@@ -35,17 +35,19 @@
 9. **No Destructive Orphans:** Never hard-delete items with `currentStock > 0` or locations with stock positions. Soft-delete items via `isActive: false`.
 
 ## Testing & Verification Instructions
+- **Aturan Wajib — Cek Ulang, Tes & Bukti:** Setiap kali ada perubahan atau perbaikan kode, **wajib** cek ulang hasil perubahan, jalankan build + lint + tes yang relevan, dan **sertakan bukti konkret** (output ringkas build/lint, hasil tes unit/smoke/API, atau status HTTP/endpoint) di laporan akhir. Jangan pernah mengklaim selesai tanpa bukti verifikasi.
 - After completing code changes, run **both** build and lint checks (`npm run build` + `npm run lint`).
 - Verify pure domain logic: `roundQty`, `allocateFEFO` (split + skip expired/quarantine), `isExpiredWIB`, `calculateOpeningBalance`, and `encodeCode128B` (check digit + ASCII validation).
-- Smoke-check core journeys: Role Switcher (`Viewer` read-only lock), duplicate SKU rejection, `IN` with partial PR receipt, `OUT` multi-batch FEFO, `TRANSFER` preserving total stock, dynamic Opname conflict flag, A4 multi-page Kartu Stok print, SVG barcode label grid, and Backup JSON export/import round-trip.
+- Smoke-check core journeys: Role enforcement (`Viewer` read-only lock), duplicate SKU rejection, `IN` with partial PR receipt, `OUT` multi-batch FEFO, `TRANSFER` preserving total stock, dynamic Opname conflict flag, A4 multi-page Kartu Stok print, SVG barcode label grid, and Backup JSON export/import round-trip.
 
 ## Boundaries
 - **Always:**
   - Read `PRD.md`, `DESIGN.md`, and `SKILL.md` before implementing or modifying warehouse workflows.
+  - Selalu cek ulang perubahan, jalankan tes ulang, dan lampirkan bukti hasil tes nyata sebelum menutup pekerjaan.
   - Keep all business logic decoupled behind the repository/domain layer for Phase 2 Firebase swap.
   - Pair every semantic status color with an icon and explicit Indonesian text label.
   - Keep mobile input font-size `>= 16px` and primary mobile touch targets `>= 48×48px`.
-  - Include confirmation modals before posting Opname, quarantining batches, deactivating items, or resetting data.
+  - Include confirmation modals before posting Opname, quarantining batches, deactivating items, deleting locations, removing offline queue items, or resetting data.
 - **Ask First:**
   - Before adding Firebase Auth / Google Sign-In / Firestore (Tahap 2 scope).
   - Before installing heavy third-party barcode, PDF, or state libraries when pure TypeScript/CSS suffices.

@@ -24,6 +24,13 @@ export function useTheme() {
     } else {
       root.classList.remove('dark');
     }
+    const color = theme === 'dark' ? '#0B1120' : '#0F4C81';
+    const metaTags = document.querySelectorAll('meta[name="theme-color"]');
+    if (metaTags.length > 0) {
+      metaTags.forEach((tag) => {
+        tag.setAttribute('content', color);
+      });
+    }
     try {
       window.localStorage.setItem('stokcek_theme', theme);
     } catch {

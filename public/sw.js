@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stokcek-static-v3';
+const CACHE_NAME = 'stokcek-static-v4';
 const FONT_CACHE = 'stokcek-fonts-v1';
 const APP_SHELL = [
   '/',
@@ -7,6 +7,7 @@ const APP_SHELL = [
   '/icon.svg',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
+  '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
 ];
 
@@ -63,8 +64,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          if (response.ok) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
           return response;
         })
         .catch(() => caches.match(request).then((res) => res || caches.match('/index.html')))
@@ -84,4 +87,16 @@ self.addEventListener('fetch', (event) => {
       });
     })
   );
+});
+
+self.addEventListener('sync', (event) => {
+  if (event.tag === 'stokcek-outbox-sync') {
+    event.waitUntil(
+      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+        for (const client of clients) {
+          client.postMessage({ type: 'TRIGGER_OUTBOX_SYNC' });
+        }
+      })
+    );
+  }
 });

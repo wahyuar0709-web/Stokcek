@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Boxes,
@@ -89,6 +89,23 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreSheetRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    moreSheetRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (prevFocused && document.contains(prevFocused)) {
+        prevFocused.focus();
+      }
+    };
+  }, [moreOpen]);
 
   const navItems: Array<{
     id: AppRoute;
@@ -258,9 +275,14 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               <img src="/icon.svg" alt="Logo StokCek" className="h-7 w-7 rounded-md" />
             </button>
-            <h1 className="text-base sm:text-lg font-bold tracking-tight text-[var(--color-text-primary)] truncate">
-              {ROUTE_TITLES[route]}
-            </h1>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold tracking-tight text-[var(--color-text-primary)] truncate leading-tight">
+                {ROUTE_TITLES[route]}
+              </h1>
+              <p className="lg:hidden text-[11px] font-medium text-[var(--color-text-muted)] truncate">
+                {currentUser.displayName} · {ROLE_LABELS[currentUser.role]}
+              </p>
+            </div>
           </div>
 
           <form
@@ -285,15 +307,15 @@ export const AppShell: React.FC<AppShellProps> = ({
             />
           </form>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={onOpenScanner}
               aria-label="Scan barcode lewat kamera"
               title="Scan Barcode"
-              className="flex h-10 w-10 sm:h-9 sm:w-auto sm:px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+              className="flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
             >
-              <Camera className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+              <Camera className="h-5 w-5 sm:h-4 sm:w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
               <span className="hidden xl:inline text-xs font-semibold">Scan</span>
             </button>
 
@@ -302,7 +324,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={onOpenOfflineQueue}
                 aria-label={`Antrean sinkronisasi offline (${outboxCount} transaksi)`}
-                className={`flex h-10 sm:h-9 px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold ${
+                className={`flex h-11 sm:h-9 px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold ${
                   conflictCount > 0
                     ? 'border-[var(--color-danger)] bg-[var(--color-danger-soft)] text-[var(--color-danger)]'
                     : 'border-[var(--color-warning)]/60 bg-[var(--color-warning-soft)] text-[var(--color-warning)]'
@@ -330,12 +352,12 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               onClick={onToggleTheme}
               aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-              className="flex h-10 w-10 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+              className="flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
             >
               {theme === 'dark' ? (
-                <Sun className="h-4 w-4" strokeWidth={1.75} />
+                <Sun className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
               ) : (
-                <Moon className="h-4 w-4" strokeWidth={1.75} />
+                <Moon className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
               )}
             </button>
 
@@ -344,12 +366,39 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={onLogout}
               aria-label="Keluar dari akun"
               title="Keluar"
-              className="lg:hidden flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
+              className="lg:hidden flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
             >
-              <LogOut className="h-4 w-4" strokeWidth={1.75} />
+              <LogOut className="h-5 w-5" strokeWidth={1.75} />
             </button>
           </div>
         </header>
+
+        {/* Mobile Global Search (shown on dashboard/other views; Inventory has its own search bar) */}
+        {route !== 'inventory' && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              onSubmitGlobalSearch();
+            }}
+            className="md:hidden px-4 py-2 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)]"
+            role="search"
+          >
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
+                strokeWidth={1.75}
+              />
+              <input
+                type="search"
+                value={globalSearch}
+                onChange={(e) => onGlobalSearchChange(e.target.value)}
+                placeholder="Cari SKU, nama barang, atau rak..."
+                aria-label="Pencarian cepat inventaris"
+                className="h-11 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-canvas)] pl-9 pr-3 text-base text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
+              />
+            </div>
+          </form>
+        )}
 
         {/* Connectivity & Role Notice */}
         {!isOnline && (
@@ -435,19 +484,26 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Mobile More Menu Sheet */}
       {moreOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu Lainnya"
           className="lg:hidden fixed inset-0 z-50 bg-slate-950/50 flex items-end"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMoreOpen(false);
           }}
         >
-          <div className="w-full rounded-t-2xl border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 pb-8">
+          <div
+            ref={moreSheetRef}
+            tabIndex={-1}
+            className="w-full rounded-t-2xl border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 pb-8 focus:outline-none"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--color-border-default)]">
               <span className="text-sm font-semibold">Menu Lainnya</span>
               <button
                 type="button"
                 onClick={() => setMoreOpen(false)}
                 aria-label="Tutup menu"
-                className="flex h-10 w-10 items-center justify-center rounded-lg hover:bg-[var(--color-bg-subtle)]"
+                className="flex h-12 w-12 items-center justify-center rounded-lg hover:bg-[var(--color-bg-subtle)]"
               >
                 <X className="h-5 w-5" strokeWidth={1.75} />
               </button>

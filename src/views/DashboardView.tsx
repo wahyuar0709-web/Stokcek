@@ -33,6 +33,7 @@ interface DashboardViewProps {
   onOpenTx: (mode: TxModalMode, itemId?: string) => void;
   onSelectItem: (itemId: string) => void;
   onJumpLowStock: () => void;
+  onJumpFEFO: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -47,6 +48,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenTx,
   onSelectItem,
   onJumpLowStock,
+  onJumpFEFO,
 }) => {
   const today = getTodayWIB();
   const activeItems = useMemo(() => items.filter((i) => i.isActive), [items]);
@@ -209,7 +211,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
         <button
           type="button"
-          onClick={() => onNavigate('inventory')}
+          onClick={onJumpFEFO}
           className="text-left rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 hover:border-[var(--color-border-strong)] transition-colors"
         >
           <div className="flex items-center justify-between gap-2">
@@ -284,8 +286,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <line x1="0" y1="136" x2="700" y2="136" stroke="var(--color-border-default)" strokeWidth="1" />
               {chartDays.map((day, idx) => {
                 const centerX = idx * 100 + 50;
-                const inH = day.inCount > 0 ? Math.max(12, Math.round((day.inCount / maxBar) * 116)) : 3;
-                const outH = day.outCount > 0 ? Math.max(12, Math.round((day.outCount / maxBar) * 116)) : 3;
+                const inH = day.inCount > 0 ? Math.max(12, Math.round((day.inCount / maxBar) * 98)) : 3;
+                const outH = day.outCount > 0 ? Math.max(12, Math.round((day.outCount / maxBar) * 98)) : 3;
                 return (
                   <g key={day.key}>
                     <rect
@@ -299,6 +301,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     >
                       <title>{`${day.label} — Masuk: ${day.inCount}`}</title>
                     </rect>
+                    {day.inCount > 0 && (
+                      <text
+                        x={centerX - 10.5}
+                        y={131 - inH}
+                        textAnchor="middle"
+                        fontSize="11"
+                        fontWeight="600"
+                        fill="var(--color-success)"
+                        fontFamily="var(--font-mono)"
+                      >
+                        {day.inCount}
+                      </text>
+                    )}
                     <rect
                       x={centerX + 3}
                       y={136 - outH}
@@ -310,6 +325,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     >
                       <title>{`${day.label} — Keluar: ${day.outCount}`}</title>
                     </rect>
+                    {day.outCount > 0 && (
+                      <text
+                        x={centerX + 10.5}
+                        y={131 - outH}
+                        textAnchor="middle"
+                        fontSize="11"
+                        fontWeight="600"
+                        fill="var(--color-danger)"
+                        fontFamily="var(--font-mono)"
+                      >
+                        {day.outCount}
+                      </text>
+                    )}
                     <text
                       x={centerX}
                       y="158"

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Printer } from 'lucide-react';
+import { AlertTriangle, FileText, Printer } from 'lucide-react';
 import { addDaysISO, formatDateID, getTodayWIB } from '../domain/dates';
 import { calculateStockCard, sortPositionsFEFO } from '../domain/fefo';
 import { formatQty } from '../domain/qty';
@@ -10,6 +10,7 @@ import type {
 } from '../types/inventory';
 import { CATEGORY_LABELS } from '../types/inventory';
 import { BarcodeSvg } from '../components/ui/BarcodeSvg';
+import { EmptyState } from '../components/ui/EmptyState';
 import { TxTypeText } from '../components/ui/StatusIndicators';
 
 interface StockCardViewProps {
@@ -53,7 +54,17 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
     );
   }, [batches, selectedItem]);
 
-  if (!selectedItem || !summary) return null;
+  if (!selectedItem || !summary) {
+    return (
+      <EmptyState
+        icon={FileText}
+        title="Belum ada barang untuk Kartu Stok"
+        description="Tambahkan master barang terlebih dahulu agar kartu stok dan laporan PDF A4 dapat dibuat."
+      />
+    );
+  }
+
+  const invalidRange = Boolean(startDate && endDate && startDate > endDate);
 
   const inputCls =
     'mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)]';
@@ -106,13 +117,23 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
         <div className="lg:col-span-3">
           <button
             type="button"
+            disabled={invalidRange}
             onClick={() => onPrint(selectedItem.id, startDate, endDate)}
-            className="w-full min-h-[48px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 whitespace-nowrap"
+            className="w-full min-h-[48px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-45 whitespace-nowrap"
           >
             <Printer className="h-4 w-4" strokeWidth={2} />
             Cetak / Simpan PDF (A4)
           </button>
         </div>
+        {invalidRange && (
+          <div
+            role="alert"
+            className="sm:col-span-2 lg:col-span-12 flex items-center gap-2 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} />
+            Rentang tanggal tidak valid: "Dari Tanggal" tidak boleh lebih baru dari "Sampai Tanggal".
+          </div>
+        )}
       </div>
 
       {/* Preview Sheet */}

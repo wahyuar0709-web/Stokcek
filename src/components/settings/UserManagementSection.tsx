@@ -17,6 +17,7 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
   const isAdmin = currentUser.role === 'admin';
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Create user modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -33,16 +34,20 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
   // Own password change
   const [currPass, setCurrPass] = useState('');
   const [ownNewPass, setOwnNewPass] = useState('');
+  const [ownConfirmPass, setOwnConfirmPass] = useState('');
   const [ownBusy, setOwnBusy] = useState(false);
 
   const loadUsers = async () => {
     if (!isAdmin) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const res = await api.listUsers();
       setUsers(res.users);
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Gagal memuat daftar pengguna.');
+      const msg = err instanceof Error ? err.message : 'Gagal memuat daftar pengguna.';
+      setLoadError(msg);
+      onNotify('error', msg);
     } finally {
       setLoading(false);
     }
@@ -116,11 +121,16 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
 
   const handleOwnPasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (ownNewPass !== ownConfirmPass) {
+      onNotify('error', 'Konfirmasi password baru tidak cocok.');
+      return;
+    }
     setOwnBusy(true);
     try {
       await api.changePassword({ currentPassword: currPass, newPassword: ownNewPass });
       setCurrPass('');
       setOwnNewPass('');
+      setOwnConfirmPass('');
       onNotify('success', 'Password akun Anda berhasil diperbarui.');
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal mengganti password.');
@@ -146,7 +156,7 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
           </p>
         </div>
 
-        <form onSubmit={handleOwnPasswordSubmit} className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+        <form onSubmit={handleOwnPasswordSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
           <div>
             <label htmlFor="own-curr-pass" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
               Password Saat Ini
@@ -176,10 +186,25 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
               className={inputCls}
             />
           </div>
+          <div>
+            <label htmlFor="own-confirm-pass" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
+              Ulangi Password Baru
+            </label>
+            <input
+              id="own-confirm-pass"
+              type="password"
+              required
+              minLength={8}
+              autoComplete="new-password"
+              value={ownConfirmPass}
+              onChange={(e) => setOwnConfirmPass(e.target.value)}
+              className={inputCls}
+            />
+          </div>
           <button
             type="submit"
             disabled={ownBusy}
-            className="min-h-[44px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] disabled:opacity-50"
+            className="min-h-[48px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] disabled:opacity-50"
           >
             {ownBusy ? 'Menyimpan...' : 'Simpan Password'}
           </button>
@@ -214,6 +239,17 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
 
           {loading ? (
             <p className="text-xs text-[var(--color-text-muted)]">Memuat daftar akun...</p>
+          ) : loadError ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] px-4 py-3 text-xs text-[var(--color-danger)]">
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => void loadUsers()}
+                className="min-h-[36px] rounded-md border border-[var(--color-danger)] bg-[var(--color-bg-surface)] px-3 font-semibold text-[var(--color-danger)] hover:opacity-90"
+              >
+                Coba Lagi
+              </button>
+            </div>
           ) : (
             <div className="divide-y divide-[var(--color-border-default)] rounded-lg border border-[var(--color-border-default)]">
               {users.map((u) => {

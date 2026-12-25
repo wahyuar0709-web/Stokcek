@@ -49,9 +49,12 @@ const ToastItem: React.FC<{
         ? AlertCircle
         : Info;
 
+  const isError = toast.type === 'error';
+
   return (
     <div
-      role="status"
+      role={isError ? 'alert' : 'status'}
+      aria-live={isError ? 'assertive' : 'polite'}
       className={`pointer-events-auto flex items-start gap-3 rounded-xl border bg-[var(--color-bg-surface)] px-4 py-3 shadow-lg ${styles}`}
     >
       <Icon className="h-5 w-5 shrink-0 mt-0.5" strokeWidth={1.75} />
@@ -62,7 +65,7 @@ const ToastItem: React.FC<{
         type="button"
         onClick={() => onDismiss(toast.id)}
         aria-label="Tutup notifikasi"
-        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+        className="flex h-9 w-9 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
       >
         <X className="h-4 w-4" strokeWidth={1.75} />
       </button>

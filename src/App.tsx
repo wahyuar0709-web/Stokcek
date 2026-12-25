@@ -69,7 +69,7 @@ function StokCekApp() {
   // Navigation & UI state
   const [route, setRoute] = useState<AppRoute>('dashboard');
   const [globalSearch, setGlobalSearch] = useState('');
-  const [inventoryStatusPreset, setInventoryStatusPreset] = useState<'all' | 'low' | 'out'>('all');
+  const [inventoryStatusPreset, setInventoryStatusPreset] = useState<'all' | 'low' | 'out' | 'fefo'>('all');
   const [stockCardItemId, setStockCardItemId] = useState<string | undefined>(undefined);
   const [labelsItemId, setLabelsItemId] = useState<string | undefined>(undefined);
 
@@ -124,27 +124,6 @@ function StokCekApp() {
     setOutboxItems(list);
   }, []);
 
-  const loadAuthStatus = useCallback(async () => {
-    setBootLoading(true);
-    setBootError(null);
-    try {
-      const status = await api.authStatus();
-      setNeedsSetup(status.needsSetup);
-    } catch (err) {
-      setBootError(
-        err instanceof Error
-          ? err.message
-          : 'Gagal terhubung ke server StokCek. Pastikan server aktif.'
-      );
-    } finally {
-      setBootLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadAuthStatus();
-  }, [loadAuthStatus]);
-
   const handleAuthenticated = useCallback(
     async (user: AuthUser) => {
       setCurrentUser(user);
@@ -168,6 +147,35 @@ function StokCekApp() {
     },
     [applyServerDb, pushToast, refreshOutbox]
   );
+
+  const loadAuthStatus = useCallback(async () => {
+    setBootLoading(true);
+    setBootError(null);
+    try {
+      const status = await api.authStatus();
+      setNeedsSetup(status.needsSetup);
+      if (!status.needsSetup) {
+        try {
+          const meRes = await api.me();
+          await handleAuthenticated(meRes.user);
+        } catch {
+          // No valid cookie session — stay on AuthView silently
+        }
+      }
+    } catch (err) {
+      setBootError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal terhubung ke server StokCek. Pastikan server aktif.'
+      );
+    } finally {
+      setBootLoading(false);
+    }
+  }, [handleAuthenticated]);
+
+  useEffect(() => {
+    void loadAuthStatus();
+  }, [loadAuthStatus]);
 
   const handleLogout = useCallback(async () => {
     const prevUid = currentUser?.id;
@@ -328,6 +336,18 @@ function StokCekApp() {
       void syncOutbox(true);
     }
   }, [isOnline, currentUser, syncOutbox]);
+
+  // Listen for Service Worker Background Sync messages
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'TRIGGER_OUTBOX_SYNC' && currentUser && navigator.onLine) {
+        void syncOutbox(true);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [currentUser, syncOutbox]);
 
   // Trigger window.print cleanly once PrintRoot commits
   useEffect(() => {
@@ -914,8 +934,10 @@ function StokCekApp() {
       const a = document.createElement('a');
       a.href = url;
       a.download = `stokcek-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       pushToast('success', 'Backup JSON database berhasil diunduh.');
     } catch (err) {
       handleApiError(err);
@@ -1050,6 +1072,10 @@ function StokCekApp() {
             onSelectItem={setSelectedItemId}
             onJumpLowStock={() => {
               setInventoryStatusPreset('low');
+              setRoute('inventory');
+            }}
+            onJumpFEFO={() => {
+              setInventoryStatusPreset('fefo');
               setRoute('inventory');
             }}
           />

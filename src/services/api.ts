@@ -42,7 +42,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   let res: Response;
   try {
-    res = await fetch(path, { ...init, headers });
+    res = await fetch(path, { ...init, headers, credentials: 'same-origin' });
   } catch {
     throw new ApiError(
       'Tidak dapat terhubung ke server. Periksa koneksi jaringan Anda.',
@@ -260,7 +260,19 @@ export const api = {
   fetchMediaBlob: async (id: string): Promise<Blob> => {
     const headers = new Headers();
     if (sessionToken) headers.set('Authorization', `Bearer ${sessionToken}`);
-    const res = await fetch(`/api/media/${encodeURIComponent(id)}`, { headers });
+    let res: Response;
+    try {
+      res = await fetch(`/api/media/${encodeURIComponent(id)}`, {
+        headers,
+        credentials: 'same-origin',
+      });
+    } catch {
+      throw new ApiError(
+        'Tidak dapat terhubung ke server saat memuat foto.',
+        0,
+        true
+      );
+    }
     if (!res.ok) {
       throw new ApiError('Gagal memuat foto.', res.status, false);
     }
@@ -276,7 +288,19 @@ export const api = {
   exportBackup: async (): Promise<string> => {
     const headers = new Headers();
     if (sessionToken) headers.set('Authorization', `Bearer ${sessionToken}`);
-    const res = await fetch('/api/backup/export', { headers });
+    let res: Response;
+    try {
+      res = await fetch('/api/backup/export', {
+        headers,
+        credentials: 'same-origin',
+      });
+    } catch {
+      throw new ApiError(
+        'Tidak dapat terhubung ke server saat mengunduh backup JSON.',
+        0,
+        true
+      );
+    }
     if (!res.ok) {
       throw new ApiError('Gagal mengunduh backup JSON.', res.status, false);
     }

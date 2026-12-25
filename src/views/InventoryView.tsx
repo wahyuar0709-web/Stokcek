@@ -33,7 +33,7 @@ interface InventoryViewProps {
   locations: WarehouseLocation[];
   searchQuery: string;
   onSearchChange: (value: string) => void;
-  initialStatusFilter?: 'all' | 'low' | 'out';
+  initialStatusFilter?: 'all' | 'low' | 'out' | 'fefo';
   warnDays: number;
   cautionDays: number;
   canEdit: boolean;
@@ -59,7 +59,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onOpenScanner,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | ItemCategory>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'safe'>(
+  const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'safe' | 'fefo'>(
     initialStatusFilter
   );
   const [critFilter, setCritFilter] = useState<'all' | CriticalityLevel>('all');
@@ -100,6 +100,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         if (statusFilter === 'low' && st !== 'low' && st !== 'out') return false;
         if (statusFilter === 'out' && st !== 'out') return false;
         if (statusFilter === 'safe' && st !== 'safe') return false;
+        if (statusFilter === 'fefo') {
+          const itemBatches = batchesByItem.get(it.id) ?? [];
+          const hasFefoIssue = itemBatches.some((b) => {
+            if (b.status === 'quarantine') return true;
+            if (!b.expiryDate) return false;
+            const exp = classifyExpiry(b.expiryDate, warnDays, cautionDays, today);
+            return exp.status === 'expired' || exp.status === 'critical' || exp.status === 'warning';
+          });
+          if (!hasFefoIssue) return false;
+        }
       }
       if (zoneFilter !== 'all') {
         const itemBatches = batchesByItem.get(it.id) ?? [];
@@ -136,6 +146,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     zoneFilter,
     showInactive,
     locZoneMap,
+    today,
+    warnDays,
+    cautionDays,
   ]);
 
   const controlCls =
@@ -203,7 +216,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             onClick={onOpenScanner}
             aria-label="Scan barcode SKU atau rak"
             title="Scan Kamera"
-            className="flex h-[44px] w-[48px] sm:h-[38px] sm:w-[40px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
+            className="flex h-[48px] w-[48px] sm:h-[38px] sm:w-[40px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
           >
             <Camera className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
           </button>
@@ -211,12 +224,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         <select
           aria-label="Filter status stok"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | 'low' | 'out' | 'safe')}
+          onChange={(e) =>
+            setStatusFilter(e.target.value as 'all' | 'low' | 'out' | 'safe' | 'fefo')
+          }
           className={`${controlCls} lg:col-span-2`}
         >
           <option value="all">Semua Status</option>
           <option value="low">Di Bawah ROP</option>
           <option value="out">Stok Habis (0)</option>
+          <option value="fefo">Perhatian FEFO / Karantina</option>
           <option value="safe">Stok Aman</option>
         </select>
         <select
@@ -243,7 +259,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </option>
           ))}
         </select>
-        <label className="lg:col-span-1 inline-flex items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap cursor-pointer min-h-[38px]">
+        <label className="lg:col-span-1 inline-flex items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px]">
           <input
             type="checkbox"
             checked={showInactive}

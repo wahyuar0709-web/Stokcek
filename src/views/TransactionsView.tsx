@@ -113,8 +113,10 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
     const a = document.createElement('a');
     a.href = url;
     a.download = `stokcek-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -129,7 +131,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenTx('IN')}
-                className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-3.5 text-sm font-semibold text-white hover:opacity-95 whitespace-nowrap"
+                className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-3.5 text-sm font-semibold text-[var(--color-on-success)] hover:opacity-95 whitespace-nowrap"
               >
                 <ArrowDownLeft className="h-4 w-4" strokeWidth={2} />
                 IN
@@ -137,7 +139,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenTx('OUT')}
-                className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-danger)] px-3.5 text-sm font-semibold text-white hover:opacity-95 whitespace-nowrap"
+                className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-danger)] px-3.5 text-sm font-semibold text-[var(--color-on-danger)] hover:opacity-95 whitespace-nowrap"
               >
                 <ArrowUpRight className="h-4 w-4" strokeWidth={2} />
                 OUT
@@ -202,100 +204,172 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           description="Catat penerimaan atau pengeluaran barang untuk melihat jejak audit."
         />
       ) : (
-        <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-[var(--color-bg-subtle)] border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
-                <tr>
-                  <th className="py-3 pl-4 pr-3">Waktu / ID</th>
-                  <th className="py-3 px-3">Jenis</th>
-                  <th className="py-3 px-3">Barang</th>
-                  <th className="py-3 px-3">Lot &amp; Lokasi</th>
-                  <th className="py-3 px-3">Dokumen / Petugas</th>
-                  <th className="py-3 px-3 text-right">Perubahan</th>
-                  <th className="py-3 pl-3 pr-4 text-right">Saldo Akhir</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--color-border-default)]">
-                {filtered.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-[var(--color-bg-subtle)]/50">
-                    <td className="py-3 pl-4 pr-3 whitespace-nowrap">
-                      <p className="text-xs font-medium text-[var(--color-text-primary)]">
-                        {formatDateTimeID(tx.createdAt)}
+        <>
+          {/* Mobile Card List */}
+          <div className="md:hidden space-y-2.5">
+            {filtered.map((tx) => (
+              <div
+                key={tx.id}
+                className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-3.5 space-y-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <TxTypeText type={tx.type} />
+                    <button
+                      type="button"
+                      onClick={() => onSelectItem(tx.itemId)}
+                      className="mt-1 block text-left"
+                    >
+                      <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">
+                        {tx.itemName}
                       </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-[var(--color-text-muted)]">
-                        {tx.id}
+                      <p className="font-mono text-[11px] text-[var(--color-text-muted)]">
+                        {tx.sku} · {tx.lotNumber}
                       </p>
-                    </td>
-                    <td className="py-3 px-3">
-                      <TxTypeText type={tx.type} />
-                    </td>
-                    <td className="py-3 px-3 max-w-[240px]">
-                      <button
-                        type="button"
-                        onClick={() => onSelectItem(tx.itemId)}
-                        className="text-left hover:text-[var(--color-primary)]"
-                      >
-                        <p className="font-medium text-[var(--color-text-primary)] truncate">
-                          {tx.itemName}
-                        </p>
-                        <p className="font-mono text-[11px] text-[var(--color-text-muted)]">
-                          {tx.sku}
-                        </p>
-                      </button>
-                    </td>
-                    <td className="py-3 px-3 font-mono text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
-                      <p>{tx.lotNumber}</p>
-                      <p className="text-[11px] text-[var(--color-text-muted)]">
-                        {tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
-                          ? `${tx.fromLocation} → ${tx.toLocation}`
-                          : tx.toLocation || tx.fromLocation || '—'}
-                      </p>
-                    </td>
-                    <td className="py-3 px-3 text-xs text-[var(--color-text-secondary)]">
-                      <div className="flex items-center gap-2">
-                        <p className="font-mono text-[var(--color-text-primary)] whitespace-nowrap">
-                          {tx.referenceDoc}
-                        </p>
-                        {tx.attachmentIds && tx.attachmentIds.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewTx(tx)}
-                            aria-label={`Lihat lampiran surat jalan ${tx.referenceDoc || tx.id}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary)] hover:opacity-85"
-                          >
-                            <Paperclip className="h-3 w-3" strokeWidth={2} />
-                            {tx.attachmentIds.length}
-                          </button>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-[var(--color-text-muted)] truncate max-w-[180px]">
-                        {tx.counterparty} · {tx.actorName}
-                      </p>
-                    </td>
-                    <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
-                      <span
-                        className={
-                          tx.signedDelta > 0
-                            ? 'text-[var(--color-success)]'
-                            : tx.signedDelta < 0
-                              ? 'text-[var(--color-danger)]'
-                              : 'text-[var(--color-info)]'
-                        }
-                      >
-                        {tx.signedDelta > 0 ? '+' : tx.signedDelta < 0 ? '−' : ''}
-                        {formatQty(tx.qty, tx.unit)}
-                      </span>
-                    </td>
-                    <td className="py-3 pl-3 pr-4 text-right font-mono tabular-nums font-medium text-[var(--color-text-primary)] whitespace-nowrap">
-                      {formatQty(tx.balanceAfter, tx.unit)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </button>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p
+                      className={`font-mono text-sm font-bold tabular-nums ${
+                        tx.signedDelta > 0
+                          ? 'text-[var(--color-success)]'
+                          : tx.signedDelta < 0
+                            ? 'text-[var(--color-danger)]'
+                            : 'text-[var(--color-info)]'
+                      }`}
+                    >
+                      {tx.signedDelta > 0 ? '+' : tx.signedDelta < 0 ? '−' : ''}
+                      {formatQty(tx.qty, tx.unit)}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--color-text-muted)]">
+                      Saldo: {formatQty(tx.balanceAfter, tx.unit)}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--color-border-default)] text-[11px] text-[var(--color-text-secondary)]">
+                  <div className="min-w-0">
+                    <p className="font-mono text-[var(--color-text-primary)] truncate">
+                      {tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
+                        ? `${tx.fromLocation} → ${tx.toLocation}`
+                        : tx.toLocation || tx.fromLocation || '—'}{' '}
+                      · {tx.referenceDoc || 'Tanpa dok.'}
+                    </p>
+                    <p className="text-[var(--color-text-muted)] truncate">
+                      {formatDateTimeID(tx.createdAt)} · {tx.actorName}
+                    </p>
+                  </div>
+                  {tx.attachmentIds && tx.attachmentIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewTx(tx)}
+                      aria-label={`Lihat lampiran surat jalan ${tx.referenceDoc || tx.id}`}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-2.5 text-xs font-semibold text-[var(--color-primary)]"
+                    >
+                      <Paperclip className="h-3.5 w-3.5" strokeWidth={2} />
+                      {tx.attachmentIds.length}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
-        </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-[var(--color-bg-subtle)] border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                  <tr>
+                    <th className="py-3 pl-4 pr-3">Waktu / ID</th>
+                    <th className="py-3 px-3">Jenis</th>
+                    <th className="py-3 px-3">Barang</th>
+                    <th className="py-3 px-3">Lot &amp; Lokasi</th>
+                    <th className="py-3 px-3">Dokumen / Petugas</th>
+                    <th className="py-3 px-3 text-right">Perubahan</th>
+                    <th className="py-3 pl-3 pr-4 text-right">Saldo Akhir</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--color-border-default)]">
+                  {filtered.map((tx) => (
+                    <tr key={tx.id} className="hover:bg-[var(--color-bg-subtle)]/50">
+                      <td className="py-3 pl-4 pr-3 whitespace-nowrap">
+                        <p className="text-xs font-medium text-[var(--color-text-primary)]">
+                          {formatDateTimeID(tx.createdAt)}
+                        </p>
+                        <p className="mt-0.5 font-mono text-[11px] text-[var(--color-text-muted)]">
+                          {tx.id}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3">
+                        <TxTypeText type={tx.type} />
+                      </td>
+                      <td className="py-3 px-3 max-w-[240px]">
+                        <button
+                          type="button"
+                          onClick={() => onSelectItem(tx.itemId)}
+                          className="text-left hover:text-[var(--color-primary)]"
+                        >
+                          <p className="font-medium text-[var(--color-text-primary)] truncate">
+                            {tx.itemName}
+                          </p>
+                          <p className="font-mono text-[11px] text-[var(--color-text-muted)]">
+                            {tx.sku}
+                          </p>
+                        </button>
+                      </td>
+                      <td className="py-3 px-3 font-mono text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
+                        <p>{tx.lotNumber}</p>
+                        <p className="text-[11px] text-[var(--color-text-muted)]">
+                          {tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
+                            ? `${tx.fromLocation} → ${tx.toLocation}`
+                            : tx.toLocation || tx.fromLocation || '—'}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3 text-xs text-[var(--color-text-secondary)]">
+                        <div className="flex items-center gap-2">
+                          <p className="font-mono text-[var(--color-text-primary)] whitespace-nowrap">
+                            {tx.referenceDoc}
+                          </p>
+                          {tx.attachmentIds && tx.attachmentIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewTx(tx)}
+                              aria-label={`Lihat lampiran surat jalan ${tx.referenceDoc || tx.id}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary)] hover:opacity-85"
+                            >
+                              <Paperclip className="h-3 w-3" strokeWidth={2} />
+                              {tx.attachmentIds.length}
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[var(--color-text-muted)] truncate max-w-[180px]">
+                          {tx.counterparty} · {tx.actorName}
+                        </p>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
+                        <span
+                          className={
+                            tx.signedDelta > 0
+                              ? 'text-[var(--color-success)]'
+                              : tx.signedDelta < 0
+                                ? 'text-[var(--color-danger)]'
+                                : 'text-[var(--color-info)]'
+                          }
+                        >
+                          {tx.signedDelta > 0 ? '+' : tx.signedDelta < 0 ? '−' : ''}
+                          {formatQty(tx.qty, tx.unit)}
+                        </span>
+                      </td>
+                      <td className="py-3 pl-3 pr-4 text-right font-mono tabular-nums font-medium text-[var(--color-text-primary)] whitespace-nowrap">
+                        {formatQty(tx.balanceAfter, tx.unit)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
       )}
 
       <Modal

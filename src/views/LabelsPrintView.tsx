@@ -240,7 +240,7 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
               onChange={(e) =>
                 setFormat(e.target.value as 'a4-24' | 'a4-12' | 'rack-100x50')
               }
-              className="mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-sm"
+              className="mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-base sm:text-sm"
             >
               <option value="a4-24">A4 — 3 Kolom Padat</option>
               <option value="a4-12">A4 — 2 Kolom Sedang</option>

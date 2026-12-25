@@ -117,21 +117,67 @@ async function maybeBootstrapEnvAdmin(): Promise<void> {
   }
 }
 
-function extractBearer(req: Request): string | null {
+const SESSION_COOKIE_NAME = 'stokcek_session';
+const SESSION_COOKIE_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
+
+function parseCookies(header?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) out[key] = decodeURIComponent(val);
+  }
+  return out;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${SESSION_COOKIE_MAX_AGE}`,
+  ];
+  if (isHttps) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+  ];
+  if (isHttps) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function extractToken(req: Request): string | null {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return null;
-  const token = header.slice('Bearer '.length).trim();
-  return token || null;
+  if (header && header.startsWith('Bearer ')) {
+    const token = header.slice('Bearer '.length).trim();
+    if (token) return token;
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  return cookies[SESSION_COOKIE_NAME] || null;
 }
 
 function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  const token = extractBearer(req);
+  const token = extractToken(req);
   if (!token) {
     res.status(401).json({ error: 'Sesi tidak ditemukan. Silakan masuk terlebih dahulu.' });
     return;
   }
   const user = getUserBySessionToken(token);
   if (!user) {
+    clearSessionCookie(req, res);
     res.status(401).json({ error: 'Sesi telah berakhir atau akun dinonaktifkan. Silakan masuk kembali.' });
     return;
   }
@@ -277,6 +323,7 @@ async function createServer() {
         return { user, token };
       });
 
+      setSessionCookie(req, res, result.token);
       res.status(201).json({
         token: result.token,
         user: cleanUserResponse(result.user),
@@ -315,6 +362,7 @@ async function createServer() {
       clearLoginAttempts(limitKey);
       const token = generateSessionToken();
       createSession(found.id, token);
+      setSessionCookie(req, res, token);
       res.json({ token, user: cleanUserResponse(found) });
     } catch (err) {
       sendError(res, err);
@@ -323,6 +371,7 @@ async function createServer() {
 
   app.post('/api/auth/logout', requireAuth, (req, res) => {
     if (req.sessionToken) revokeSessionByToken(req.sessionToken);
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 

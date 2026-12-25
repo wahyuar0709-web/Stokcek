@@ -205,6 +205,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
+      disableClose={saving || compressing}
       title={editingItem ? `Ubah Barang · ${editingItem.sku}` : 'Tambah Master Barang'}
       subtitle="Kode SKU divalidasi ASCII aman untuk barcode Code-128B dan wajib unik."
       size="lg"
@@ -212,8 +213,9 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
         <>
           <button
             type="button"
+            disabled={saving || compressing}
             onClick={onClose}
-            className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+            className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
           >
             Batal
           </button>
