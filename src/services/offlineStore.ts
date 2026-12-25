@@ -1,7 +1,94 @@
-import type { SyncQueueItem, WarehouseDatabase } from '../types/inventory';
+import type { SyncQueueItem, UserRole, WarehouseDatabase } from '../types/inventory';
 
 const IDB_NAME = 'stokcek_offline_v1';
 const IDB_VERSION = 1;
+const LOGOUT_PENDING_KEY = 'stokcek_logout_pending_v1';
+const OFFLINE_PROFILE_KEY = 'stokcek_offline_profile_v1';
+export const OFFLINE_PROFILE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface OfflineUserProfile {
+  id: string;
+  displayName: string;
+  role: UserRole;
+  savedAt: number;
+}
+
+export function setLogoutPending(pending: boolean): void {
+  try {
+    if (pending) {
+      localStorage.setItem(LOGOUT_PENDING_KEY, '1');
+    } else {
+      localStorage.removeItem(LOGOUT_PENDING_KEY);
+    }
+  } catch {
+    // Ignore restricted storage errors
+  }
+}
+
+export function isLogoutPending(): boolean {
+  try {
+    return localStorage.getItem(LOGOUT_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveOfflineProfile(user: {
+  id: string;
+  displayName: string;
+  role: UserRole;
+}): void {
+  try {
+    const profile: OfflineUserProfile = {
+      id: user.id,
+      displayName: user.displayName,
+      role: user.role,
+      savedAt: Date.now(),
+    };
+    localStorage.setItem(OFFLINE_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore restricted storage errors
+  }
+}
+
+export function loadOfflineProfile(nowMs: number = Date.now()): OfflineUserProfile | null {
+  try {
+    const raw = localStorage.getItem(OFFLINE_PROFILE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OfflineUserProfile>;
+    if (
+      typeof parsed?.id !== 'string' ||
+      !parsed.id ||
+      typeof parsed.displayName !== 'string' ||
+      (parsed.role !== 'admin' && parsed.role !== 'editor' && parsed.role !== 'viewer') ||
+      typeof parsed.savedAt !== 'number' ||
+      !Number.isFinite(parsed.savedAt)
+    ) {
+      localStorage.removeItem(OFFLINE_PROFILE_KEY);
+      return null;
+    }
+    if (nowMs - parsed.savedAt > OFFLINE_PROFILE_TTL_MS || parsed.savedAt > nowMs + 60_000) {
+      localStorage.removeItem(OFFLINE_PROFILE_KEY);
+      return null;
+    }
+    return {
+      id: parsed.id,
+      displayName: parsed.displayName,
+      role: parsed.role,
+      savedAt: parsed.savedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearOfflineProfile(): void {
+  try {
+    localStorage.removeItem(OFFLINE_PROFILE_KEY);
+  } catch {
+    // Ignore
+  }
+}
 
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -83,7 +170,7 @@ export async function clearUserCache(userId: string): Promise<void> {
   }
 }
 
-export async function getOutboxItems(): Promise<SyncQueueItem[]> {
+export async function getOutboxItems(userId?: string): Promise<SyncQueueItem[]> {
   try {
     const idb = await openDB();
     const items = await new Promise<SyncQueueItem[]>((resolve, reject) => {
@@ -93,7 +180,8 @@ export async function getOutboxItems(): Promise<SyncQueueItem[]> {
       req.onerror = () => reject(req.error);
     });
     idb.close();
-    return items.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const filtered = userId ? items.filter((item) => item.userId === userId) : items;
+    return filtered.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   } catch {
     return [];
   }

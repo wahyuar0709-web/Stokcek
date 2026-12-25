@@ -205,6 +205,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                     Progres hitung: <strong className="font-mono tabular-nums">{countedCount}/{activeSession.entries.length}</strong> posisi
                     {activeSession.postedAt && ` · Diposting ${formatDateTimeID(activeSession.postedAt)}`}
                   </p>
+                  {canEdit && !isLocked && (
+                    <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                      Untuk hitung ulang posisi yang sudah diisi, kosongkan angka fisik lalu isi lagi agar acuan saldo diperbarui.
+                    </p>
+                  )}
                 </div>
                 {canEdit && !isLocked && (
                   <div className="flex flex-wrap gap-2 shrink-0">
@@ -234,12 +239,33 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
               <div className="divide-y divide-[var(--color-border-default)]">
                 {activeSession.entries.map((entry) => {
                   const liveQty = livePosMap.get(entry.posId) ?? 0;
-                  const drift = !isLocked && liveQty !== entry.snapshotSystemQty;
+                  const hasCountRef =
+                    entry.systemQtyAtCount !== null &&
+                    entry.systemQtyAtCount !== undefined &&
+                    Number.isFinite(entry.systemQtyAtCount);
+                  const missingCountRef =
+                    !isLocked && entry.physicalQty !== null && !hasCountRef;
                   const compareQty = isLocked
-                    ? entry.liveStockAtPost ?? entry.snapshotSystemQty
-                    : liveQty;
+                    ? hasCountRef
+                      ? entry.systemQtyAtCount!
+                      : entry.liveStockAtPost ?? entry.snapshotSystemQty
+                    : hasCountRef
+                      ? entry.systemQtyAtCount!
+                      : liveQty;
+                  const drift =
+                    !isLocked &&
+                    (hasCountRef
+                      ? liveQty !== entry.systemQtyAtCount
+                      : liveQty !== entry.snapshotSystemQty);
                   const variance =
-                    entry.physicalQty !== null ? subQty(entry.physicalQty, compareQty) : null;
+                    entry.physicalQty !== null && (!isLocked && entry.physicalQty !== null && !hasCountRef ? false : true)
+                      ? subQty(entry.physicalQty, compareQty)
+                      : null;
+                  const projectedNextQty =
+                    !isLocked && variance !== null && hasCountRef
+                      ? addQty(liveQty, variance)
+                      : null;
+                  const willGoNegative = projectedNextQty !== null && projectedNextQty < 0;
                   const step = entry.allowDecimal ? 0.5 : 1;
 
                   return (
@@ -254,6 +280,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                           </p>
                           <p className="mt-1 text-xs text-[var(--color-text-muted)]">
                             Snapshot: <strong className="font-mono tabular-nums">{formatQty(entry.snapshotSystemQty, entry.unit)}</strong>
+                            {hasCountRef && (
+                              <>
+                                {' '}· Acuan hitung: <strong className="font-mono tabular-nums">{formatQty(entry.systemQtyAtCount!, entry.unit)}</strong>
+                              </>
+                            )}
                             {!isLocked && (
                               <>
                                 {' '}· Stok Live: <strong className="font-mono tabular-nums">{formatQty(liveQty, entry.unit)}</strong>
@@ -266,10 +297,24 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                               </span>
                             )}
                           </p>
-                          {drift && (
+                          {missingCountRef && (
+                            <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-danger)]">
+                              <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
+                              Acuan saldo saat dihitung belum terekam — kosongkan angka fisik lalu isi lagi sebelum posting.
+                            </p>
+                          )}
+                          {drift && !willGoNegative && (
                             <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-warning)]">
                               <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
-                              Stok berubah selama sesi berlangsung — selisih dihitung terhadap stok live.
+                              {hasCountRef
+                                ? `Stok berubah setelah dihitung — saat posting, selisih (${variance !== null && variance > 0 ? '+' : ''}${variance !== null ? formatQty(variance, entry.unit) : '0'}) ditambahkan ke stok live menjadi ${projectedNextQty !== null ? formatQty(projectedNextQty, entry.unit) : ''}.`
+                                : 'Stok berubah selama sesi berlangsung — acuan akan memakai stok live saat angka fisik diisi.'}
+                            </p>
+                          )}
+                          {willGoNegative && (
+                            <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-danger)]">
+                              <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
+                              Posting akan ditolak: stok live ({formatQty(liveQty, entry.unit)}) + selisih ({variance !== null && variance > 0 ? '+' : ''}{variance !== null ? formatQty(variance, entry.unit) : '0'}) = {formatQty(projectedNextQty!, entry.unit)} (negatif). Kosongkan lalu hitung ulang.
                             </p>
                           )}
                         </div>

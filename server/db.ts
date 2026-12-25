@@ -140,8 +140,29 @@ function initSchema() {
     .get('seeded') as { value: string } | undefined;
 
   if (!seededRow) {
-    const seed = createSeedDatabase();
-    writeWarehouseDatabase(seed);
+    const isProd = process.env.NODE_ENV === 'production';
+    const seedDemo = process.env.SEED_DEMO === '1';
+    const initialDb: WarehouseDatabase =
+      isProd && !seedDemo
+        ? {
+            schemaVersion: 1,
+            settings: {
+              companyName: 'PT Rayard Deli Indonesia',
+              expiryWarnDays: 30,
+              expiryCautionDays: 60,
+              activeRole: 'admin',
+              activeOperatorName: 'Administrator',
+              activeDepartment: 'Logistik & Gudang',
+            },
+            locations: [],
+            items: [],
+            batches: [],
+            transactions: [],
+            stockCounts: [],
+            purchaseRequests: [],
+          }
+        : createSeedDatabase();
+    writeWarehouseDatabase(initialDb);
     sqlite
       .prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)')
       .run('seeded', new Date().toISOString());
@@ -447,92 +468,363 @@ export function readWarehouseDatabase(actor?: AuthUser): WarehouseDatabase {
   };
 }
 
-export function writeWarehouseDatabase(db: WarehouseDatabase): void {
+export function writeWarehouseDatabase(
+  db: WarehouseDatabase,
+  options: { replaceAll?: boolean } = {}
+): void {
+  const replaceAll = Boolean(options.replaceAll);
   const now = new Date().toISOString();
-  sqlite
-    .prepare(
-      `INSERT OR REPLACE INTO settings (id, company_name, expiry_warn_days, expiry_caution_days, active_department, updated_at)
-       VALUES (1, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      db.settings.companyName,
-      db.settings.expiryWarnDays,
-      db.settings.expiryCautionDays,
-      db.settings.activeDepartment,
-      now
-    );
 
-  // Preserve existing photoId links when replacing items from pure domain ops
-  const existingPhotos = new Map<string, string | null>();
-  for (const row of sqlite
-    .prepare('SELECT id, photo_id FROM items')
-    .all() as Array<{ id: string; photo_id: string | null }>) {
-    existingPhotos.set(row.id, row.photo_id);
+  if (replaceAll) {
+    sqlite
+      .prepare(
+        `INSERT OR REPLACE INTO settings (id, company_name, expiry_warn_days, expiry_caution_days, active_department, updated_at)
+         VALUES (1, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        db.settings.companyName,
+        db.settings.expiryWarnDays,
+        db.settings.expiryCautionDays,
+        db.settings.activeDepartment,
+        now
+      );
+
+    // Preserve existing photoId links when replacing items from pure domain ops
+    const existingPhotos = new Map<string, string | null>();
+    for (const row of sqlite
+      .prepare('SELECT id, photo_id FROM items')
+      .all() as Array<{ id: string; photo_id: string | null }>) {
+      existingPhotos.set(row.id, row.photo_id);
+    }
+
+    // Foreign key safe delete order: batches -> items -> locations
+    sqlite.exec('DELETE FROM batches;');
+    sqlite.exec('DELETE FROM items;');
+    sqlite.exec('DELETE FROM locations;');
+    sqlite.exec('DELETE FROM transactions;');
+    sqlite.exec('DELETE FROM stock_counts;');
+    sqlite.exec('DELETE FROM purchase_requests;');
+
+    const insLoc = sqlite.prepare(
+      'INSERT INTO locations (code, zone, rack, bin, description, is_active) VALUES (?, ?, ?, ?, ?, ?)'
+    );
+    for (const loc of db.locations) {
+      insLoc.run(loc.code, loc.zone, loc.rack, loc.bin, loc.description, loc.isActive ? 1 : 0);
+    }
+
+    const insItem = sqlite.prepare(
+      'INSERT INTO items (id, sku, data_json, unit_cost, photo_id, is_active, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    for (const it of db.items) {
+      const photoId = it.photoId !== undefined ? it.photoId : existingPhotos.get(it.id) ?? null;
+      const record: InventoryItem = { ...it, photoId };
+      insItem.run(
+        record.id,
+        record.sku,
+        JSON.stringify(record),
+        Number.isFinite(record.unitCost) ? record.unitCost : 0,
+        photoId,
+        record.isActive ? 1 : 0,
+        record.updatedAt || now
+      );
+    }
+
+    const insBatch = sqlite.prepare(
+      'INSERT INTO batches (id, item_id, status, data_json) VALUES (?, ?, ?, ?)'
+    );
+    for (const b of db.batches) {
+      insBatch.run(b.id, b.itemId, b.status, JSON.stringify(b));
+    }
+
+    const insTx = sqlite.prepare(
+      'INSERT INTO transactions (id, item_id, created_at, data_json) VALUES (?, ?, ?, ?)'
+    );
+    for (const tx of db.transactions) {
+      insTx.run(tx.id, tx.itemId, tx.createdAt, JSON.stringify(tx));
+    }
+
+    const insSc = sqlite.prepare(
+      'INSERT INTO stock_counts (id, status, created_at, data_json) VALUES (?, ?, ?, ?)'
+    );
+    for (const sc of db.stockCounts) {
+      insSc.run(sc.id, sc.status, sc.createdAt, JSON.stringify(sc));
+    }
+
+    const insPr = sqlite.prepare(
+      'INSERT INTO purchase_requests (id, status, estimated_cost, created_at, data_json) VALUES (?, ?, ?, ?, ?)'
+    );
+    for (const pr of db.purchaseRequests) {
+      insPr.run(
+        pr.id,
+        pr.status,
+        Number.isFinite(pr.estimatedCost) ? pr.estimatedCost : 0,
+        pr.createdAt,
+        JSON.stringify(pr)
+      );
+    }
+    return;
   }
 
-  sqlite.exec('DELETE FROM batches;');
-  sqlite.exec('DELETE FROM items;');
-  sqlite.exec('DELETE FROM locations;');
-  sqlite.exec('DELETE FROM transactions;');
-  sqlite.exec('DELETE FROM stock_counts;');
-  sqlite.exec('DELETE FROM purchase_requests;');
+  // --- Diff-based write mode (transactions are insert-only) ---
+  const curSettings = sqlite
+    .prepare(
+      'SELECT company_name, expiry_warn_days, expiry_caution_days, active_department FROM settings WHERE id = 1'
+    )
+    .get() as
+    | {
+        company_name: string;
+        expiry_warn_days: number;
+        expiry_caution_days: number;
+        active_department: string;
+      }
+    | undefined;
+  if (
+    !curSettings ||
+    curSettings.company_name !== db.settings.companyName ||
+    curSettings.expiry_warn_days !== db.settings.expiryWarnDays ||
+    curSettings.expiry_caution_days !== db.settings.expiryCautionDays ||
+    curSettings.active_department !== db.settings.activeDepartment
+  ) {
+    sqlite
+      .prepare(
+        `INSERT OR REPLACE INTO settings (id, company_name, expiry_warn_days, expiry_caution_days, active_department, updated_at)
+         VALUES (1, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        db.settings.companyName,
+        db.settings.expiryWarnDays,
+        db.settings.expiryCautionDays,
+        db.settings.activeDepartment,
+        now
+      );
+  }
 
-  const insLoc = sqlite.prepare(
-    'INSERT INTO locations (code, zone, rack, bin, description, is_active) VALUES (?, ?, ?, ?, ?, ?)'
+  // 1. Locations diff
+  const existingLocs = new Map<
+    string,
+    { zone: string; rack: string; bin: string; description: string; is_active: number }
+  >();
+  for (const row of sqlite
+    .prepare('SELECT code, zone, rack, bin, description, is_active FROM locations')
+    .all() as Array<{
+    code: string;
+    zone: string;
+    rack: string;
+    bin: string;
+    description: string;
+    is_active: number;
+  }>) {
+    existingLocs.set(row.code, row);
+  }
+  const nextLocCodes = new Set<string>();
+  const upsertLoc = sqlite.prepare(
+    `INSERT INTO locations (code, zone, rack, bin, description, is_active)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(code) DO UPDATE SET
+       zone = excluded.zone,
+       rack = excluded.rack,
+       bin = excluded.bin,
+       description = excluded.description,
+       is_active = excluded.is_active`
   );
   for (const loc of db.locations) {
-    insLoc.run(loc.code, loc.zone, loc.rack, loc.bin, loc.description, loc.isActive ? 1 : 0);
+    nextLocCodes.add(loc.code);
+    const activeInt = loc.isActive ? 1 : 0;
+    const prev = existingLocs.get(loc.code);
+    if (
+      !prev ||
+      prev.zone !== loc.zone ||
+      prev.rack !== loc.rack ||
+      prev.bin !== loc.bin ||
+      prev.description !== loc.description ||
+      prev.is_active !== activeInt
+    ) {
+      upsertLoc.run(loc.code, loc.zone, loc.rack, loc.bin, loc.description, activeInt);
+    }
+  }
+  const delLoc = sqlite.prepare('DELETE FROM locations WHERE code = ?');
+  for (const code of existingLocs.keys()) {
+    if (!nextLocCodes.has(code)) delLoc.run(code);
   }
 
-  const insItem = sqlite.prepare(
-    'INSERT INTO items (id, sku, data_json, unit_cost, photo_id, is_active, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  // 2. Snapshot existing items & batches to preserve FK order (delete batches before items; upsert items before batches)
+  const existingItems = new Map<
+    string,
+    { sku: string; data_json: string; unit_cost: number; photo_id: string | null; is_active: number }
+  >();
+  for (const row of sqlite
+    .prepare('SELECT id, sku, data_json, unit_cost, photo_id, is_active FROM items')
+    .all() as Array<{
+    id: string;
+    sku: string;
+    data_json: string;
+    unit_cost: number;
+    photo_id: string | null;
+    is_active: number;
+  }>) {
+    existingItems.set(row.id, row);
+  }
+
+  const existingBatches = new Map<
+    string,
+    { item_id: string; status: string; data_json: string }
+  >();
+  for (const row of sqlite
+    .prepare('SELECT id, item_id, status, data_json FROM batches')
+    .all() as Array<{ id: string; item_id: string; status: string; data_json: string }>) {
+    existingBatches.set(row.id, row);
+  }
+
+  const nextBatchIds = new Set(db.batches.map((b) => b.id));
+  const delBatch = sqlite.prepare('DELETE FROM batches WHERE id = ?');
+  for (const id of existingBatches.keys()) {
+    if (!nextBatchIds.has(id)) delBatch.run(id);
+  }
+
+  const nextItemIds = new Set(db.items.map((it) => it.id));
+  const delItem = sqlite.prepare('DELETE FROM items WHERE id = ?');
+  for (const id of existingItems.keys()) {
+    if (!nextItemIds.has(id)) delItem.run(id);
+  }
+
+  const upsertItem = sqlite.prepare(
+    `INSERT INTO items (id, sku, data_json, unit_cost, photo_id, is_active, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       sku = excluded.sku,
+       data_json = excluded.data_json,
+       unit_cost = excluded.unit_cost,
+       photo_id = excluded.photo_id,
+       is_active = excluded.is_active,
+       updated_at = excluded.updated_at`
   );
   for (const it of db.items) {
-    const photoId = it.photoId !== undefined ? it.photoId : existingPhotos.get(it.id) ?? null;
+    const prev = existingItems.get(it.id);
+    const photoId = it.photoId !== undefined ? it.photoId : prev?.photo_id ?? null;
     const record: InventoryItem = { ...it, photoId };
-    insItem.run(
-      record.id,
-      record.sku,
-      JSON.stringify(record),
-      Number.isFinite(record.unitCost) ? record.unitCost : 0,
-      photoId,
-      record.isActive ? 1 : 0,
-      record.updatedAt || now
-    );
+    const unitCost = Number.isFinite(record.unitCost) ? record.unitCost : 0;
+    const isActiveInt = record.isActive ? 1 : 0;
+    const dataJson = JSON.stringify(record);
+    if (
+      !prev ||
+      prev.sku !== record.sku ||
+      prev.unit_cost !== unitCost ||
+      prev.photo_id !== photoId ||
+      prev.is_active !== isActiveInt ||
+      prev.data_json !== dataJson
+    ) {
+      upsertItem.run(
+        record.id,
+        record.sku,
+        dataJson,
+        unitCost,
+        photoId,
+        isActiveInt,
+        record.updatedAt || now
+      );
+    }
   }
 
-  const insBatch = sqlite.prepare(
-    'INSERT INTO batches (id, item_id, status, data_json) VALUES (?, ?, ?, ?)'
+  const upsertBatch = sqlite.prepare(
+    `INSERT INTO batches (id, item_id, status, data_json)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       item_id = excluded.item_id,
+       status = excluded.status,
+       data_json = excluded.data_json`
   );
   for (const b of db.batches) {
-    insBatch.run(b.id, b.itemId, b.status, JSON.stringify(b));
+    const prev = existingBatches.get(b.id);
+    const dataJson = JSON.stringify(b);
+    if (
+      !prev ||
+      prev.item_id !== b.itemId ||
+      prev.status !== b.status ||
+      prev.data_json !== dataJson
+    ) {
+      upsertBatch.run(b.id, b.itemId, b.status, dataJson);
+    }
   }
 
+  // 3. Transactions: immutable ledger — INSERT only new rows
+  const existingTxIds = new Set<string>();
+  for (const row of sqlite
+    .prepare('SELECT id FROM transactions')
+    .all() as Array<{ id: string }>) {
+    existingTxIds.add(row.id);
+  }
   const insTx = sqlite.prepare(
     'INSERT INTO transactions (id, item_id, created_at, data_json) VALUES (?, ?, ?, ?)'
   );
   for (const tx of db.transactions) {
-    insTx.run(tx.id, tx.itemId, tx.createdAt, JSON.stringify(tx));
+    if (!existingTxIds.has(tx.id)) {
+      insTx.run(tx.id, tx.itemId, tx.createdAt, JSON.stringify(tx));
+    }
   }
 
-  const insSc = sqlite.prepare(
-    'INSERT INTO stock_counts (id, status, created_at, data_json) VALUES (?, ?, ?, ?)'
+  // 4. Stock counts diff
+  const existingSc = new Map<string, { status: string; data_json: string }>();
+  for (const row of sqlite
+    .prepare('SELECT id, status, data_json FROM stock_counts')
+    .all() as Array<{ id: string; status: string; data_json: string }>) {
+    existingSc.set(row.id, row);
+  }
+  const nextScIds = new Set<string>();
+  const upsertSc = sqlite.prepare(
+    `INSERT INTO stock_counts (id, status, created_at, data_json)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       status = excluded.status,
+       created_at = excluded.created_at,
+       data_json = excluded.data_json`
   );
   for (const sc of db.stockCounts) {
-    insSc.run(sc.id, sc.status, sc.createdAt, JSON.stringify(sc));
+    nextScIds.add(sc.id);
+    const prev = existingSc.get(sc.id);
+    const dataJson = JSON.stringify(sc);
+    if (!prev || prev.status !== sc.status || prev.data_json !== dataJson) {
+      upsertSc.run(sc.id, sc.status, sc.createdAt, dataJson);
+    }
+  }
+  const delSc = sqlite.prepare('DELETE FROM stock_counts WHERE id = ?');
+  for (const id of existingSc.keys()) {
+    if (!nextScIds.has(id)) delSc.run(id);
   }
 
-  const insPr = sqlite.prepare(
-    'INSERT INTO purchase_requests (id, status, estimated_cost, created_at, data_json) VALUES (?, ?, ?, ?, ?)'
+  // 5. Purchase requests diff
+  const existingPr = new Map<string, { status: string; estimated_cost: number; data_json: string }>();
+  for (const row of sqlite
+    .prepare('SELECT id, status, estimated_cost, data_json FROM purchase_requests')
+    .all() as Array<{ id: string; status: string; estimated_cost: number; data_json: string }>) {
+    existingPr.set(row.id, row);
+  }
+  const nextPrIds = new Set<string>();
+  const upsertPr = sqlite.prepare(
+    `INSERT INTO purchase_requests (id, status, estimated_cost, created_at, data_json)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       status = excluded.status,
+       estimated_cost = excluded.estimated_cost,
+       created_at = excluded.created_at,
+       data_json = excluded.data_json`
   );
   for (const pr of db.purchaseRequests) {
-    insPr.run(
-      pr.id,
-      pr.status,
-      Number.isFinite(pr.estimatedCost) ? pr.estimatedCost : 0,
-      pr.createdAt,
-      JSON.stringify(pr)
-    );
+    nextPrIds.add(pr.id);
+    const prev = existingPr.get(pr.id);
+    const estCost = Number.isFinite(pr.estimatedCost) ? pr.estimatedCost : 0;
+    const dataJson = JSON.stringify(pr);
+    if (
+      !prev ||
+      prev.status !== pr.status ||
+      prev.estimated_cost !== estCost ||
+      prev.data_json !== dataJson
+    ) {
+      upsertPr.run(pr.id, pr.status, estCost, pr.createdAt, dataJson);
+    }
+  }
+  const delPr = sqlite.prepare('DELETE FROM purchase_requests WHERE id = ?');
+  for (const id of existingPr.keys()) {
+    if (!nextPrIds.has(id)) delPr.run(id);
   }
 }
 

@@ -3,9 +3,9 @@
 > **Format Reference:** Spec-Driven Development pattern adapted from **`github/spec-kit`** and **`Fission-AI/OpenSpec`**.
 > **Product:** StokCek — Sistem Inventaris Gudang Industri (Raw Material, Spare Part / MRO, & Tools / Indirect)
 > **Organization:** PT Rayard Deli Indonesia
-> **Stage:** Tahap 1 — Desain, Validasi Alur & Prototipe Internal (Tanpa Login, Penyimpanan Lokal)
-> **Version:** 1.0.0
-> **Last Updated:** 2026-12-24
+> **Stage:** Produksi / Self-Hosted — Express + SQLite + Login Cookie HttpOnly + PWA Offline-First
+> **Version:** 2.0.0
+> **Last Updated:** 2026-12-25
 
 ---
 
@@ -26,9 +26,9 @@
 ## 2. Solution Overview
 
 - **High-level summary:**
-  StokCek adalah aplikasi **Progressive Web App (PWA)** berbahasa Indonesia untuk mengelola seluruh kategori barang gudang industri (**Raw Material**, **Spare Part / MRO**, dan **Tools / Indirect**) dalam satu katalog terpadu. Tahap 1 berjalan langsung tanpa login Google menggunakan penyimpanan lokal persisten (`localStorage`) + *Role Switcher* (`Admin` / `Editor` / `Viewer`) + Backup/Restore JSON, dengan arsitektur *Repository Layer* agar siap disambungkan ke **Firebase Firestore + Google Sign-In** pada Tahap 2 (*go-live*).
+  StokCek adalah aplikasi **Progressive Web App (PWA)** berbahasa Indonesia untuk mengelola seluruh kategori barang gudang industri (**Raw Material**, **Spare Part / MRO**, dan **Tools / Indirect**) dalam satu katalog terpadu. Aplikasi berjalan dengan arsitektur **Express + SQLite (`node:sqlite`, WAL, FK aktif) + penyimpanan lampiran lokal (`UPLOAD_DIR`)** dan autentikasi multi-pengguna berbasis **cookie sesi `HttpOnly`** (`Admin` / `Editor` / `Viewer`), lengkap dengan *Service Worker* (`stokcek-static-v5`), antrean offline IndexedDB per pengguna, kompresi gzip JSON, serta Backup/Restore JSON hingga 100 MB (khusus Admin).
 - **Core user journey:**
-  1. Buka aplikasi → langsung masuk ke **Ringkasan Gudang** dengan data contoh realistis (*PT Rayard Deli Indonesia*), KPI prioritas, grafik IN/OUT 7 hari, dan daftar batch mendekati kedaluwarsa (**FEFO**).
+  1. Buka aplikasi → layar **Setup Admin Pertama** (jika DB baru & tanpa `ADMIN_INITIAL_PASSWORD`) atau **Login** dengan username/password → masuk ke **Ringkasan Gudang** (DB produksi baru mulai kosong kecuali `SEED_DEMO=1`), KPI prioritas, grafik IN/OUT 7 hari, dan daftar batch mendekati kedaluwarsa (**FEFO**).
   2. Kelola katalog **Master Inventaris** dan posisi stok per kombinasi `(Lot, Lokasi Bin)`.
   3. Catat **Barang Masuk (IN)** (termasuk tautan parsial ke PR), **Barang Keluar (OUT)** (auto-split FEFO lintas batch & blokir otomatis batch kedaluwarsa/karantina), **Transfer Antar-Bin**, dan **Karantina/Lepas**.
   4. Jalankan **Stock Opname / Cycle Count Dinamis** (per zona/kategori/kritikalitas) dengan deteksi konflik stok *live* sebelum posting penyesuaian (`ADJUST`).
@@ -70,24 +70,24 @@
 
 ### 3.3 Penerimaan (IN), Pengeluaran FEFO (OUT), Transfer & Karantina
 
-- **REQ-008:** Form **Barang Masuk (IN)** wajib memvalidasi `qty > 0`, bin tujuan, serta mewajibkan `lotNumber` + `expiryDate` untuk item `trackBatch: true`; mendukung tautan opsional ke PR aktif (`approved`/`partial`) untuk memperbarui `receivedQty` secara otomatis.
-  - **Why:** Memastikan ketertelusuran batch sejak barang diterima dan menjaga akurasi status pengiriman supplier parsial.
-  - **Done when:** Menyimpan IN dengan tautan PR menambah stok, menambah posisi batch, mencatat `transactions` bertipe `IN`, dan menaikkan `pr.receivedQty` (otomatis mengubah status PR ke `partial` atau `received`).
-- **REQ-009:** Form **Barang Keluar (OUT)** wajib menerapkan pengurutan **FEFO** (*First-Expired, First-Out*) otomatis, memblokir batch **kedaluwarsa** atau **karantina** dari pengeluaran produksi normal, mendukung **Auto-Split Multi-Batch** bila permintaan melebihi satu batch terdekat, dan mencegah saldo negatif.
+- **REQ-008:** Form **Barang Masuk (IN)** wajib memvalidasi `qty > 0`, barang berstatus aktif (`isActive: true`), bin tujuan, serta mewajibkan `lotNumber` + `expiryDate` untuk item `trackBatch: true`; mendukung tautan opsional ke PR aktif (`approved`/`partial`) milik barang yang sama (`pr.itemId === item.id`) untuk memperbarui `receivedQty` secara otomatis.
+  - **Why:** Memastikan ketertelusuran batch sejak barang diterima, mencegah salah tautan PR lintas barang, dan menjaga akurasi status pengiriman supplier parsial.
+  - **Done when:** Menyimpan IN dengan tautan PR menambah stok, menambah posisi batch, mencatat `transactions` bertipe `IN`, dan menaikkan `pr.receivedQty` (otomatis mengubah status PR ke `partial` atau `received`); item nonaktif atau `prId` barang lain ditolak `400`.
+- **REQ-009:** Form **Barang Keluar (OUT)** wajib menerapkan pengurutan **FEFO** (*First-Expired, First-Out*) otomatis, memblokir batch **kedaluwarsa** atau **karantina** dari pengeluaran produksi normal, mendukung **Auto-Split Multi-Batch** bila permintaan melebihi satu batch terdekat (dengan `createdAt` berbeda `+1 ms` per baris), dan mencegah saldo negatif.
   - **Why:** Mencegah pemborosan bahan kedaluwarsa dan risiko keselamatan/mutu produksi.
   - **Done when:** Pengeluaran 25 KG dengan LOT-A (10 KG, exp lebih dekat) dan LOT-B (30 KG) otomatis menampilkan pratinjau split `10 KG + 15 KG` dan menghasilkan dua catatan ledger tertaut `groupRef` secara atomik; batch kedaluwarsa hanya dapat keluar lewat mode khusus `Karantina / Pemusnahan`.
-- **REQ-010:** Sistem menyediakan aksi **Transfer Antar Lokasi Bin** (`TRANSFER`) yang memindahkan kuantitas dari posisi asal ke bin tujuan tanpa mengubah `currentStock` master, serta aksi **Karantina / Lepas Karantina** (`QUARANTINE`) dengan alasan wajib.
+- **REQ-010:** Sistem menyediakan aksi **Transfer Antar Lokasi Bin** (`TRANSFER`) yang memindahkan kuantitas dari posisi asal ke bin tujuan tanpa mengubah `currentStock` master, serta aksi **Karantina / Lepas Karantina** (`QUARANTINE`) dengan `target` terbatas `'active' | 'quarantine'` dan alasan wajib.
   - **Why:** Mendukung penataan ulang rak gudang dan isolasi fisik barang bermasalah.
-  - **Done when:** Transfer memutasi kedua posisi bin dengan benar dan tetap tampil sebagai riwayat di Kartu Stok; batch yang dikarantina langsung tidak bisa dipilih di OUT normal.
+  - **Done when:** Transfer memutasi kedua posisi bin dengan benar dan tetap tampil sebagai riwayat di Kartu Stok; batch yang dikarantina langsung tidak bisa dipilih di OUT normal; nilai `target` tidak sah ditolak `400`.
 
 ### 3.4 Stock Opname / Cycle Count Dinamis
 
-- **REQ-011:** Admin/Editor dapat membuat sesi **Stock Opname / Cycle Count** berdasarkan **Zona/Rak**, **Kategori**, atau **Spare Part Kritis**, mengisi `physicalQty` per posisi, dan meninjau selisih (*variance*).
-  - **Why:** Memungkinkan audit berkala tanpa menghentikan seluruh operasi gudang.
-  - **Done when:** Sesi opname mencatat `snapshotSystemQty`, menghitung selisih secara *real-time*, dan menyediakan input ramah sentuh (`48px`, tombol `− / +`).
-- **REQ-012:** Saat posting penyesuaian opname, sistem wajib memeriksa ulang stok *live* tiap posisi (`liveStockAtPost`), menghitung delta aktual (`physicalQty - liveStockAtPost`), menandai `hadConflict: true` bila ada pergerakan di tengah sesi, membuat transaksi `ADJUST` untuk posisi berselisih, dan mengunci sesi ke status terminal `completed`.
-  - **Why:** Mencegah *blind overwrite* ketika ada barang masuk/keluar saat opname berlangsung.
-  - **Done when:** Sesi berstatus `completed` bersifat *read-only* penuh dan tidak dapat diubah/diposting ulang; konflik tampil jelas pada riwayat sesi.
+- **REQ-011:** Admin/Editor dapat membuat sesi **Stock Opname / Cycle Count** berdasarkan **Zona/Rak**, **Kategori**, atau **Spare Part Kritis**, mengisi `physicalQty` per posisi, dan meninjau selisih (*variance*). Pada opname zona, posisi cadangan hanya boleh berasal dari zona terpilih (jika belum ada posisi di zona itu, buat baris `new-` di rak default).
+  - **Why:** Memungkinkan audit berkala tanpa menghentikan seluruh operasi gudang dan mencegah opname satu zona mengubah stok zona lain.
+  - **Done when:** Sesi opname mencatat `snapshotSystemQty` serta menyimpan `systemQtyAtCount` (saldo posisi saat angka fisik diisi/diubah; tidak berubah saat alasan diedit; dikosongkan jika input fisik dikosongkan), menampilkan acuan hitung yang konsisten, dan memberi tahu pengguna untuk mengosongkan lalu mengisi ulang jika ingin hitung ulang.
+- **REQ-012:** Saat posting penyesuaian opname, sistem wajib menolak baris di luar zona (untuk opname zona), memakai `systemQtyAtCount` sebagai acuan hitung dengan rumus **`selisih = physicalQty - systemQtyAtCount`** dan **`stok baru = liveQty + selisih`**, menolak posting jika `systemQtyAtCount` kosong atau `stok baru` negatif, menandai `hadConflict: true` bila saldo *live* bergeser dari `systemQtyAtCount`, membuat transaksi `ADJUST` (dengan `createdAt` `+1 ms` per baris) untuk posisi berselisih, dan mengunci sesi ke status terminal `completed`.
+  - **Why:** Menjaga agar transaksi masuk/keluar yang terjadi setelah penghitungan fisik tidak tertimpa/dibatalkan secara diam-diam (*lost update*).
+  - **Done when:** Contoh: terima 10, hitung 10, keluar 3, posting → stok akhir **7**; hitung 5 dari saldo 10, keluar 8, posting → **ditolak** (mencegah stok negatif). Sesi berstatus `completed` bersifat *read-only* penuh dan konflik tampil jelas pada riwayat sesi.
 
 ### 3.5 Peringatan Reorder & Permintaan Beli (PR)
 
@@ -98,36 +98,36 @@
   - **Why:** Menjaga tata kelola pengadaan barang gudang.
   - **Done when:** Perubahan status yang tidak sah disembunyikan/ditolak, dan pengguna dapat mencetak ringkasan PR dalam format A4.
 
-### 3.6 Kartu Stok PDF, Label Rak Barcode & RBAC Lokal
+### 3.6 Kartu Stok PDF, Label Rak Barcode & Autentikasi RBAC
 
-- **REQ-015:** Halaman **Kartu Stok** harus mendukung filter rentang tanggal (`startDate`–`endDate`), menghitung **Saldo Awal** akurat (dari transaksi pertama dalam rentang atau saldo akhir terakhir sebelum `startDate`), menampilkan saldo berjalan, rincian posisi lot/bin aktif, dan siap cetak **A4 Portrait** lengkap dengan header *PT Rayard Deli Indonesia* & blok tanda tangan.
+- **REQ-015:** Halaman **Kartu Stok** harus mendukung filter rentang tanggal (`startDate`–`endDate`), menghitung **Saldo Awal** akurat (dari transaksi pertama dalam rentang atau saldo akhir terakhir sebelum `startDate`), mengurutkan baris berwaktu sama mengikuti rantai `balanceBefore === previous balanceAfter` untuk kompatibilitas data lama, menampilkan rincian posisi lot/bin aktif, dan siap cetak **A4 Portrait** lengkap dengan header *PT Rayard Deli Indonesia* & blok tanda tangan.
   - **Why:** Syarat wajib audit gudang fisik dan dokumentasi iso/internal.
-  - **Done when:** `window.print()` menampilkan seluruh halaman tabel utuh (tidak terpotong di halaman 1) dalam mode Light paksa tanpa navigasi/tombol UI.
+  - **Done when:** `window.print()` menampilkan seluruh halaman tabel utuh (tidak terpotong di halaman 1) dalam mode Light paksa tanpa navigasi/tombol UI; saldo akhir kartu selalu sama dengan stok barang setelah opname multi-rak.
 - **REQ-016:** Modul **Label Rak & Barcode** harus menghasilkan barcode **Code-128B** dalam format **SVG** murni di sisi klien (lengkap dengan *check digit* mod-103 dan *quiet zone* minimal 10× modul) dalam 3 format cetak: *A4 24 stiker*, *A4 12 stiker*, dan *Label Rak Besar 100×50mm*.
   - **Why:** Bekerja offline, hasil vektor tajam untuk printer laser/termal, dan benar-benar terbaca scanner laser/kamera.
   - **Done when:** Seluruh label terpilih dirender tajam dan tercetak rapi per kartu label (`break-inside: avoid`).
-- **REQ-017:** Tahap 1 menyediakan **Role Switcher** (`Admin`, `Editor`, `Viewer`) + nama operator aktif yang langsung mengatur hak akses UI dan fungsi mutasi:
+- **REQ-017:** Aplikasi menerapkan autentikasi multi-pengguna (username/password, *rate-limit* login berbasis `TRUST_PROXY`) dengan **cookie sesi `HttpOnly`** yang mengatur hak akses di server, UI, dan *repository*:
   - `Viewer`: hanya baca, filter, cari, lihat Kartu Stok/FEFO/PR, dan cetak PDF/label.
-  - `Editor`: semua hak `Viewer` + tambah/edit item & lokasi, IN/OUT/Transfer/Karantina, Stock Opname, dan buat/kelola PR.
-  - `Admin`: semua hak `Editor` + ubah profil perusahaan & ambang kedaluwarsa, Ekspor/Impor Backup JSON, dan Reset Data Contoh.
-  - **Why:** Memungkinkan pengujian penuh pengalaman peran berbeda sebelum autentikasi cloud dipasang di Tahap 2.
-  - **Done when:** Saat peran diganti ke `Viewer`, seluruh aksi tulis dinonaktifkan/disembunyikan dan pemanggilan mutasi di *repository* menolak eksekusi.
+  - `Editor`: semua hak `Viewer` + tambah/edit item & lokasi, IN/OUT/Transfer/Karantina, Stock Opname, unggah foto lampiran, dan buat/kelola PR.
+  - `Admin`: semua hak `Editor` + kelola pengguna, ubah profil perusahaan & ambang kedaluwarsa, Ekspor/Impor Backup JSON (parser khusus `100mb` setelah cek Admin), dan Reset Data Contoh (hanya aktif di luar produksi; `403` saat `NODE_ENV=production`).
+  - **Why:** Menjamin kontrol akses dan jejak audit per pengguna secara nyata di sisi server.
+  - **Done when:** Request tanpa login ditolak `401`, peran `Viewer`/`Editor` ditolak `403` pada rute di luar haknya, dan spoofing `X-Forwarded-For` tanpa proxy tepercaya tetap terkena `429`.
 
-### 3.7 Penyimpanan Lokal, Backup JSON & PWA Offline-First
+### 3.7 Penyimpanan SQLite, Data Besar, Backup JSON & PWA Offline-First
 
-- **REQ-018:** Seluruh state disimpan persisten ke `localStorage` berversi (`stokcek_db_v1`) dengan perlindungan error kuota dan validasi skema saat dimuat atau diimpor dari file JSON.
-  - **Why:** Data uji tidak hilang saat *refresh* dan dapat dibagikan antar perangkat lewat file backup JSON.
-  - **Done when:** Ekspor JSON → Reset Data → Impor JSON memulihkan seluruh item, batch, transaksi, opname, PR, dan lokasi tanpa rusak.
-- **REQ-019:** Aplikasi memenuhi standar **PWA** (`manifest.webmanifest`, service worker, ikon PNG 192/512/maskable/apple-touch-icon, tombol install dalam aplikasi + panduan iOS Safari, serta banner status jaringan `aria-live="polite"`).
-  - **Why:** Dapat dipasang seperti aplikasi native di HP/tablet operator dan tetap terbuka tanpa sinyal.
-  - **Done when:** Manifest dan service worker aktif di build Vite; tombol install disembunyikan otomatis saat mode `standalone`.
+- **REQ-018:** Seluruh state disimpan persisten di **SQLite server-side** (`DB_PATH`, mode WAL, foreign key aktif) dengan penulisan mode *diff* (hanya baris berubah; tabel `transactions` bersifat *insert-only* pada transaksi normal; `{ replaceAll: true }` khusus impor/reset/inisialisasi), penyimpanan foto lokal (`UPLOAD_DIR`), kompresi gzip otomatis untuk respons JSON ≥ 1 KB, dan database produksi baru **kosong** kecuali `SEED_DEMO=1`. Endpoint `POST /api/backup/import` memakai parser `100mb` setelah verifikasi Admin sementara parser global tetap `10mb`.
+  - **Why:** Aman untuk histori puluhan ribu transaksi tanpa menulis ulang seluruh ledger, cepat dikirim lewat jaringan gudang, dan bebas error `413` saat restore backup besar.
+  - **Done when:** Ekspor lalu impor ulang 20.000 transaksi menghasilkan status `200`, data identik, respons terkompresi gzip, dan transaksi baru hanya menyisipkan 1 baris pada SQLite tanpa mengubah `rowid` lama.
+- **REQ-019:** Aplikasi memenuhi standar **PWA Offline-First** (`manifest.webmanifest`, `public/sw.js` `stokcek-static-v5` yang ikut men-cache `/assets/*` dari `index.html`, ikon PNG 192/512/maskable/apple-touch-icon, tombol install + panduan iOS Safari, banner status jaringan `aria-live="polite"`), profil offline 7 hari (id/nama/peran tanpa token/password), penanda `logoutPending` agar logout offline tetap memaksa login saat kembali online, serta antrean offline IndexedDB terisolasi per `userId` dengan catatan `[Offline, dibuat <waktu WIB>]` tanpa mengubah `createdAt` transaksi. Respons `502`/`503`/`504` diperlakukan sebagai gangguan jaringan untuk dicoba ulang.
+  - **Why:** Aplikasi tetap dapat dibuka dan dipakai di area gudang tanpa sinyal tanpa membocorkan antrean atau sesi antar pengguna di perangkat bersama.
+  - **Done when:** Manifest dan service worker aktif di build Vite; logout offline memicu login ulang saat online; antrean user A tidak tampil atau terkirim saat user B login.
 
 ---
 
 ## 4. Guardrails & Rules to Keep
 
-- **Tanpa Login pada Tahap 1:** Jangan menambahkan Firebase Auth, Google Sign-In, atau form API key pada Tahap 1.
-- **Abstraksi Repository Siap Migrasi:** Seluruh operasi CRUD dan transaksi stok wajib melewati lapisan *repository/service* terpisah agar antarmuka tidak mengikat langsung ke `localStorage`.
+- **Arsitektur Berlaku:** Selalu gunakan **Express + SQLite + cookie sesi `HttpOnly`**. Jangan mengembalikan penyimpanan ke `localStorage` tanpa login.
+- **Abstraksi Domain Bersama:** Seluruh aturan stok dan validasi melewati `src/domain/*` dan `src/data/repository.ts` yang dipakai ulang oleh server API.
 - **Anti-Regresi Desain:** Ikuti token warna, tipografi (`Plus Jakarta Sans` + `JetBrains Mono tabular-nums`), target sentuh 48px mobile, *Zero-Pill static metadata*, dan `@media print` yang ditetapkan di **`DESIGN.md`**.
 - **Minimal Dependencies:** Hindari paket eksternal berat untuk barcode/PDF — gunakan encoder **Code-128B SVG** murni dan `@media print` CSS standar.
 - **Bahasa Konsisten:** Seluruh label UI, pesan validasi, status, dan dokumen cetak menggunakan **Bahasa Indonesia** yang jelas dan lugas.
@@ -135,19 +135,18 @@
 
 ---
 
-## 5. Out of Scope (Tahap 1)
+## 5. Out of Scope (Saat Ini)
 
-Fitur berikut sengaja ditunda ke **Tahap 2 (*Go-Live Cloud*)** atau fase lanjutan:
-- Autentikasi **Google Sign-In** dan backend **Firebase Firestore** (serta penegakan `firestore.rules` server-side).
-- Sinkronisasi *real-time* lintas banyak perangkat secara bersamaan dan antrean sinkronisasi *Background Sync* ke Google Apps Script / Cloud.
+Fitur berikut sengaja belum dikerjakan pada arsitektur saat ini:
+- Paginasi riwayat transaksi di sisi server/UI.
+- Sinkronisasi *real-time* lintas perangkat via WebSocket / Firebase Firestore / Google Apps Script.
 - Integrasi otomatis ke ERP eksternal (SAP/Odoo) atau modul PO/Akuntansi keuangan (*GL posting*, pajak/PPN, persetujuan multi-level email).
-- Pemindaian barcode via kamera dengan *library* video berat (kolom pencarian & input cepat sudah dirancang siap menerima input langsung dari scanner USB/Bluetooth HID).
-- Unggah lampiran foto fisik barang / surat jalan.
+- Pemindaian barcode via kamera dengan *library* video berat (kolom pencarian & input cepat sudah siap menerima scanner USB/Bluetooth HID).
 
 ---
 
-## 6. Open Questions / Future Decisions (Tahap 2)
+## 6. Open Questions / Future Decisions
 
-- Saat siap *go-live* multi-pengguna: apakah backend Tahap 2 akan menggunakan **Firebase Firestore + Google Sign-In** (sesuai audit v2) atau **Google Apps Script v5.x + Google Sheets** (opsi awal di `DESIGN.md` v1.1.0)?
-- Apakah nilai persediaan (`unitCost × qty`) perlu disembunyikan dari peran **Viewer** operasional (operator lantai gudang) dan hanya dibuka untuk **Admin** / manajemen?
+- Apakah dibutuhkan paginasi riwayat transaksi ketika jumlah transaksi melampaui puluhan ribu baris pada perangkat mobile berspesifikasi rendah?
 - Apakah dibutuhkan nomor urut cetak khusus per surat jalan/form permintaan barang sesuai format dokumen resmi PT Rayard Deli Indonesia?
+- Apakah diperlukan backup terjadwal ke penyimpanan objek eksternal (off-site) di luar skrip cron lokal di `DEPLOYMENT.md`?

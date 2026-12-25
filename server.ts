@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   createSession,
@@ -222,12 +223,60 @@ async function createServer() {
 
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  function parseTrustProxy(raw: string | undefined): string | number | boolean {
+    const val = raw?.trim();
+    if (!val) return 'loopback';
+    if (val === 'true') return true;
+    if (val === 'false') return false;
+    if (/^\d+$/.test(val)) return Number(val);
+    return val;
+  }
+
+  app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
 
   // Security headers (no X-Frame-Options so iframe preview works cleanly)
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
+
+  // Gzip compression for large JSON responses (>= 1 KB)
+  app.use((req, res, next) => {
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    if (!/\bgzip\b/i.test(acceptEncoding)) {
+      next();
+      return;
+    }
+    const origSend = res.send.bind(res);
+    res.send = function gzipSend(body?: unknown): Response {
+      if (
+        res.headersSent ||
+        res.getHeader('Content-Encoding') ||
+        body === undefined ||
+        body === null
+      ) {
+        return origSend(body as Parameters<typeof origSend>[0]);
+      }
+      const contentType = String(res.getHeader('Content-Type') || '');
+      const isJson = contentType.includes('application/json');
+      if (!isJson) {
+        return origSend(body as Parameters<typeof origSend>[0]);
+      }
+      const buf = Buffer.isBuffer(body)
+        ? body
+        : typeof body === 'string'
+          ? Buffer.from(body, 'utf8')
+          : null;
+      if (!buf || buf.length < 1024) {
+        return origSend(body as Parameters<typeof origSend>[0]);
+      }
+      const compressed = zlib.gzipSync(buf, { level: 6 });
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', String(compressed.length));
+      return origSend(compressed);
+    } as typeof res.send;
     next();
   });
 
@@ -266,7 +315,35 @@ async function createServer() {
     }
   );
 
-  app.use(express.json({ limit: '10mb' }));
+  // Large backup import route: authenticate & authorize Admin BEFORE 100 MB JSON parser
+  app.post(
+    '/api/backup/import',
+    requireAuth,
+    requireRole('admin'),
+    express.json({ limit: '100mb' }),
+    (req, res) => {
+      try {
+        const raw = typeof req.body?.raw === 'string' ? req.body.raw : JSON.stringify(req.body);
+        const imported = importDatabaseJSON(raw);
+        const db = runInTransaction(() => {
+          writeWarehouseDatabase(imported, { replaceAll: true });
+          return readWarehouseDatabase(req.user!);
+        });
+        res.json({ db });
+      } catch (err) {
+        sendError(res, err);
+      }
+    }
+  );
+
+  const globalJsonParser = express.json({ limit: '10mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/backup/import') {
+      next();
+      return;
+    }
+    globalJsonParser(req, res, next);
+  });
 
   // --- Health & Auth Status ---
   app.get('/api/health', (_req, res) => {
@@ -277,6 +354,7 @@ async function createServer() {
     res.json({
       needsSetup: getUserCount() === 0,
       hasEnvAdmin: Boolean(process.env.ADMIN_INITIAL_PASSWORD?.trim()),
+      allowDemoReset: !IS_PROD,
     });
   });
 
@@ -726,6 +804,10 @@ async function createServer() {
         target: 'active' | 'quarantine';
         reason: string;
       };
+      if (target !== 'active' && target !== 'quarantine') {
+        res.status(400).json({ error: 'Status target karantina harus "active" atau "quarantine".' });
+        return;
+      }
       const db = runInTransaction(() => {
         const current = readWarehouseDatabase(req.user!);
         const next = toggleQuarantineOp(current, posId, target, reason);
@@ -865,25 +947,15 @@ async function createServer() {
     res.send(JSON.stringify(db, null, 2));
   });
 
-  app.post('/api/backup/import', requireAuth, requireRole('admin'), (req, res) => {
-    try {
-      const raw = typeof req.body?.raw === 'string' ? req.body.raw : JSON.stringify(req.body);
-      const imported = importDatabaseJSON(raw);
-      const db = runInTransaction(() => {
-        writeWarehouseDatabase(imported);
-        return readWarehouseDatabase(req.user!);
-      });
-      res.json({ db });
-    } catch (err) {
-      sendError(res, err);
-    }
-  });
-
   app.post('/api/backup/reset-seed', requireAuth, requireRole('admin'), (req, res) => {
+    if (IS_PROD) {
+      res.status(403).json({ error: 'Reset ke data contoh dinonaktifkan di lingkungan produksi.' });
+      return;
+    }
     try {
       const seed = createSeedDatabase();
       const db = runInTransaction(() => {
-        writeWarehouseDatabase(seed);
+        writeWarehouseDatabase(seed, { replaceAll: true });
         return readWarehouseDatabase(req.user!);
       });
       res.json({ db });

@@ -86,6 +86,6 @@ crontab -e
 ```
 Tambahkan baris berikut:
 ```cron
-0 2 * * * node -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('/path/ke/stokcek/data/stokcek.db'); db.exec(\"VACUUM INTO '/root/stokcek-backups/stokcek-\" + new Date().toISOString().slice(0,10) + \".db'\");" && tar -czf /root/stokcek-backups/uploads-$(date +%F).tar.gz -C /path/ke/stokcek uploads && find /root/stokcek-backups -type f -mtime +14 -delete
+0 2 * * * node -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('/path/ke/stokcek/data/stokcek.db'); db.exec(\"VACUUM INTO '/root/stokcek-backups/stokcek-\" + new Date().toISOString().slice(0,10) + \".db'\");" && tar -czf /root/stokcek-backups/uploads-$(date +\%F).tar.gz -C /path/ke/stokcek uploads && find /root/stokcek-backups -type f -mtime +14 -delete
 ```
 Disarankan menyalin folder `~/stokcek-backups` secara berkala ke penyimpanan eksternal (mis. Google Drive pribadi).

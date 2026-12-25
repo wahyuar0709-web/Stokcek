@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stokcek-static-v4';
+const CACHE_NAME = 'stokcek-static-v5';
 const FONT_CACHE = 'stokcek-fonts-v1';
 const APP_SHELL = [
   '/',
@@ -11,9 +11,27 @@ const APP_SHELL = [
   '/apple-touch-icon.png',
 ];
 
+async function precacheShellAndAssets(cache) {
+  await Promise.allSettled(
+    APP_SHELL.map((url) => cache.add(url))
+  );
+  try {
+    const res = await fetch('/index.html', { cache: 'no-store' });
+    if (!res.ok) return;
+    const html = await res.text();
+    const matches = html.match(/\/assets\/[A-Za-z0-9._-]+\.(?:js|css|woff2?|png|svg)/g) || [];
+    const uniqueAssets = Array.from(new Set(matches));
+    if (uniqueAssets.length > 0) {
+      await Promise.allSettled(uniqueAssets.map((assetUrl) => cache.add(assetUrl)));
+    }
+  } catch {
+    // Ignore asset precache error during offline install
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).catch(() => undefined)
+    caches.open(CACHE_NAME).then((cache) => precacheShellAndAssets(cache)).catch(() => undefined)
   );
   self.skipWaiting();
 });
@@ -87,16 +105,4 @@ self.addEventListener('fetch', (event) => {
       });
     })
   );
-});
-
-self.addEventListener('sync', (event) => {
-  if (event.tag === 'stokcek-outbox-sync') {
-    event.waitUntil(
-      self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-        for (const client of clients) {
-          client.postMessage({ type: 'TRIGGER_OUTBOX_SYNC' });
-        }
-      })
-    );
-  }
 });

@@ -92,18 +92,88 @@ export interface StockCardSummary {
   closingBalance: number;
 }
 
+function orderSameTimestampGroup(
+  group: InventoryTransaction[],
+  prevBalance: number | null
+): InventoryTransaction[] {
+  if (group.length <= 1) return group;
+
+  const remaining = [...group].sort((a, b) => a.id.localeCompare(b.id));
+  const ordered: InventoryTransaction[] = [];
+  let expectedBefore = prevBalance !== null ? roundQty(prevBalance) : null;
+
+  if (expectedBefore === null) {
+    // Pick a start node whose balanceBefore is not produced as another node's balanceAfter
+    const afterCounts = new Map<number, number>();
+    for (const tx of remaining) {
+      const key = roundQty(tx.balanceAfter);
+      afterCounts.set(key, (afterCounts.get(key) ?? 0) + 1);
+    }
+    const startIdx = remaining.findIndex((tx) => {
+      const before = roundQty(tx.balanceBefore);
+      const after = roundQty(tx.balanceAfter);
+      const count = afterCounts.get(before) ?? 0;
+      const otherCount = before === after ? count - 1 : count;
+      return otherCount === 0;
+    });
+    if (startIdx >= 0) {
+      const [first] = remaining.splice(startIdx, 1);
+      ordered.push(first);
+      expectedBefore = roundQty(first.balanceAfter);
+    }
+  }
+
+  while (remaining.length > 0) {
+    let nextIdx = -1;
+    if (expectedBefore !== null) {
+      // Prefer zero-delta transactions (TRANSFER/QUARANTINE) first so they don't get pushed after a balance-changing tx
+      nextIdx = remaining.findIndex(
+        (tx) =>
+          roundQty(tx.balanceBefore) === expectedBefore && roundQty(tx.signedDelta) === 0
+      );
+      if (nextIdx === -1) {
+        nextIdx = remaining.findIndex((tx) => roundQty(tx.balanceBefore) === expectedBefore);
+      }
+    }
+    if (nextIdx === -1) {
+      nextIdx = 0;
+    }
+    const [next] = remaining.splice(nextIdx, 1);
+    ordered.push(next);
+    expectedBefore = roundQty(next.balanceAfter);
+  }
+
+  return ordered;
+}
+
 export function calculateStockCard(
   transactions: InventoryTransaction[],
   itemId: string,
   startDate: string,
   endDate: string
 ): StockCardSummary {
-  const itemTxs = transactions
+  const sortedByTime = transactions
     .filter((tx) => tx.itemId === itemId)
     .sort((a, b) => {
       if (a.createdAt !== b.createdAt) return a.createdAt.localeCompare(b.createdAt);
       return a.id.localeCompare(b.id);
     });
+
+  const itemTxs: InventoryTransaction[] = [];
+  let prevBalance: number | null = null;
+  let i = 0;
+  while (i < sortedByTime.length) {
+    let j = i + 1;
+    while (j < sortedByTime.length && sortedByTime[j].createdAt === sortedByTime[i].createdAt) {
+      j++;
+    }
+    const orderedGroup = orderSameTimestampGroup(sortedByTime.slice(i, j), prevBalance);
+    for (const tx of orderedGroup) {
+      itemTxs.push(tx);
+    }
+    prevBalance = orderedGroup[orderedGroup.length - 1].balanceAfter;
+    i = j;
+  }
 
   let openingBalance = 0;
   const rows: InventoryTransaction[] = [];

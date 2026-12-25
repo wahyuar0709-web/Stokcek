@@ -59,7 +59,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       // Ignore invalid JSON body
     }
-    throw new ApiError(message, res.status, false);
+    const isTransientGateway =
+      res.status === 502 || res.status === 503 || res.status === 504;
+    throw new ApiError(message, res.status, isTransientGateway);
   }
 
   return (await res.json()) as T;
@@ -67,7 +69,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   authStatus: () =>
-    request<{ needsSetup: boolean; hasEnvAdmin: boolean }>('/api/auth/status'),
+    request<{ needsSetup: boolean; hasEnvAdmin: boolean; allowDemoReset?: boolean }>(
+      '/api/auth/status'
+    ),
 
   setupAdmin: async (payload: { username: string; displayName: string; password: string }) => {
     const data = await request<{ token: string; user: AuthUser }>('/api/auth/setup', {

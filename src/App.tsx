@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UpsertItemPayload } from './data/repository';
-import { classifyExpiry, getTodayWIB } from './domain/dates';
+import { classifyExpiry, formatDateTimeID, getTodayWIB } from './domain/dates';
 import { formatQty } from './domain/qty';
 import { canWrite } from './domain/validation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -8,11 +8,16 @@ import { useTheme } from './hooks/useTheme';
 import { api, ApiError } from './services/api';
 import {
   cacheWarehouseSnapshot,
+  clearOfflineProfile,
   clearUserCache,
   deleteOutboxItem,
   getOutboxItems,
+  isLogoutPending,
   loadCachedWarehouseSnapshot,
+  loadOfflineProfile,
   putOutboxItem,
+  saveOfflineProfile,
+  setLogoutPending,
 } from './services/offlineStore';
 import type {
   AppNotification,
@@ -63,6 +68,7 @@ function StokCekApp() {
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [allowDemoReset, setAllowDemoReset] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [db, setDb] = useState<WarehouseDatabase | null>(null);
 
@@ -91,6 +97,9 @@ function StokCekApp() {
   const [outboxOpen, setOutboxOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
+  const currentUserIdRef = useRef<string | null>(null);
+  currentUserIdRef.current = currentUser?.id ?? null;
+  const needsOnlineRevalidateRef = useRef(false);
   const prevOnlineRef = useRef(isOnline);
   const autoSyncedUserRef = useRef<string | null>(null);
 
@@ -111,24 +120,33 @@ function StokCekApp() {
   const applyServerDb = useCallback(
     (next: WarehouseDatabase, userIdOverride?: string) => {
       setDb(next);
-      const uid = userIdOverride ?? currentUser?.id;
+      const uid = userIdOverride ?? currentUserIdRef.current;
       if (uid) {
         void cacheWarehouseSnapshot(uid, next);
       }
     },
-    [currentUser?.id]
+    []
   );
 
-  const refreshOutbox = useCallback(async () => {
-    const list = await getOutboxItems();
+  const refreshOutbox = useCallback(async (userIdOverride?: string) => {
+    const uid = userIdOverride ?? currentUserIdRef.current;
+    if (!uid) {
+      setOutboxItems([]);
+      return;
+    }
+    const list = await getOutboxItems(uid);
     setOutboxItems(list);
   }, []);
 
   const handleAuthenticated = useCallback(
     async (user: AuthUser) => {
+      setLogoutPending(false);
+      saveOfflineProfile(user);
+      needsOnlineRevalidateRef.current = false;
+      currentUserIdRef.current = user.id;
       setCurrentUser(user);
       setNeedsSetup(false);
-      await refreshOutbox();
+      await refreshOutbox(user.id);
       try {
         const res = await api.getState();
         applyServerDb(res.db, user.id);
@@ -148,21 +166,85 @@ function StokCekApp() {
     [applyServerDb, pushToast, refreshOutbox]
   );
 
+  const tryOpenOfflineSession = useCallback(async (): Promise<boolean> => {
+    if (isLogoutPending()) return false;
+    const profile = loadOfflineProfile();
+    if (!profile) return false;
+    const cached = await loadCachedWarehouseSnapshot(profile.id);
+    if (!cached) return false;
+
+    const offlineUser: AuthUser = {
+      id: profile.id,
+      username: '',
+      displayName: profile.displayName,
+      role: profile.role,
+      isActive: true,
+      createdAt: new Date(profile.savedAt).toISOString(),
+      updatedAt: new Date(profile.savedAt).toISOString(),
+    };
+    currentUserIdRef.current = offlineUser.id;
+    needsOnlineRevalidateRef.current = true;
+    setCurrentUser(offlineUser);
+    setNeedsSetup(false);
+    setDb(cached);
+    await refreshOutbox(offlineUser.id);
+    pushToast('warning', 'Mode offline — menampilkan snapshot terakhir dari perangkat.');
+    return true;
+  }, [pushToast, refreshOutbox]);
+
   const loadAuthStatus = useCallback(async () => {
     setBootLoading(true);
     setBootError(null);
     try {
+      // 2a: If a previous offline logout is pending, try logging out first and NEVER auto-login
+      if (isLogoutPending()) {
+        clearOfflineProfile();
+        try {
+          await api.logout();
+          setLogoutPending(false);
+        } catch (err) {
+          if (!(err instanceof ApiError && err.isNetwork)) {
+            setLogoutPending(false);
+          }
+        }
+        try {
+          const status = await api.authStatus();
+          setNeedsSetup(status.needsSetup);
+          setAllowDemoReset(Boolean(status.allowDemoReset));
+        } catch {
+          setNeedsSetup(false);
+        }
+        currentUserIdRef.current = null;
+        setCurrentUser(null);
+        setDb(null);
+        setOutboxItems([]);
+        return;
+      }
+
       const status = await api.authStatus();
       setNeedsSetup(status.needsSetup);
+      setAllowDemoReset(Boolean(status.allowDemoReset));
       if (!status.needsSetup) {
         try {
           const meRes = await api.me();
           await handleAuthenticated(meRes.user);
-        } catch {
-          // No valid cookie session — stay on AuthView silently
+        } catch (err) {
+          if (err instanceof ApiError && err.isNetwork) {
+            const opened = await tryOpenOfflineSession();
+            if (!opened) {
+              setBootError(err.message);
+            }
+          } else {
+            // 401 or invalid session — clear offline profile and stay on AuthView
+            clearOfflineProfile();
+          }
         }
       }
     } catch (err) {
+      if (err instanceof ApiError && err.isNetwork) {
+        const opened = await tryOpenOfflineSession();
+        if (opened) return;
+      }
       setBootError(
         err instanceof Error
           ? err.message
@@ -171,24 +253,35 @@ function StokCekApp() {
     } finally {
       setBootLoading(false);
     }
-  }, [handleAuthenticated]);
+  }, [handleAuthenticated, tryOpenOfflineSession]);
 
+  // 2b: Run boot strictly once on mount
   useEffect(() => {
     void loadAuthStatus();
-  }, [loadAuthStatus]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleLogout = useCallback(async () => {
-    const prevUid = currentUser?.id;
+    const prevUid = currentUserIdRef.current;
     try {
       await api.logout();
-    } catch {
-      // Clear local memory even if server unreachable
+      setLogoutPending(false);
+    } catch (err) {
+      if (err instanceof ApiError && err.isNetwork) {
+        setLogoutPending(true);
+      } else {
+        setLogoutPending(false);
+      }
     }
+    clearOfflineProfile();
+    needsOnlineRevalidateRef.current = false;
     if (prevUid) {
       await clearUserCache(prevUid);
     }
+    currentUserIdRef.current = null;
     setCurrentUser(null);
     setDb(null);
+    setOutboxItems([]);
     setSelectedItemId(null);
     setItemFormOpen(false);
     setTxModal({ open: false, mode: 'IN' });
@@ -196,7 +289,7 @@ function StokCekApp() {
     setRoute('dashboard');
     setGlobalSearch('');
     setReadNotifIds(new Set());
-  }, [currentUser?.id]);
+  }, []);
 
   // Handle expired/revoked session token gracefully
   const handleApiError = useCallback(
@@ -213,11 +306,12 @@ function StokCekApp() {
     [handleLogout, pushToast]
   );
 
-  // Flush offline outbox FIFO
+  // Flush offline outbox FIFO (scoped strictly to the logged-in user)
   const syncOutbox = useCallback(
     async (silent = false) => {
-      if (!currentUser || syncingRef.current) return;
-      const queue = await getOutboxItems();
+      const uid = currentUserIdRef.current;
+      if (!uid || syncingRef.current) return;
+      const queue = await getOutboxItems(uid);
       const pending = queue.filter((q) => q.status !== 'conflict');
       if (pending.length === 0) {
         setOutboxItems(queue);
@@ -296,9 +390,9 @@ function StokCekApp() {
         }
 
         if (latestDb) {
-          applyServerDb(latestDb);
+          applyServerDb(latestDb, uid);
         }
-        await refreshOutbox();
+        await refreshOutbox(uid);
 
         if (!silent || syncedCount > 0 || conflictCount > 0) {
           if (conflictCount > 0) {
@@ -315,10 +409,10 @@ function StokCekApp() {
         setSyncing(false);
       }
     },
-    [applyServerDb, currentUser, handleApiError, pushToast, refreshOutbox]
+    [applyServerDb, handleApiError, pushToast, refreshOutbox]
   );
 
-  // Auto-sync once when authenticated while online, or on offline -> online transition
+  // Auto-sync once when authenticated while online, or revalidate & sync on offline -> online transition
   useEffect(() => {
     const wasOnline = prevOnlineRef.current;
     prevOnlineRef.current = isOnline;
@@ -331,23 +425,34 @@ function StokCekApp() {
 
     const justLoggedIn = autoSyncedUserRef.current !== currentUser.id;
     const justReconnected = !wasOnline && isOnline;
-    if (justLoggedIn || justReconnected) {
-      autoSyncedUserRef.current = currentUser.id;
-      void syncOutbox(true);
-    }
-  }, [isOnline, currentUser, syncOutbox]);
+    if (!justLoggedIn && !justReconnected) return;
 
-  // Listen for Service Worker Background Sync messages
-  useEffect(() => {
-    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'TRIGGER_OUTBOX_SYNC' && currentUser && navigator.onLine) {
-        void syncOutbox(true);
-      }
-    };
-    navigator.serviceWorker.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
-  }, [currentUser, syncOutbox]);
+    autoSyncedUserRef.current = currentUser.id;
+
+    if (needsOnlineRevalidateRef.current) {
+      void (async () => {
+        try {
+          const meRes = await api.me();
+          saveOfflineProfile(meRes.user);
+          needsOnlineRevalidateRef.current = false;
+          currentUserIdRef.current = meRes.user.id;
+          setCurrentUser(meRes.user);
+          const stateRes = await api.getState();
+          applyServerDb(stateRes.db, meRes.user.id);
+          await syncOutbox(true);
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            clearOfflineProfile();
+            pushToast('warning', 'Sesi login Anda berakhir. Silakan masuk kembali.');
+            void handleLogout();
+          }
+        }
+      })();
+      return;
+    }
+
+    void syncOutbox(true);
+  }, [applyServerDb, currentUser, handleLogout, isOnline, pushToast, syncOutbox]);
 
   // Trigger window.print cleanly once PrintRoot commits
   useEffect(() => {
@@ -610,18 +715,27 @@ function StokCekApp() {
     payload: Record<string, unknown>,
     receiptPhoto?: ReceiptAttachment | null
   ) => {
+    const createdAt = new Date().toISOString();
+    const uid = currentUserIdRef.current ?? undefined;
+    const offlineNote = `[Offline, dibuat ${formatDateTimeID(createdAt)}]`;
+    const existingNotes = typeof payload.notes === 'string' ? payload.notes.trim() : '';
+    const nextPayload: Record<string, unknown> = {
+      ...payload,
+      notes: existingNotes ? `${existingNotes}\n${offlineNote}` : offlineNote,
+    };
     const item: SyncQueueItem = {
       idempotencyKey,
+      userId: uid,
       kind,
       label,
-      payload,
+      payload: nextPayload,
       receiptBlob: receiptPhoto?.blob,
       receiptMime: receiptPhoto?.mimeType,
       status: 'pending',
-      createdAt: new Date().toISOString(),
+      createdAt,
     };
     await putOutboxItem(item);
-    await refreshOutbox();
+    await refreshOutbox(uid);
     pushToast(
       'warning',
       `Sedang offline — ${label} disimpan ke antrean sinkronisasi lokal.`
@@ -1185,6 +1299,7 @@ function StokCekApp() {
             onExportJSON={handleExportJSON}
             onImportJSON={handleImportJSON}
             onResetSeed={handleResetSeed}
+            allowDemoReset={allowDemoReset}
           />
         )}
       </AppShell>

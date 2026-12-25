@@ -116,6 +116,7 @@ export interface StockCountEntry {
   locationCode: string;
   expiryDate: string | null;
   snapshotSystemQty: number;
+  systemQtyAtCount?: number | null;
   physicalQty: number | null;
   liveStockAtPost: number | null;
   varianceAtPost: number | null;
@@ -182,6 +183,7 @@ export interface MediaAttachment {
 
 export interface SyncQueueItem {
   idempotencyKey: string;
+  userId?: string;
   kind: 'receive' | 'issue' | 'transfer' | 'quarantine';
   label: string;
   payload: Record<string, unknown>;

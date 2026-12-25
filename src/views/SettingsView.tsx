@@ -34,6 +34,7 @@ interface SettingsViewProps {
   onExportJSON: () => void | Promise<void>;
   onImportJSON: (raw: string) => string | null | Promise<string | null>;
   onResetSeed: () => void | Promise<void>;
+  allowDemoReset?: boolean;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -49,6 +50,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onExportJSON,
   onImportJSON,
   onResetSeed,
+  allowDemoReset = false,
 }) => {
   const isAdmin = currentUser.role === 'admin';
   const canEdit = currentUser.role === 'admin' || currentUser.role === 'editor';
@@ -372,7 +374,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
           <div>
             <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
-              Backup Database Server (JSON) &amp; Reset Contoh
+              {allowDemoReset
+                ? 'Backup Database Server (JSON) & Reset Contoh'
+                : 'Backup Database Server (JSON)'}
             </h2>
             <p className="text-xs text-[var(--color-text-secondary)]">
               Khusus Admin (memuat seluruh data harga satuan). Untuk backup foto fisik, ikuti panduan <code>DEPLOYMENT.md</code>.
@@ -412,27 +416,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 e.target.value = '';
               }}
             />
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-danger)] px-4 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
-            >
-              <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
-              Reset ke Data Contoh
-            </button>
+            {allowDemoReset && (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-danger)] px-4 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+              >
+                <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
+                Reset ke Data Contoh
+              </button>
+            )}
           </div>
         </section>
       )}
 
-      <ConfirmModal
-        open={confirmReset}
-        onClose={() => setConfirmReset(false)}
-        onConfirm={onResetSeed}
-        title="Reset Seluruh Data ke Contoh Awal?"
-        description="Semua item, batch, transaksi, PR, dan sesi opname lokal saat ini akan diganti dengan dataset contoh PT Rayard Deli Indonesia. Pastikan Anda sudah mengekspor backup JSON jika diperlukan."
-        confirmLabel="Ya, Reset Data"
-        danger
-      />
+      {allowDemoReset && (
+        <ConfirmModal
+          open={confirmReset}
+          onClose={() => setConfirmReset(false)}
+          onConfirm={onResetSeed}
+          title="Reset Seluruh Data ke Contoh Awal?"
+          description="Semua item, batch, transaksi, PR, dan sesi opname lokal saat ini akan diganti dengan dataset contoh PT Rayard Deli Indonesia. Pastikan Anda sudah mengekspor backup JSON jika diperlukan."
+          confirmLabel="Ya, Reset Data"
+          danger
+        />
+      )}
 
       <ConfirmModal
         open={Boolean(deleteLocTarget)}
