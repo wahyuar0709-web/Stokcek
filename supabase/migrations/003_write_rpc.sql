@@ -226,7 +226,11 @@ begin
   end if;
 
   if exists (select 1 from public.transactions where id = p_key or group_ref = p_key) then
-    return jsonb_build_object('tx_ids', array[p_key], 'count', 1, 'duplicate', true);
+    select coalesce(array_agg(t.id order by t.created_at asc, t.id asc), array[p_key])
+    into v_tx_ids
+    from public.transactions t
+    where t.id = p_key or t.group_ref = p_key;
+    return jsonb_build_object('tx_ids', v_tx_ids, 'count', coalesce(array_length(v_tx_ids, 1), 1), 'duplicate', true);
   end if;
 
   if not it.is_active then
@@ -974,7 +978,10 @@ as $$
 declare
   me public.profiles;
   v_title text := btrim(coalesce(p_title, ''));
-  v_scope_val text := btrim(coalesce(p_scope_value, ''));
+  v_scope_val text := case
+    when p_scope_type = 'zone' then upper(btrim(coalesce(p_scope_value, '')))
+    else btrim(coalesce(p_scope_value, ''))
+  end;
   v_session_id text;
   v_code text;
   v_count int := 0;
@@ -1446,6 +1453,10 @@ begin
   select * into it from public.items where id = p_item_id;
   if not found then
     raise exception 'Barang tidak ditemukan.' using errcode = 'P0002';
+  end if;
+  if not it.is_active then
+    raise exception 'Barang "%" berstatus nonaktif. Aktifkan kembali sebelum membuat Permintaan Beli (PR).', it.sku
+      using errcode = '22023';
   end if;
 
   if p_requested_qty is null or p_requested_qty::text in ('NaN', 'Infinity', '-Infinity') or p_requested_qty < 0.001 then
