@@ -64,11 +64,11 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
         onClick={() => setOpen((v) => !v)}
         aria-label={`Notifikasi (${unreadCount} belum dibaca)`}
         aria-expanded={open}
-        className="relative flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+        className="relative flex h-12 w-12 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
       >
         <Bell className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
         {unreadCount > 0 && (
-          <span className="absolute top-1.5 right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--color-danger)] px-1 font-mono text-[10px] font-bold text-[var(--color-on-danger)] tabular-nums">
+          <span className="absolute top-1 right-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-danger)] px-1 font-mono text-xs font-bold leading-none text-[var(--color-on-danger)] tabular-nums">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
         )}
@@ -85,7 +85,7 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
               <p className="text-sm font-bold text-[var(--color-text-primary)]">
                 Notifikasi Stok
               </p>
-              <p className="text-[11px] text-[var(--color-text-muted)]">
+              <p className="text-xs text-[var(--color-text-muted)]">
                 {notifications.length} peringatan aktif
               </p>
             </div>
@@ -93,7 +93,7 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
               <button
                 type="button"
                 onClick={onMarkAllRead}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]"
+                className="min-h-[36px] inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]"
               >
                 <Check className="h-3.5 w-3.5" strokeWidth={2} />
                 Tandai dibaca

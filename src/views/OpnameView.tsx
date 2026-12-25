@@ -90,6 +90,35 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
     return map;
   }, [batches]);
 
+  const locationMap = useMemo(() => {
+    const map = new Map<string, WarehouseLocation>();
+    for (const loc of locations) {
+      map.set(loc.code, loc);
+    }
+    return map;
+  }, [locations]);
+
+  const sortedEntries = useMemo(() => {
+    if (!activeSession) return [];
+    const cmp = (a: string, b: string) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+    return [...activeSession.entries].sort((a, b) => {
+      const la = locationMap.get(a.locationCode);
+      const lb = locationMap.get(b.locationCode);
+      const zDiff = cmp(la?.zone ?? a.locationCode, lb?.zone ?? b.locationCode);
+      if (zDiff !== 0) return zDiff;
+      const rDiff = cmp(la?.rack ?? '', lb?.rack ?? '');
+      if (rDiff !== 0) return rDiff;
+      const bDiff = cmp(la?.bin ?? '', lb?.bin ?? '');
+      if (bDiff !== 0) return bDiff;
+      const cDiff = cmp(a.locationCode, b.locationCode);
+      if (cDiff !== 0) return cDiff;
+      const sDiff = cmp(a.sku, b.sku);
+      if (sDiff !== 0) return sDiff;
+      return cmp(a.lotNumber, b.lotNumber);
+    });
+  }, [activeSession, locationMap]);
+
   const handleOpenCreate = () => {
     setFormError(null);
     setTitle('');
@@ -237,7 +266,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
               </div>
 
               <div className="divide-y divide-[var(--color-border-default)]">
-                {activeSession.entries.map((entry) => {
+                {sortedEntries.map((entry) => {
                   const liveQty = livePosMap.get(entry.posId) ?? 0;
                   const hasCountRef =
                     entry.systemQtyAtCount !== null &&

@@ -4,6 +4,9 @@ import {
   ArrowRight,
   Ban,
   Camera,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Paperclip,
   ShieldAlert,
   Trash2,
@@ -20,7 +23,30 @@ import type {
   WarehouseLocation,
 } from '../../types/inventory';
 import { compressImageFile } from '../../utils/imageCompress';
+import { ItemPicker } from '../ui/ItemPicker';
 import { Modal } from '../ui/Modal';
+import { RackCode } from '../ui/RackCode';
+
+const LAST_OUT_COUNTERPARTY_KEY = 'stokcek_last_out_counterparty';
+
+function readLastOutCounterparty(): string {
+  try {
+    return window.localStorage.getItem(LAST_OUT_COUNTERPARTY_KEY)?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLastOutCounterparty(value: string): void {
+  try {
+    const trimmed = value.trim();
+    if (trimmed) {
+      window.localStorage.setItem(LAST_OUT_COUNTERPARTY_KEY, trimmed);
+    }
+  } catch {
+    // Ignore storage errors (private mode / quota)
+  }
+}
 
 export type TxModalMode = 'IN' | 'OUT' | 'TRANSFER';
 
@@ -34,6 +60,7 @@ interface TransactionModalProps {
   open: boolean;
   onClose: () => void;
   initialMode: TxModalMode;
+  initialOutSubMode?: 'normal_fefo' | 'quarantine_scrap';
   initialItemId?: string;
   initialPrId?: string;
   initialPosId?: string;
@@ -44,6 +71,7 @@ interface TransactionModalProps {
   defaultDepartment: string;
   isOnline?: boolean;
   onOpenScanner?: () => void;
+  onScanNext?: () => void;
   onReceive: (
     payload: {
       idempotencyKey: string;
@@ -85,6 +113,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   open,
   onClose,
   initialMode,
+  initialOutSubMode = 'normal_fefo',
   initialItemId,
   initialPrId,
   initialPosId,
@@ -95,6 +124,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   defaultDepartment,
   isOnline = true,
   onOpenScanner,
+  onScanNext,
   onReceive,
   onIssue,
   onTransfer,
@@ -121,7 +151,20 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [savedSummary, setSavedSummary] = useState<{
+    mode: TxModalMode;
+    isScrap: boolean;
+    itemName: string;
+    sku: string;
+    qtyText: string;
+    rackCode: string;
+  } | null>(null);
+  const [lastOutCounterparty, setLastOutCounterparty] = useState<string>(() =>
+    readLastOutCounterparty()
+  );
   const receiptInputRef = useRef<HTMLInputElement>(null);
+  const qtyInputRef = useRef<HTMLInputElement>(null);
 
   const today = getTodayWIB();
   const prevOpenRef = useRef(false);
@@ -148,31 +191,34 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setIdempotencyKey(generateIdempotencyKey('TX'));
     setMode(initialMode);
 
-    const chosenItem =
-      activeItems.find((i) => i.id === initialItemId) ?? activeItems[0] ?? null;
+    const inferredItemId =
+      initialItemId ??
+      (initialPosId ? batches.find((b) => b.id === initialPosId)?.itemId : undefined) ??
+      (initialPrId ? purchaseRequests.find((p) => p.id === initialPrId)?.itemId : undefined);
+    const chosenItem = inferredItemId
+      ? activeItems.find((i) => i.id === inferredItemId) ?? null
+      : null;
+
     setItemId(chosenItem?.id ?? '');
-    setLocationCode(chosenItem?.defaultLocationCode ?? locations[0]?.code ?? '');
+    setLocationCode(chosenItem?.defaultLocationCode ?? '');
     setLotNumber('');
-    setManufactureDate(today);
-    setExpiryDate(
-      chosenItem?.trackBatch
-        ? addDaysISO(today, chosenItem.shelfLifeDays ?? 180)
-        : ''
-    );
+    setManufactureDate('');
+    setExpiryDate('');
     setSupplierRef('');
-    setCounterparty(
-      initialMode === 'IN'
-        ? chosenItem?.supplierName ?? ''
-        : defaultDepartment
-    );
+    setCounterparty('');
+    setLastOutCounterparty(readLastOutCounterparty());
     setPrId(initialPrId ?? '');
-    setOutSubMode('normal_fefo');
+    setOutSubMode(initialMode === 'OUT' ? initialOutSubMode : 'normal_fefo');
+    setSavedSummary(null);
+    setDetailsOpen(Boolean(initialPrId));
     setPosId(initialPosId ?? '');
     const initialSrcLoc =
       batches.find((b) => b.id === initialPosId)?.locationCode ??
       chosenItem?.defaultLocationCode;
     setToLocationCode(
-      locations.find((l) => l.code !== initialSrcLoc)?.code ?? ''
+      initialSrcLoc
+        ? locations.find((l) => l.code !== initialSrcLoc)?.code ?? ''
+        : ''
     );
     setReason('');
     setNotes('');
@@ -188,9 +234,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     } else {
       setQty('');
     }
+
+    if (chosenItem) {
+      window.setTimeout(() => {
+        qtyInputRef.current?.focus();
+      }, 80);
+    }
   }, [
     open,
     initialMode,
+    initialOutSubMode,
     initialItemId,
     initialPrId,
     initialPosId,
@@ -198,8 +251,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     batches,
     locations,
     purchaseRequests,
-    defaultDepartment,
-    today,
   ]);
 
   // Update selected item when scanning a barcode while modal is already open
@@ -213,18 +264,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       const scanned = activeItems.find((i) => i.id === initialItemId);
       if (scanned) {
         setItemId(scanned.id);
-        setLocationCode(scanned.defaultLocationCode ?? locations[0]?.code ?? '');
-        setExpiryDate(
-          scanned.trackBatch ? addDaysISO(today, scanned.shelfLifeDays ?? 180) : ''
-        );
-        if (mode === 'IN') {
-          setCounterparty(scanned.supplierName ?? '');
-        }
+        setLocationCode(scanned.defaultLocationCode ?? '');
+        setManufactureDate('');
+        setExpiryDate('');
         setPosId('');
+        setPrId('');
         setError(null);
       }
     }
-  }, [open, initialItemId, activeItems, locations, mode, today]);
+  }, [open, initialItemId, activeItems]);
 
   const selectedItem = useMemo(
     () => activeItems.find((i) => i.id === itemId) ?? null,
@@ -296,16 +344,44 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     const nextItem = activeItems.find((i) => i.id === nextId);
     if (nextItem) {
       setLocationCode(nextItem.defaultLocationCode);
-      setCounterparty(mode === 'IN' ? nextItem.supplierName : defaultDepartment);
-      if (nextItem.trackBatch) {
-        setExpiryDate(addDaysISO(today, nextItem.shelfLifeDays ?? 180));
-      } else {
-        setExpiryDate('');
-      }
+    } else {
+      setLocationCode('');
+    }
+    setManufactureDate('');
+    setExpiryDate('');
+    if (mode === 'IN') {
+      setCounterparty('');
     }
     setPrId('');
     setPosId('');
   };
+
+  const shelfLifeDays =
+    selectedItem?.trackBatch &&
+    typeof selectedItem.shelfLifeDays === 'number' &&
+    selectedItem.shelfLifeDays > 0
+      ? selectedItem.shelfLifeDays
+      : null;
+  const suggestedExpiry =
+    shelfLifeDays !== null
+      ? addDaysISO(manufactureDate || today, shelfLifeDays)
+      : null;
+
+  const counterpartySuggestions = useMemo(() => {
+    if (mode === 'IN') {
+      const sup = selectedItem?.supplierName?.trim();
+      return sup ? [sup] : [];
+    }
+    if (mode === 'OUT') {
+      const list: string[] = [];
+      const last = lastOutCounterparty.trim();
+      const def = defaultDepartment.trim();
+      if (last) list.push(last);
+      if (def && def.toLowerCase() !== last.toLowerCase()) list.push(def);
+      return list;
+    }
+    return [];
+  }, [mode, selectedItem, lastOutCounterparty, defaultDepartment]);
 
   const handleReceiptSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -390,14 +466,100 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         setError(err);
         return;
       }
-      onClose();
+      if (mode === 'OUT' && counterparty.trim()) {
+        saveLastOutCounterparty(counterparty);
+        setLastOutCounterparty(counterparty.trim());
+      }
+      const rackLabel =
+        mode === 'IN'
+          ? locationCode
+          : mode === 'OUT'
+            ? outSubMode === 'quarantine_scrap'
+              ? batches.find((b) => b.id === posId)?.locationCode ?? selectedItem.defaultLocationCode
+              : fefoPreview?.slices[0]?.batch.locationCode ??
+                activeFefoPositions[0]?.locationCode ??
+                selectedItem.defaultLocationCode
+            : selectedTransferPos
+              ? `${selectedTransferPos.locationCode} → ${toLocationCode}`
+              : toLocationCode;
+
+      setSavedSummary({
+        mode,
+        isScrap: mode === 'OUT' && outSubMode === 'quarantine_scrap',
+        itemName: selectedItem.name,
+        sku: selectedItem.sku,
+        qtyText: formatQty(Number(qty), selectedItem.unit),
+        rackCode: rackLabel,
+      });
     } finally {
       setSubmitting(false);
     }
   };
 
+  const activeFefoPositions = useMemo(
+    () =>
+      itemPositions.filter(
+        (b) => b.status === 'active' && !isPositionExpired(b, today)
+      ),
+    [itemPositions, today]
+  );
+
+  const availableFefoTotal = useMemo(
+    () => activeFefoPositions.reduce((acc, b) => acc + b.quantity, 0),
+    [activeFefoPositions]
+  );
+
+  const displayRackCode = useMemo(() => {
+    if (!selectedItem) return '';
+    if (mode === 'IN') return locationCode || selectedItem.defaultLocationCode;
+    if (mode === 'TRANSFER') return selectedTransferPos?.locationCode ?? selectedItem.defaultLocationCode;
+    if (outSubMode === 'quarantine_scrap') {
+      return batches.find((b) => b.id === posId)?.locationCode ?? selectedItem.defaultLocationCode;
+    }
+    return (
+      fefoPreview?.slices[0]?.batch.locationCode ??
+      activeFefoPositions[0]?.locationCode ??
+      selectedItem.defaultLocationCode
+    );
+  }, [
+    selectedItem,
+    mode,
+    locationCode,
+    selectedTransferPos,
+    outSubMode,
+    batches,
+    posId,
+    fefoPreview,
+    activeFefoPositions,
+  ]);
+
+  const hasValidQty = Number.isFinite(numericQty) && numericQty > 0;
+  const submitLabel = useMemo(() => {
+    if (submitting) return 'Menyimpan...';
+    if (!selectedItem || !hasValidQty) {
+      if (mode === 'IN') return 'Simpan Barang Masuk';
+      if (mode === 'OUT') {
+        return outSubMode === 'quarantine_scrap'
+          ? 'Keluarkan dari Karantina'
+          : 'Simpan Barang Keluar';
+      }
+      return 'Proses Pindah Rak';
+    }
+    const qText = `${formatQty(numericQty)} ${selectedItem.unit}`;
+    if (mode === 'IN') {
+      return `Masukkan ${qText} ke ${displayRackCode}`;
+    }
+    if (mode === 'OUT') {
+      return outSubMode === 'quarantine_scrap'
+        ? `Musnahkan ${qText} dari ${displayRackCode}`
+        : `Keluarkan ${qText} dari ${displayRackCode}`;
+    }
+    return `Pindah ${qText} ke ${toLocationCode || 'rak tujuan'}`;
+  }, [submitting, selectedItem, hasValidQty, numericQty, mode, outSubMode, displayRackCode, toLocationCode]);
+
+  const isScrapMode = mode === 'OUT' && outSubMode === 'quarantine_scrap';
   const inputCls =
-    'mt-1 w-full min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]';
+    'mt-1 w-full min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]';
   const labelCls = 'block text-xs font-semibold text-[var(--color-text-secondary)]';
 
   return (
@@ -406,82 +568,139 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       onClose={onClose}
       disableClose={submitting || compressing}
       title={
-        mode === 'IN'
-          ? 'Catat Barang Masuk (IN)'
-          : mode === 'OUT'
-            ? 'Catat Barang Keluar (OUT)'
-            : 'Transfer Antar Lokasi Bin'
+        savedSummary
+          ? 'Transaksi Tersimpan'
+          : isScrapMode
+            ? 'Keluar Karantina / Pemusnahan'
+            : mode === 'IN'
+              ? 'Barang Masuk'
+              : mode === 'OUT'
+                ? 'Barang Keluar'
+                : 'Pindah Rak'
       }
-      subtitle={`ID Transaksi (Idempotency): ${idempotencyKey}`}
+      subtitle={
+        savedSummary
+          ? savedSummary.sku
+          : isScrapMode
+            ? 'Khusus barang berstatus karantina atau kedaluwarsa'
+            : undefined
+      }
       size="lg"
       footer={
-        <>
-          <button
-            type="button"
-            disabled={submitting || compressing}
-            onClick={onClose}
-            className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
-          >
-            Batal
-          </button>
-          <button
-            type="submit"
-            form="tx-form"
-            disabled={submitting || compressing}
-            className={`min-h-[48px] sm:min-h-[40px] rounded-lg px-5 text-sm font-semibold hover:opacity-95 disabled:opacity-60 ${
-              mode === 'IN'
-                ? 'bg-[var(--color-success)] text-[var(--color-on-success)]'
-                : mode === 'OUT'
-                  ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)]'
-                  : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-            }`}
-          >
-            {submitting
-              ? 'Menyimpan...'
-              : mode === 'IN'
-                ? 'Simpan Barang Masuk'
-                : mode === 'OUT'
-                  ? outSubMode === 'quarantine_scrap'
-                    ? 'Keluarkan Karantina'
-                    : 'Simpan Barang Keluar'
-                  : 'Proses Transfer Bin'}
-          </button>
-        </>
-      }
-    >
-      <form id="tx-form" onSubmit={handleSubmit} className="space-y-4">
-        {/* Segmented Mode Switch */}
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1">
-          {(
-            [
-              ['IN', 'Masuk (IN)'],
-              ['OUT', 'Keluar (OUT)'],
-              ['TRANSFER', 'Transfer Bin'],
-            ] as Array<[TxModalMode, string]>
-          ).map(([id, label]) => (
+        savedSummary ? (
+          <div className="w-full flex flex-col-reverse sm:flex-row items-stretch sm:items-center sm:justify-end gap-2">
             <button
-              key={id}
               type="button"
-              onClick={() => {
-                setMode(id);
-                setError(null);
-                setSupplierRef('');
-                setReason('');
-                setPrId('');
-                setCounterparty(
-                  id === 'IN' ? selectedItem?.supplierName ?? '' : defaultDepartment
-                );
-              }}
-              className={`min-h-[40px] sm:min-h-[36px] rounded-md text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
-                mode === id
-                  ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
-                  : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+              onClick={onClose}
+              className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-5 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+            >
+              Selesai
+            </button>
+            {onScanNext && (
+              <button
+                type="button"
+                onClick={onScanNext}
+                className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+              >
+                <Camera className="h-4 w-4" strokeWidth={2} />
+                Scan berikutnya
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="w-full flex flex-col-reverse sm:flex-row items-stretch sm:items-center sm:justify-end gap-2">
+            <button
+              type="button"
+              disabled={submitting || compressing}
+              onClick={onClose}
+              className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              form="tx-form"
+              disabled={submitting || compressing || !selectedItem}
+              className={`min-h-[52px] sm:min-h-[40px] flex-1 sm:flex-none rounded-lg px-5 text-sm font-semibold hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed ${
+                mode === 'IN'
+                  ? 'bg-[var(--color-success)] text-[var(--color-on-success)]'
+                  : mode === 'OUT'
+                    ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)]'
+                    : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
               }`}
             >
-              {label}
+              {submitLabel}
             </button>
-          ))}
+          </div>
+        )
+      }
+    >
+      {savedSummary ? (
+        <div className="py-4 text-center space-y-4">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[var(--color-success-soft)] text-[var(--color-success)]">
+            <CheckCircle2 className="h-8 w-8" strokeWidth={2} />
+          </div>
+          <div className="space-y-1">
+            <p className="text-lg font-bold text-[var(--color-text-primary)]">
+              {savedSummary.mode === 'IN'
+                ? 'Barang Masuk tercatat'
+                : savedSummary.isScrap
+                  ? 'Pengeluaran Karantina tercatat'
+                  : savedSummary.mode === 'OUT'
+                    ? 'Barang Keluar tercatat'
+                    : 'Pindah Rak tercatat'}
+            </p>
+            <p className="text-sm text-[var(--color-text-secondary)]">
+              {savedSummary.itemName}
+            </p>
+          </div>
+          <div className="inline-flex flex-wrap items-center justify-center gap-3 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/50 px-4 py-3">
+            <RackCode code={savedSummary.rackCode} size="md" />
+            <span className="font-mono text-xl font-bold tabular-nums text-[var(--color-text-primary)]">
+              {savedSummary.qtyText}
+            </span>
+          </div>
+          {!isOnline && (
+            <p className="text-xs font-medium text-[var(--color-warning)]">
+              Tersimpan di antrean offline dan akan dikirim otomatis saat koneksi kembali.
+            </p>
+          )}
         </div>
+      ) : (
+      <form id="tx-form" onSubmit={handleSubmit} className="space-y-4">
+        {/* Segmented Mode Switch (hidden in dedicated scrap mode) */}
+        {!isScrapMode && (
+          <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1">
+            {(
+              [
+                ['IN', 'Masuk'],
+                ['OUT', 'Keluar'],
+                ['TRANSFER', 'Pindah'],
+              ] as Array<[TxModalMode, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setMode(id);
+                  setOutSubMode('normal_fefo');
+                  setError(null);
+                  setSupplierRef('');
+                  setReason('');
+                  setPrId('');
+                  setCounterparty('');
+                }}
+                className={`min-h-[44px] sm:min-h-[36px] rounded-md text-sm font-semibold whitespace-nowrap transition-colors ${
+                  mode === id
+                    ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
+                    : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {error && (
           <div
@@ -504,54 +723,64 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="sm:col-span-2">
-            <label htmlFor="tx-item" className={labelCls}>
-              Pilih Barang *
-            </label>
-            <div className="flex gap-2">
-              <select
-                id="tx-item"
-                value={itemId}
-                onChange={(e) => handleItemChange(e.target.value)}
-                required
-                className={`${inputCls} flex-1`}
-              >
-                {activeItems.map((it) => (
-                  <option key={it.id} value={it.id}>
-                    {it.sku} — {it.name} (Stok: {formatQty(it.currentStock, it.unit)})
-                  </option>
-                ))}
-              </select>
-              {onOpenScanner && (
-                <button
-                  type="button"
-                  onClick={onOpenScanner}
-                  aria-label="Scan barcode barang"
-                  title="Scan Barcode"
-                  className="mt-1 flex h-[44px] w-[44px] sm:h-[40px] sm:w-[40px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
-                >
-                  <Camera className="h-4 w-4" strokeWidth={1.75} />
-                </button>
-              )}
+        {/* Item Picker */}
+        <ItemPicker
+          id="tx-item"
+          items={activeItems}
+          batches={batches}
+          selectedItemId={itemId}
+          onSelect={handleItemChange}
+          onOpenScanner={isScrapMode ? undefined : onOpenScanner}
+          disabled={isScrapMode}
+          label="Barang *"
+          placeholder="Cari atau scan barang..."
+        />
+
+        {/* Rack Code + Available Stock Summary */}
+        {selectedItem && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/50 px-3.5 py-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <RackCode code={displayRackCode} size="md" />
+              <span className="text-xs text-[var(--color-text-secondary)]">
+                {mode === 'IN' ? 'Rak tujuan' : mode === 'TRANSFER' ? 'Rak asal' : 'Rak utama'}
+              </span>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-[var(--color-text-muted)]">
+                {mode === 'OUT' && !isScrapMode ? 'Siap pakai' : 'Total stok'}
+              </p>
+              <p className="font-mono text-xl font-bold tabular-nums leading-tight text-[var(--color-text-primary)]">
+                {formatQty(
+                  mode === 'OUT' && !isScrapMode
+                    ? availableFefoTotal
+                    : selectedItem.currentStock
+                )}{' '}
+                <span className="text-xs font-medium text-[var(--color-text-secondary)]">
+                  {selectedItem.unit}
+                </span>
+              </p>
             </div>
           </div>
-          <div>
-            <label htmlFor="tx-qty" className={labelCls}>
-              Jumlah ({selectedItem?.unit ?? ''}) *
-            </label>
-            <input
-              id="tx-qty"
-              type="number"
-              min={selectedItem?.allowDecimal ? '0.001' : '1'}
-              step={selectedItem?.allowDecimal ? '0.001' : '1'}
-              value={qty}
-              onChange={(e) => setQty(e.target.value)}
-              placeholder={selectedItem?.allowDecimal ? '0.000' : '0'}
-              required
-              className={`${inputCls} font-mono tabular-nums`}
-            />
-          </div>
+        )}
+
+        {/* Large Quantity Input */}
+        <div>
+          <label htmlFor="tx-qty" className={labelCls}>
+            Jumlah ({selectedItem?.unit ?? 'unit'}) *
+          </label>
+          <input
+            ref={qtyInputRef}
+            id="tx-qty"
+            type="number"
+            inputMode={selectedItem?.allowDecimal ? 'decimal' : 'numeric'}
+            min={selectedItem?.allowDecimal ? '0.001' : '1'}
+            step={selectedItem?.allowDecimal ? '0.001' : '1'}
+            value={qty}
+            onChange={(e) => setQty(e.target.value)}
+            placeholder={selectedItem?.allowDecimal ? '0.000' : '0'}
+            required
+            className="mt-1 w-full min-h-[56px] rounded-lg border-2 border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 font-mono text-2xl font-bold tabular-nums text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-primary)]"
+          />
         </div>
 
         {/* IN MODE */}
@@ -659,6 +888,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     required
                     className={`${inputCls} font-mono`}
                   />
+                  {suggestedExpiry && shelfLifeDays !== null && expiryDate !== suggestedExpiry && (
+                    <button
+                      type="button"
+                      onClick={() => setExpiryDate(suggestedExpiry)}
+                      className="mt-1.5 min-h-[36px] inline-flex items-center rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-2.5 py-1 text-left text-xs font-medium text-[var(--color-primary)] hover:bg-[var(--color-primary-soft)]"
+                    >
+                      Saran {manufactureDate ? `tgl produksi + ${shelfLifeDays} hari` : `hari ini + ${shelfLifeDays} hari`}: {formatDateID(suggestedExpiry)}
+                    </button>
+                  )}
                 </div>
               </div>
             )}
@@ -668,32 +906,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         {/* OUT MODE */}
         {mode === 'OUT' && selectedItem && (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-4 text-sm">
-              <label className="inline-flex items-center gap-2 cursor-pointer font-medium">
-                <input
-                  type="radio"
-                  name="out-submode"
-                  checked={outSubMode === 'normal_fefo'}
-                  onChange={() => setOutSubMode('normal_fefo')}
-                  className="accent-[var(--color-primary)]"
-                />
-                Produksi / Normal (FEFO Otomatis)
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-[var(--color-warning)]">
-                <input
-                  type="radio"
-                  name="out-submode"
-                  checked={outSubMode === 'quarantine_scrap'}
-                  onChange={() => {
-                    setOutSubMode('quarantine_scrap');
-                    setPosId(blockedPositions[0]?.id ?? '');
-                  }}
-                  className="accent-[var(--color-warning)]"
-                />
-                Karantina / Pemusnahan
-              </label>
-            </div>
-
             {outSubMode === 'normal_fefo' ? (
               <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/60 p-3.5 text-sm space-y-2">
                 {blockedPositions.length > 0 && (
@@ -826,135 +1038,193 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* Required / Primary Counterparty & Reason */}
+        {mode !== 'TRANSFER' && (
           <div>
-            <label htmlFor="tx-ref" className={labelCls}>
-              {mode === 'IN'
-                ? 'Ref. PO / Surat Jalan'
-                : mode === 'OUT'
-                  ? 'No. Work Order / Ref.'
-                  : 'No. Dokumen Transfer'}
+            <label htmlFor="tx-counter" className={labelCls}>
+              {mode === 'IN' ? 'Supplier' : 'Penerima / Departemen'}
             </label>
             <input
-              id="tx-ref"
+              id="tx-counter"
               type="text"
-              value={supplierRef}
-              onChange={(e) => setSupplierRef(e.target.value)}
-              placeholder={mode === 'IN' ? 'PO-2612-018 / SJ-992' : 'WO-MNT-415'}
-              className={`${inputCls} font-mono`}
+              value={counterparty}
+              onChange={(e) => setCounterparty(e.target.value)}
+              placeholder={
+                mode === 'IN'
+                  ? 'Isi nama supplier'
+                  : 'Isi penerima atau departemen'
+              }
+              className={inputCls}
             />
+            {counterpartySuggestions.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {counterpartySuggestions.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setCounterparty(s)}
+                    className="min-h-[40px] inline-flex items-center rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-3 py-1 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-primary-soft)] hover:text-[var(--color-primary)]"
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          {mode !== 'TRANSFER' && (
-            <div>
-              <label htmlFor="tx-counter" className={labelCls}>
-                {mode === 'IN' ? 'Supplier' : 'Penerima / Departemen'}
-              </label>
-              <input
-                id="tx-counter"
-                type="text"
-                value={counterparty}
-                onChange={(e) => setCounterparty(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-          )}
-        </div>
+        )}
 
-        {mode === 'OUT' && (
+        {isScrapMode && (
           <div>
             <label htmlFor="tx-reason" className={labelCls}>
-              Alasan Pengeluaran {outSubMode === 'quarantine_scrap' ? '*' : ''}
+              Alasan Pengeluaran / Pemusnahan *
             </label>
             <input
               id="tx-reason"
               type="text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder={
-                outSubMode === 'quarantine_scrap'
-                  ? 'Pemusnahan batch kedaluwarsa / Retur supplier'
-                  : 'Pemakaian produksi / Perbaikan mesin'
-              }
-              required={outSubMode === 'quarantine_scrap'}
+              placeholder="Pemusnahan batch kedaluwarsa / Retur supplier"
+              required
               className={inputCls}
             />
           </div>
         )}
 
-        {mode === 'IN' && (
-          <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 p-3 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Paperclip className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
-                <span className="text-xs font-semibold text-[var(--color-text-primary)]">
-                  Foto Surat Jalan / Bukti Terima (Opsional)
-                </span>
+        {/* Collapsible Secondary Details */}
+        <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/30 overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setDetailsOpen((v) => !v)}
+            aria-expanded={detailsOpen}
+            className="w-full min-h-[48px] flex items-center justify-between gap-2 px-3.5 text-left text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+          >
+            <span>Detail lain</span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--color-text-muted)]">
+              {(supplierRef || notes || receiptPhoto || (!isScrapMode && reason)) && (
+                <span>Terisi</span>
+              )}
+              {detailsOpen ? (
+                <ChevronUp className="h-4 w-4" strokeWidth={2} />
+              ) : (
+                <ChevronDown className="h-4 w-4" strokeWidth={2} />
+              )}
+            </span>
+          </button>
+
+          {detailsOpen && (
+            <div className="space-y-4 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-3.5">
+              <div>
+                <label htmlFor="tx-ref" className={labelCls}>
+                  {mode === 'IN'
+                    ? 'Ref. PO / Surat Jalan'
+                    : mode === 'OUT'
+                      ? 'No. Work Order / Ref.'
+                      : 'No. Dokumen Pindah'}
+                </label>
+                <input
+                  id="tx-ref"
+                  type="text"
+                  value={supplierRef}
+                  onChange={(e) => setSupplierRef(e.target.value)}
+                  placeholder={mode === 'IN' ? 'PO-2612-018 / SJ-992' : 'WO-MNT-415'}
+                  className={`${inputCls} font-mono`}
+                />
               </div>
-              <input
-                ref={receiptInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                className="hidden"
-                onChange={(e) => void handleReceiptSelected(e)}
-              />
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={compressing}
-                  onClick={() => receiptInputRef.current?.click()}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
-                >
-                  <Camera className="h-3.5 w-3.5 text-[var(--color-primary)]" strokeWidth={1.75} />
-                  {compressing ? 'Mengompres...' : receiptPhoto ? 'Ganti Foto' : 'Foto Surat Jalan'}
-                </button>
-                {receiptPhoto && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReceiptPhoto(null);
-                      setReceiptPreview((prev) => {
-                        if (prev) URL.revokeObjectURL(prev);
-                        return null;
-                      });
-                    }}
-                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-                    Hapus
-                  </button>
-                )}
+
+              {mode === 'OUT' && !isScrapMode && (
+                <div>
+                  <label htmlFor="tx-reason" className={labelCls}>
+                    Alasan Pengeluaran
+                  </label>
+                  <input
+                    id="tx-reason"
+                    type="text"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="Pemakaian produksi / Perbaikan mesin"
+                    className={inputCls}
+                  />
+                </div>
+              )}
+
+              {mode === 'IN' && (
+                <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Paperclip className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+                      <span className="text-xs font-semibold text-[var(--color-text-primary)]">
+                        Foto Surat Jalan (Opsional)
+                      </span>
+                    </div>
+                    <input
+                      ref={receiptInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      className="hidden"
+                      onChange={(e) => void handleReceiptSelected(e)}
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={compressing}
+                        onClick={() => receiptInputRef.current?.click()}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+                      >
+                        <Camera className="h-3.5 w-3.5 text-[var(--color-primary)]" strokeWidth={1.75} />
+                        {compressing ? 'Mengompres...' : receiptPhoto ? 'Ganti Foto' : 'Foto Surat Jalan'}
+                      </button>
+                      {receiptPhoto && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReceiptPhoto(null);
+                            setReceiptPreview((prev) => {
+                              if (prev) URL.revokeObjectURL(prev);
+                              return null;
+                            });
+                          }}
+                          className="min-h-[40px] inline-flex items-center gap-1 rounded-lg px-2 text-xs font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                          Hapus
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {receiptPreview && receiptPhoto && (
+                    <div className="flex items-center gap-3 pt-1">
+                      <img
+                        src={receiptPreview}
+                        alt="Pratinjau foto surat jalan"
+                        className="h-16 w-16 rounded-lg border border-[var(--color-border-strong)] object-cover"
+                      />
+                      <p className="text-xs text-[var(--color-text-secondary)]">
+                        Siap dilampirkan ({Math.round(receiptPhoto.sizeBytes / 1024)} KB, sudah dikompres otomatis).
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="tx-notes" className={labelCls}>
+                  Catatan Tambahan
+                </label>
+                <textarea
+                  id="tx-notes"
+                  rows={2}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Catatan kondisi fisik, nomor kendaraan, dsb."
+                  className="mt-1 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 py-2 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
+                />
               </div>
             </div>
-            {receiptPreview && receiptPhoto && (
-              <div className="flex items-center gap-3 pt-1">
-                <img
-                  src={receiptPreview}
-                  alt="Pratinjau foto surat jalan"
-                  className="h-16 w-16 rounded-lg border border-[var(--color-border-strong)] object-cover"
-                />
-                <p className="text-[11px] text-[var(--color-text-secondary)]">
-                  Siap dilampirkan ({Math.round(receiptPhoto.sizeBytes / 1024)} KB, sudah dikompres otomatis).
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div>
-          <label htmlFor="tx-notes" className={labelCls}>
-            Catatan Tambahan
-          </label>
-          <textarea
-            id="tx-notes"
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Catatan kondisi fisik, nomor kendaraan, dsb."
-            className="mt-1 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 py-2 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
-          />
+          )}
         </div>
       </form>
+      )}
     </Modal>
   );
 };

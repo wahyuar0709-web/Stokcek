@@ -3,11 +3,20 @@ import { Download } from 'lucide-react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { Modal } from './Modal';
 
-export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
+export const PWAInstallButton: React.FC<{ compact?: boolean; fullWidth?: boolean }> = ({
+  compact = false,
+  fullWidth = false,
+}) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   if (isInstalled) return null;
+
+  const btnSizeCls = compact
+    ? 'h-12 w-12 sm:h-9 sm:w-auto sm:px-3 justify-center'
+    : fullWidth
+      ? 'w-full min-h-[48px] px-3.5 justify-start'
+      : 'min-h-[48px] sm:min-h-[40px] px-3.5 justify-center';
 
   if (isInstallable) {
     return (
@@ -15,9 +24,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
         type="button"
         onClick={install}
         aria-label="Pasang aplikasi StokCek"
-        className={`inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] ${
-          compact ? 'h-10 w-10 sm:h-9 sm:w-auto sm:px-3' : 'min-h-[44px] sm:min-h-[40px] px-3.5'
-        }`}
+        className={`inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] ${btnSizeCls}`}
       >
         <Download className="h-4 w-4 shrink-0" strokeWidth={1.75} />
         <span className={compact ? 'hidden sm:inline' : ''}>Pasang Aplikasi</span>
@@ -32,9 +39,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({ compact = fa
           type="button"
           onClick={() => setShowIOSGuide(true)}
           aria-label="Panduan pasang StokCek di iOS"
-          className={`inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] ${
-            compact ? 'h-10 w-10 sm:h-9 sm:w-auto sm:px-3' : 'min-h-[44px] sm:min-h-[40px] px-3.5'
-          }`}
+          className={`inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] ${btnSizeCls}`}
         >
           <Download className="h-4 w-4 shrink-0" strokeWidth={1.75} />
           <span className={compact ? 'hidden sm:inline' : ''}>Pasang iOS</span>

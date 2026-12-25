@@ -15,6 +15,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   onDetected,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const manualInputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<'starting' | 'active' | 'error'>('starting');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState('');
@@ -23,6 +24,15 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   const detectedRef = useRef(false);
   const onDetectedRef = useRef(onDetected);
   onDetectedRef.current = onDetected;
+
+  useEffect(() => {
+    if (open && status === 'error') {
+      const t = window.setTimeout(() => {
+        manualInputRef.current?.focus();
+      }, 60);
+      return () => window.clearTimeout(t);
+    }
+  }, [open, status]);
 
   useEffect(() => {
     if (!open) return;
@@ -227,6 +237,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
           </label>
           <div className="flex gap-2">
             <input
+              ref={manualInputRef}
               id="manual-scan-code"
               type="text"
               value={manualCode}

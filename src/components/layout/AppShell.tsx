@@ -54,10 +54,10 @@ interface AppShellProps {
 
 const ROUTE_TITLES: Record<AppRoute, string> = {
   dashboard: 'Ringkasan Gudang',
-  inventory: 'Master Inventaris',
+  inventory: 'Stok Barang',
   transactions: 'Riwayat Transaksi',
   opname: 'Stock Opname',
-  reorder: 'Reorder & Permintaan Beli',
+  reorder: 'Reorder & PR',
   'stock-card': 'Kartu Stok PDF',
   labels: 'Label Rak & Barcode',
   settings: 'Pengaturan',
@@ -115,7 +115,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     count?: number;
   }> = [
     { id: 'dashboard', label: 'Ringkasan', shortLabel: 'Beranda', icon: LayoutDashboard },
-    { id: 'inventory', label: 'Master Inventaris', shortLabel: 'Inventaris', icon: Boxes },
+    { id: 'inventory', label: 'Master Inventaris', shortLabel: 'Stok', icon: Boxes },
     { id: 'transactions', label: 'Transaksi', shortLabel: 'Transaksi', icon: ArrowLeftRight },
     {
       id: 'opname',
@@ -136,8 +136,12 @@ export const AppShell: React.FC<AppShellProps> = ({
     { id: 'settings', label: 'Pengaturan', shortLabel: 'Atur', icon: Settings },
   ];
 
-  const mobileSecondary = navItems.slice(4);
+  const mobileSecondaryIds: AppRoute[] = ['transactions', 'reorder', 'stock-card', 'labels', 'settings'];
+  const mobileSecondary = mobileSecondaryIds
+    .map((id) => navItems.find((n) => n.id === id)!)
+    .filter(Boolean);
   const isMoreActive = mobileSecondary.some((item) => item.id === route);
+  const moreAlertCount = mobileSecondary.reduce((acc, item) => acc + (item.count ?? 0), 0);
 
   const handleNav = (id: AppRoute) => {
     onNavigate(id);
@@ -157,43 +161,43 @@ export const AppShell: React.FC<AppShellProps> = ({
         }`}
         aria-label="Navigasi utama"
       >
-        <div className="flex h-14 items-center justify-between gap-2 border-b border-[var(--color-border-default)] px-4">
-          {!collapsed && (
-            <button
-              type="button"
-              onClick={() => handleNav('dashboard')}
-              className="flex items-center gap-2.5 text-left min-w-0"
-            >
-              <img
-                src="/icon.svg"
-                alt="Logo StokCek"
-                className="h-7 w-7 shrink-0 rounded-md"
-              />
+        <div
+          className={`flex items-center border-b border-[var(--color-border-default)] ${
+            collapsed
+              ? 'flex-col gap-2 py-3 px-2'
+              : 'h-14 justify-between gap-2 px-4'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => handleNav('dashboard')}
+            aria-label={collapsed ? 'Beranda StokCek' : undefined}
+            className="flex items-center gap-2.5 text-left min-w-0"
+          >
+            <img
+              src="/icon.svg"
+              alt="Logo StokCek"
+              className="h-7 w-7 shrink-0 rounded-md"
+            />
+            {!collapsed && (
               <span className="font-bold tracking-tight text-base text-[var(--color-text-primary)] truncate">
                 StokCek
               </span>
-            </button>
-          )}
-          {collapsed && (
-            <button
-              type="button"
-              onClick={() => handleNav('dashboard')}
-              aria-label="Beranda StokCek"
-              className="mx-auto"
-            >
-              <img src="/icon.svg" alt="Logo StokCek" className="h-7 w-7 rounded-md" />
-            </button>
-          )}
-          {!collapsed && (
-            <button
-              type="button"
-              onClick={() => setCollapsed(true)}
-              aria-label="Ciutkan navigasi samping"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
-            >
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setCollapsed((v) => !v)}
+            aria-label={collapsed ? 'Perluas navigasi samping' : 'Ciutkan navigasi samping'}
+            title={collapsed ? 'Perluas menu' : 'Ciutkan menu'}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+          >
+            {collapsed ? (
+              <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
+            ) : (
               <PanelLeftClose className="h-4 w-4" strokeWidth={1.75} />
-            </button>
-          )}
+            )}
+          </button>
         </div>
 
         <nav className="flex-1 overflow-y-auto p-3 space-y-1">
@@ -233,11 +237,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           {collapsed ? (
             <button
               type="button"
-              onClick={() => setCollapsed(false)}
-              aria-label="Perluas navigasi samping"
-              className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)]"
+              onClick={onLogout}
+              aria-label="Keluar dari akun"
+              title={`Keluar (${currentUser.displayName})`}
+              className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
             >
-              <PanelLeftOpen className="h-4 w-4" strokeWidth={1.75} />
+              <LogOut className="h-4 w-4" strokeWidth={1.75} />
             </button>
           ) : (
             <div className="rounded-lg bg-[var(--color-bg-subtle)] px-3 py-2.5 space-y-2">
@@ -245,14 +250,14 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <p className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
                   {companyName}
                 </p>
-                <p className="mt-0.5 text-[11px] text-[var(--color-text-secondary)] truncate">
+                <p className="mt-0.5 text-xs text-[var(--color-text-secondary)] truncate">
                   {currentUser.displayName} · {ROLE_LABELS[currentUser.role]}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onLogout}
-                className="w-full min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
+                className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
               >
                 <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
                 Keluar
@@ -279,7 +284,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <h1 className="text-base sm:text-lg font-bold tracking-tight text-[var(--color-text-primary)] truncate leading-tight">
                 {ROUTE_TITLES[route]}
               </h1>
-              <p className="lg:hidden text-[11px] font-medium text-[var(--color-text-muted)] truncate">
+              <p className="lg:hidden text-xs font-medium text-[var(--color-text-muted)] truncate">
                 {currentUser.displayName} · {ROLE_LABELS[currentUser.role]}
               </p>
             </div>
@@ -313,9 +318,9 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={onOpenScanner}
               aria-label="Scan barcode lewat kamera"
               title="Scan Barcode"
-              className="flex h-11 w-11 sm:h-9 sm:w-auto sm:px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+              className="hidden lg:flex h-9 px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
             >
-              <Camera className="h-5 w-5 sm:h-4 sm:w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+              <Camera className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
               <span className="hidden xl:inline text-xs font-semibold">Scan</span>
             </button>
 
@@ -324,16 +329,16 @@ export const AppShell: React.FC<AppShellProps> = ({
                 type="button"
                 onClick={onOpenOfflineQueue}
                 aria-label={`Antrean sinkronisasi offline (${outboxCount} transaksi)`}
-                className={`flex h-11 sm:h-9 px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold ${
+                className={`flex min-h-[48px] min-w-[48px] sm:min-h-0 sm:min-w-0 sm:h-9 px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold ${
                   conflictCount > 0
                     ? 'border-[var(--color-danger)] bg-[var(--color-danger-soft)] text-[var(--color-danger)]'
                     : 'border-[var(--color-warning)]/60 bg-[var(--color-warning-soft)] text-[var(--color-warning)]'
                 }`}
               >
                 {outboxCount > 0 ? (
-                  <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
+                  <RefreshCw className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={2} />
                 ) : (
-                  <CloudOff className="h-3.5 w-3.5" strokeWidth={2} />
+                  <CloudOff className="h-4 w-4 sm:h-3.5 sm:w-3.5" strokeWidth={2} />
                 )}
                 <span className="font-mono tabular-nums">{outboxCount}</span>
               </button>
@@ -346,35 +351,27 @@ export const AppShell: React.FC<AppShellProps> = ({
               onSelectNotification={onSelectNotification}
             />
 
-            <PWAInstallButton compact />
+            <div className="hidden sm:inline-flex">
+              <PWAInstallButton compact />
+            </div>
 
             <button
               type="button"
               onClick={onToggleTheme}
               aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-              className="flex h-11 w-11 sm:h-9 sm:w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+              className="hidden lg:flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
             >
               {theme === 'dark' ? (
-                <Sun className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
+                <Sun className="h-4 w-4" strokeWidth={1.75} />
               ) : (
-                <Moon className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
+                <Moon className="h-4 w-4" strokeWidth={1.75} />
               )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onLogout}
-              aria-label="Keluar dari akun"
-              title="Keluar"
-              className="lg:hidden flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
-            >
-              <LogOut className="h-5 w-5" strokeWidth={1.75} />
             </button>
           </div>
         </header>
 
-        {/* Mobile Global Search (shown on dashboard/other views; Inventory has its own search bar) */}
-        {route !== 'inventory' && (
+        {/* Mobile Global Search (only on Beranda; Stok has its own search bar and other pages are focused task views) */}
+        {route === 'dashboard' && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -383,9 +380,9 @@ export const AppShell: React.FC<AppShellProps> = ({
             className="md:hidden px-4 py-2 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)]"
             role="search"
           >
-            <div className="relative">
+            <div className="relative flex items-center">
               <Search
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
+                className="pointer-events-none absolute left-3 h-4 w-4 text-[var(--color-text-muted)]"
                 strokeWidth={1.75}
               />
               <input
@@ -394,8 +391,20 @@ export const AppShell: React.FC<AppShellProps> = ({
                 onChange={(e) => onGlobalSearchChange(e.target.value)}
                 placeholder="Cari SKU, nama barang, atau rak..."
                 aria-label="Pencarian cepat inventaris"
-                className="h-11 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-canvas)] pl-9 pr-3 text-base text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
+                className={`h-12 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-canvas)] pl-9 text-base text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] ${
+                  globalSearch ? 'pr-12' : 'pr-3'
+                }`}
               />
+              {globalSearch && (
+                <button
+                  type="button"
+                  onClick={() => onGlobalSearchChange('')}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-0 flex h-12 w-12 items-center justify-center rounded-r-lg text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]"
+                >
+                  <X className="h-4 w-4" strokeWidth={2} />
+                </button>
+              )}
             </div>
           </form>
         )}
@@ -435,55 +444,128 @@ export const AppShell: React.FC<AppShellProps> = ({
         {/* Main Viewport */}
         <main
           id="main-content"
-          className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8"
+          className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-5 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8"
         >
           {children}
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation (5 items, >= 48px touch targets) */}
+      {/* Mobile Bottom Navigation: Beranda | Stok | Scan (center, big) | Opname | Lainnya */}
       <nav
         aria-label="Navigasi bawah mobile"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] grid grid-cols-5"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] pb-[env(safe-area-inset-bottom)]"
       >
-        {navItems.slice(0, 4).map((item) => {
-          const Icon = item.icon;
-          const active = route === item.id;
-          return (
+        <div className="h-16 max-w-lg mx-auto grid grid-cols-5 items-center">
+          {(
+            [
+              { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard, badge: 0 },
+              { id: 'inventory', label: 'Stok', icon: Boxes, badge: 0 },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = route === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNav(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[52px] text-xs transition-colors ${
+                  active
+                    ? 'text-[var(--color-primary)] font-semibold'
+                    : 'text-[var(--color-text-secondary)] font-medium'
+                }`}
+              >
+                <span
+                  className={`flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
+                    active ? 'bg-[var(--color-primary-soft)]' : ''
+                  }`}
+                >
+                  <Icon className="h-5 w-5" strokeWidth={active ? 2.25 : 1.75} />
+                </span>
+                <span className="truncate max-w-full px-1 leading-tight">{item.label}</span>
+              </button>
+            );
+          })}
+
+          <div className="flex items-center justify-center -mt-5">
             <button
-              key={item.id}
               type="button"
-              onClick={() => handleNav(item.id)}
-              aria-current={active ? 'page' : undefined}
-              className={`flex flex-col items-center justify-center gap-1 min-h-[48px] text-[11px] font-medium ${
-                active
-                  ? 'text-[var(--color-primary)] font-semibold'
-                  : 'text-[var(--color-text-secondary)]'
+              onClick={onOpenScanner}
+              aria-label="Scan barcode barang atau rak"
+              className="flex flex-col items-center justify-center h-[60px] w-[60px] rounded-2xl bg-[var(--color-primary)] text-[var(--color-on-primary)] ring-4 ring-[var(--color-bg-surface)] border border-[var(--color-primary)]/20 shadow-md active:scale-[0.97] transition-transform"
+            >
+              <Camera className="h-6 w-6" strokeWidth={2} />
+              <span className="mt-0.5 text-xs font-bold leading-none">Scan</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleNav('opname')}
+            aria-current={route === 'opname' ? 'page' : undefined}
+            aria-label={
+              activeOpnameCount > 0 ? `Opname (${activeOpnameCount} aktif)` : 'Opname'
+            }
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[52px] text-xs transition-colors ${
+              route === 'opname'
+                ? 'text-[var(--color-primary)] font-semibold'
+                : 'text-[var(--color-text-secondary)] font-medium'
+            }`}
+          >
+            <span
+              className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
+                route === 'opname' ? 'bg-[var(--color-primary-soft)]' : ''
               }`}
             >
-              <Icon className="h-5 w-5" strokeWidth={1.75} />
-              <span className="truncate max-w-full px-1">{item.shortLabel}</span>
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setMoreOpen(true)}
-          aria-expanded={moreOpen}
-          className={`flex flex-col items-center justify-center gap-1 min-h-[48px] text-[11px] font-medium ${
-            isMoreActive || moreOpen
-              ? 'text-[var(--color-primary)] font-semibold'
-              : 'text-[var(--color-text-secondary)]'
-          }`}
-        >
-          <MoreHorizontal className="h-5 w-5" strokeWidth={1.75} />
-          <span>Lainnya</span>
-        </button>
+              <ClipboardCheck className="h-5 w-5" strokeWidth={route === 'opname' ? 2.25 : 1.75} />
+              {activeOpnameCount > 0 && (
+                <span className="absolute -top-1 right-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1 font-mono text-xs font-bold leading-none text-[var(--color-on-primary)] tabular-nums">
+                  {activeOpnameCount > 9 ? '9+' : activeOpnameCount}
+                </span>
+              )}
+            </span>
+            <span className="truncate max-w-full px-1 leading-tight">Opname</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            aria-haspopup="dialog"
+            aria-controls="mobile-more-sheet"
+            aria-expanded={moreOpen}
+            aria-label={
+              moreAlertCount > 0
+                ? `Menu lainnya (${moreAlertCount} peringatan)`
+                : 'Menu lainnya'
+            }
+            className={`flex flex-col items-center justify-center gap-0.5 min-h-[52px] text-xs transition-colors ${
+              isMoreActive || moreOpen
+                ? 'text-[var(--color-primary)] font-semibold'
+                : 'text-[var(--color-text-secondary)] font-medium'
+            }`}
+          >
+            <span
+              className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
+                isMoreActive || moreOpen ? 'bg-[var(--color-primary-soft)]' : ''
+              }`}
+            >
+              <MoreHorizontal className="h-5 w-5" strokeWidth={isMoreActive || moreOpen ? 2.25 : 1.75} />
+              {moreAlertCount > 0 && (
+                <span className="absolute -top-1 right-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[var(--color-warning)] px-1 font-mono text-xs font-bold leading-none text-white dark:text-slate-950 tabular-nums">
+                  {moreAlertCount > 9 ? '9+' : moreAlertCount}
+                </span>
+              )}
+            </span>
+            <span className="truncate max-w-full px-1 leading-tight">Lainnya</span>
+          </button>
+        </div>
       </nav>
 
       {/* Mobile More Menu Sheet */}
       {moreOpen && (
         <div
+          id="mobile-more-sheet"
           role="dialog"
           aria-modal="true"
           aria-label="Menu Lainnya"
@@ -495,10 +577,15 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div
             ref={moreSheetRef}
             tabIndex={-1}
-            className="w-full rounded-t-2xl border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 pb-8 focus:outline-none"
+            className="w-full max-h-[85vh] overflow-y-auto rounded-t-2xl border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 pb-[calc(2rem+env(safe-area-inset-bottom))] focus:outline-none"
           >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--color-border-default)]">
-              <span className="text-sm font-semibold">Menu Lainnya</span>
+              <div className="min-w-0">
+                <span className="text-sm font-semibold">Menu Lainnya</span>
+                <p className="text-xs text-[var(--color-text-muted)] truncate">
+                  {currentUser.displayName} · {ROLE_LABELS[currentUser.role]}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setMoreOpen(false)}
@@ -508,7 +595,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <X className="h-5 w-5" strokeWidth={1.75} />
               </button>
             </div>
-            <div className="mt-3 grid grid-cols-1 gap-1.5">
+            <div className="mt-3 grid grid-cols-1 gap-1">
               {mobileSecondary.map((item) => {
                 const Icon = item.icon;
                 const active = route === item.id;
@@ -516,6 +603,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => handleNav(item.id)}
                     className={`flex items-center gap-3 min-h-[48px] rounded-lg px-3.5 text-sm font-medium ${
                       active
@@ -533,6 +621,42 @@ export const AppShell: React.FC<AppShellProps> = ({
                   </button>
                 );
               })}
+
+              <div className="my-2 border-t border-[var(--color-border-default)]" />
+
+              <div className="sm:hidden">
+                <PWAInstallButton fullWidth />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleTheme();
+                  setMoreOpen(false);
+                }}
+                className="flex items-center gap-3 min-h-[48px] rounded-lg px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="h-5 w-5 shrink-0" strokeWidth={1.75} />
+                ) : (
+                  <Moon className="h-5 w-5 shrink-0" strokeWidth={1.75} />
+                )}
+                <span className="flex-1 text-left">
+                  {theme === 'dark' ? 'Tema: Mode Terang' : 'Tema: Mode Gelap'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onLogout();
+                }}
+                className="flex items-center gap-3 min-h-[48px] rounded-lg px-3.5 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+              >
+                <LogOut className="h-5 w-5 shrink-0" strokeWidth={1.75} />
+                <span className="flex-1 text-left">Keluar</span>
+              </button>
             </div>
           </div>
         </div>

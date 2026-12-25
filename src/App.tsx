@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UpsertItemPayload } from './data/repository';
 import { classifyExpiry, formatDateTimeID, getTodayWIB } from './domain/dates';
+import { isPositionExpired, sortPositionsFEFO } from './domain/fefo';
 import { formatQty } from './domain/qty';
 import { canWrite } from './domain/validation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -48,7 +49,8 @@ import {
 } from './components/modals/TransactionModal';
 import { PrintRoot } from './components/print/PrintRoot';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
-import { ConfirmModal } from './components/ui/Modal';
+import { ConfirmModal, Modal } from './components/ui/Modal';
+import { RackCode } from './components/ui/RackCode';
 import { ToastContainer, type ToastMessage } from './components/ui/Toast';
 import { AuthView } from './views/AuthView';
 import { DashboardView } from './views/DashboardView';
@@ -85,6 +87,7 @@ function StokCekApp() {
   const [txModal, setTxModal] = useState<{
     open: boolean;
     mode: TxModalMode;
+    outSubMode?: 'normal_fefo' | 'quarantine_scrap';
     itemId?: string;
     prId?: string;
     posId?: string;
@@ -92,6 +95,12 @@ function StokCekApp() {
 
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerTarget, setScannerTarget] = useState<'global' | 'tx'>('global');
+  const [scanResult, setScanResult] = useState<
+    | { kind: 'item'; item: InventoryItem; rackHint?: string; posIdHint?: string }
+    | { kind: 'rack'; location: WarehouseLocation }
+    | { kind: 'unknown'; code: string }
+    | null
+  >(null);
 
   const [outboxItems, setOutboxItems] = useState<SyncQueueItem[]>([]);
   const [outboxOpen, setOutboxOpen] = useState(false);
@@ -609,8 +618,7 @@ function StokCekApp() {
         setTxModal((prev) => ({ ...prev, itemId: matchedItem.id }));
         pushToast('success', `Barang dipilih: ${matchedItem.sku} — ${matchedItem.name}`);
       } else {
-        setSelectedItemId(matchedItem.id);
-        pushToast('success', `Ditemukan: ${matchedItem.sku} — ${matchedItem.name}`);
+        setScanResult({ kind: 'item', item: matchedItem });
       }
       return;
     }
@@ -622,15 +630,11 @@ function StokCekApp() {
 
     const matchedLoc = db.locations.find((l) => l.code.toUpperCase() === code);
     if (matchedLoc) {
-      setGlobalSearch(matchedLoc.code);
-      setRoute('inventory');
-      pushToast('info', `Menampilkan barang di lokasi rak ${matchedLoc.code}.`);
+      setScanResult({ kind: 'rack', location: matchedLoc });
       return;
     }
 
-    setGlobalSearch(code);
-    setRoute('inventory');
-    pushToast('info', `Mencari kode "${code}" di inventaris.`);
+    setScanResult({ kind: 'unknown', code });
   };
 
   // --- Server API Mutation Handlers ---
@@ -1316,7 +1320,19 @@ function StokCekApp() {
           setEditingItem(it);
           setItemFormOpen(true);
         }}
-        onOpenTx={(mode, itemId, posId) => setTxModal({ open: true, mode, itemId, posId })}
+        onOpenTx={(mode, itemId, posId) =>
+          setTxModal({ open: true, mode, outSubMode: 'normal_fefo', itemId, posId })
+        }
+        onOpenScrap={(itemId, posId) => {
+          setSelectedItemId(null);
+          setTxModal({
+            open: true,
+            mode: 'OUT',
+            outSubMode: 'quarantine_scrap',
+            itemId,
+            posId,
+          });
+        }}
         onOpenStockCard={openStockCardFor}
         onOpenLabels={openLabelsFor}
         onUploadItemPhoto={handleUploadItemPhoto}
@@ -1336,8 +1352,9 @@ function StokCekApp() {
 
       <TransactionModal
         open={txModal.open}
-        onClose={() => setTxModal((prev) => ({ ...prev, open: false }))}
+        onClose={() => setTxModal((prev) => ({ ...prev, open: false, outSubMode: 'normal_fefo' }))}
         initialMode={txModal.mode}
+        initialOutSubMode={txModal.outSubMode}
         initialItemId={txModal.itemId}
         initialPrId={txModal.prId}
         initialPosId={txModal.posId}
@@ -1351,6 +1368,11 @@ function StokCekApp() {
           setScannerTarget('tx');
           setScannerOpen(true);
         }}
+        onScanNext={() => {
+          setTxModal((prev) => ({ ...prev, open: false, outSubMode: 'normal_fefo' }));
+          setScannerTarget('global');
+          setScannerOpen(true);
+        }}
         onReceive={handleReceive}
         onIssue={handleIssue}
         onTransfer={handleTransfer}
@@ -1361,6 +1383,230 @@ function StokCekApp() {
         onClose={() => setScannerOpen(false)}
         onDetected={handleBarcodeDetected}
       />
+
+      {/* Scan Result Bottom Sheet: Item / Rack / Unknown */}
+      {scanResult && scanResult.kind === 'item' && (() => {
+        const liveItem = db.items.find((i) => i.id === scanResult.item.id) ?? scanResult.item;
+        const todayKey = getTodayWIB();
+        const itemBatches = sortPositionsFEFO(
+          db.batches.filter((b) => b.itemId === liveItem.id && b.status !== 'depleted' && b.quantity > 0)
+        );
+        const usableBatches = itemBatches.filter(
+          (b) => b.status === 'active' && !isPositionExpired(b, todayKey)
+        );
+        const usableTotal = usableBatches.reduce((sum, b) => sum + b.quantity, 0);
+        const blockedCount = itemBatches.length - usableBatches.length;
+        const mainRack =
+          scanResult.rackHint ??
+          usableBatches[0]?.locationCode ??
+          itemBatches[0]?.locationCode ??
+          liveItem.defaultLocationCode;
+
+        return (
+          <Modal
+            open
+            onClose={() => setScanResult(null)}
+            title={liveItem.name}
+            subtitle={liveItem.sku}
+            size="sm"
+          >
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/50 p-3.5">
+                <RackCode code={mainRack} size="lg" />
+                <div className="text-right">
+                  <p className="text-xs text-[var(--color-text-muted)]">Siap pakai</p>
+                  <p className="font-mono text-2xl font-bold tabular-nums text-[var(--color-text-primary)] leading-tight">
+                    {formatQty(usableTotal)}{' '}
+                    <span className="text-xs font-medium text-[var(--color-text-secondary)]">
+                      {liveItem.unit}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              {blockedCount > 0 && (
+                <p className="text-xs font-medium text-[var(--color-warning)]">
+                  {blockedCount} batch karantina/kedaluwarsa tidak dihitung dalam stok siap pakai.
+                </p>
+              )}
+
+              {canEdit && liveItem.isActive && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScanResult(null);
+                      setTxModal({
+                        open: true,
+                        mode: 'OUT',
+                        outSubMode: 'normal_fefo',
+                        itemId: liveItem.id,
+                      });
+                    }}
+                    className="min-h-[52px] rounded-lg bg-[var(--color-danger)] px-4 text-base font-semibold text-[var(--color-on-danger)] hover:opacity-95"
+                  >
+                    Keluar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScanResult(null);
+                      setTxModal({
+                        open: true,
+                        mode: 'IN',
+                        outSubMode: 'normal_fefo',
+                        itemId: liveItem.id,
+                      });
+                    }}
+                    className="min-h-[52px] rounded-lg bg-[var(--color-success)] px-4 text-base font-semibold text-[var(--color-on-success)] hover:opacity-95"
+                  >
+                    Masuk
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center justify-center gap-6 pt-1 border-t border-[var(--color-border-default)]">
+                {canEdit && liveItem.isActive && itemBatches.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScanResult(null);
+                      setTxModal({
+                        open: true,
+                        mode: 'TRANSFER',
+                        outSubMode: 'normal_fefo',
+                        itemId: liveItem.id,
+                        posId: scanResult.posIdHint ?? itemBatches[0]?.id,
+                      });
+                    }}
+                    className="min-h-[44px] px-2 text-sm font-semibold text-[var(--color-primary)] hover:underline"
+                  >
+                    Pindah
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScanResult(null);
+                    setSelectedItemId(liveItem.id);
+                  }}
+                  className="min-h-[44px] px-2 text-sm font-semibold text-[var(--color-text-primary)] hover:underline"
+                >
+                  Detail
+                </button>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
+
+      {scanResult && scanResult.kind === 'rack' && (() => {
+        const rackPositions = db.batches.filter(
+          (b) =>
+            b.locationCode.toUpperCase() === scanResult.location.code.toUpperCase() &&
+            b.status !== 'depleted' &&
+            b.quantity > 0
+        );
+        return (
+          <Modal
+            open
+            onClose={() => setScanResult(null)}
+            title={`Isi Rak ${scanResult.location.code}`}
+            subtitle={scanResult.location.description || `Zona ${scanResult.location.zone}`}
+            size="md"
+          >
+            <div className="space-y-4">
+              <RackCode code={scanResult.location.code} size="lg" />
+              {rackPositions.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-[var(--color-border-strong)] p-4 text-sm text-[var(--color-text-secondary)]">
+                  Tidak ada posisi stok aktif atau karantina di rak ini.
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--color-border-default)] rounded-xl border border-[var(--color-border-default)] overflow-hidden">
+                  {rackPositions.map((pos) => {
+                    const it = db.items.find((i) => i.id === pos.itemId);
+                    if (!it) return null;
+                    return (
+                      <button
+                        key={pos.id}
+                        type="button"
+                        onClick={() =>
+                          setScanResult({
+                            kind: 'item',
+                            item: it,
+                            rackHint: pos.locationCode,
+                            posIdHint: pos.id,
+                          })
+                        }
+                        className="w-full min-h-[60px] flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-[var(--color-bg-subtle)]"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[var(--color-text-primary)] truncate">
+                            {it.name}
+                          </p>
+                          <p className="font-mono text-xs text-[var(--color-text-secondary)] truncate">
+                            {it.sku} · Lot {pos.lotNumber}
+                            {pos.status === 'quarantine' ? ' · Karantina' : ''}
+                          </p>
+                        </div>
+                        <span className="font-mono text-lg font-bold tabular-nums text-[var(--color-text-primary)] shrink-0">
+                          {formatQty(pos.quantity)}{' '}
+                          <span className="text-xs font-medium text-[var(--color-text-secondary)]">
+                            {it.unit}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </Modal>
+        );
+      })()}
+
+      {scanResult && scanResult.kind === 'unknown' && (
+        <Modal
+          open
+          onClose={() => setScanResult(null)}
+          title="Kode tidak dikenal"
+          subtitle="Kode tidak cocok dengan SKU barang atau label rak"
+          size="sm"
+        >
+          <div className="space-y-4">
+            <div className="rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-4 py-3 text-center">
+              <p className="font-mono text-lg font-bold text-[var(--color-text-primary)] break-all">
+                {scanResult.code}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const code = scanResult.code;
+                  setScanResult(null);
+                  setGlobalSearch(code);
+                  setRoute('inventory');
+                }}
+                className="min-h-[48px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+              >
+                Cari manual di Stok
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setScanResult(null);
+                  setScannerTarget('global');
+                  setScannerOpen(true);
+                }}
+                className="min-h-[48px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+              >
+                Scan ulang
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       <OfflineQueueDrawer
         open={outboxOpen}

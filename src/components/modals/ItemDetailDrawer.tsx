@@ -19,7 +19,7 @@ import type { InventoryItem, StockBatch } from '../../types/inventory';
 import { CATEGORY_LABELS } from '../../types/inventory';
 import { AuthImage } from '../ui/AuthImage';
 import { BarcodeSvg } from '../ui/BarcodeSvg';
-import { Modal } from '../ui/Modal';
+import { ConfirmModal, Modal } from '../ui/Modal';
 import { CriticalityLabel, ExpiryLabel, StockStatusLabel } from '../ui/StatusIndicators';
 import type { TxModalMode } from './TransactionModal';
 
@@ -33,6 +33,7 @@ interface ItemDetailDrawerProps {
   onClose: () => void;
   onEditItem: (item: InventoryItem) => void;
   onOpenTx: (mode: TxModalMode, itemId: string, posId?: string) => void;
+  onOpenScrap?: (itemId: string, posId: string) => void;
   onOpenStockCard: (itemId: string) => void;
   onOpenLabels: (itemId: string) => void;
   onUploadItemPhoto: (itemId: string, file: File) => Promise<void>;
@@ -55,6 +56,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   onClose,
   onEditItem,
   onOpenTx,
+  onOpenScrap,
   onOpenStockCard,
   onOpenLabels,
   onUploadItemPhoto,
@@ -66,6 +68,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
     pos: StockBatch;
     next: 'active' | 'quarantine';
   } | null>(null);
+  const [scrapConfirmPos, setScrapConfirmPos] = useState<StockBatch | null>(null);
   const [quarantineReason, setQuarantineReason] = useState('');
   const [qError, setQError] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
@@ -84,7 +87,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   const onCloseRef = useRef(onClose);
   const hasQuarantineModalRef = useRef(false);
   onCloseRef.current = onClose;
-  hasQuarantineModalRef.current = Boolean(quarantineTarget);
+  hasQuarantineModalRef.current = Boolean(quarantineTarget || scrapConfirmPos);
 
   const itemId = item?.id ?? null;
 
@@ -467,6 +470,16 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                               </>
                             )}
                           </button>
+                          {onOpenScrap && (pos.status === 'quarantine' || exp.status === 'expired') && (
+                            <button
+                              type="button"
+                              onClick={() => setScrapConfirmPos(pos)}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[var(--color-danger)]/50 bg-[var(--color-danger-soft)] px-2.5 text-xs font-semibold text-[var(--color-danger)] hover:opacity-90"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              Keluar / Musnahkan
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -562,6 +575,23 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
           />
         </div>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(scrapConfirmPos)}
+        onClose={() => setScrapConfirmPos(null)}
+        onConfirm={() => {
+          if (!scrapConfirmPos || !onOpenScrap) return;
+          onOpenScrap(item.id, scrapConfirmPos.id);
+        }}
+        title="Keluarkan dari Karantina / Kedaluwarsa?"
+        description={
+          scrapConfirmPos
+            ? `Batch ${scrapConfirmPos.lotNumber} (${scrapConfirmPos.locationCode}) akan dibuka di form khusus pemusnahan atau retur supplier. Lanjutkan?`
+            : ''
+        }
+        confirmLabel="Lanjutkan"
+        danger
+      />
     </div>
   );
 };
