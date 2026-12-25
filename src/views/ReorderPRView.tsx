@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
+  Loader2,
   Plus,
   Printer,
   ShoppingCart,
@@ -58,6 +59,10 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
   const [supplier, setSupplier] = useState('');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [creatingPR, setCreatingPR] = useState(false);
+  const [busyPrKey, setBusyPrKey] = useState<string | null>(null);
+  const creatingPRRef = useRef(false);
+  const busyPrRef = useRef<Set<string>>(new Set());
 
   const activePrByItem = useMemo(() => {
     const map = new Map<string, PurchaseRequest[]>();
@@ -82,6 +87,8 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
   }, [items]);
 
   const openPRModal = (item: InventoryItem) => {
+    creatingPRRef.current = false;
+    setCreatingPR(false);
     setPrModalItem(item);
     const suggested = Math.max(
       item.reorderPoint > 0 ? item.reorderPoint : 1,
@@ -95,19 +102,39 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
 
   const handleSubmitPR = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prModalItem) return;
-    const err = await onCreatePR({
-      itemId: prModalItem.id,
-      requestedQty: Number(reqQty),
-      supplierName: supplier,
-      notes,
-    });
-    if (err) {
-      setError(err);
-      return;
+    if (!prModalItem || creatingPRRef.current) return;
+    creatingPRRef.current = true;
+    setCreatingPR(true);
+    setError(null);
+    try {
+      const err = await onCreatePR({
+        itemId: prModalItem.id,
+        requestedQty: Number(reqQty),
+        supplierName: supplier,
+        notes,
+      });
+      if (err) {
+        setError(err);
+        return;
+      }
+      setPrModalItem(null);
+      setTab('prs');
+    } finally {
+      creatingPRRef.current = false;
+      setCreatingPR(false);
     }
-    setPrModalItem(null);
-    setTab('prs');
+  };
+
+  const handlePRStatusClick = async (prId: string, nextStatus: PurchaseRequestStatus) => {
+    if (busyPrRef.current.has(prId)) return;
+    busyPrRef.current.add(prId);
+    setBusyPrKey(`${prId}:${nextStatus}`);
+    try {
+      await onUpdatePRStatus(prId, nextStatus);
+    } finally {
+      busyPrRef.current.delete(prId);
+      setBusyPrKey(null);
+    }
   };
 
   const activePRsForPrint = purchaseRequests
@@ -357,26 +384,34 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                           Terima IN
                         </button>
                       )}
-                      {nextStates.map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => onUpdatePRStatus(pr.id, st)}
-                          className={`min-h-[44px] rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] ${
-                            st === 'cancelled'
-                              ? 'text-[var(--color-danger)]'
-                              : 'text-[var(--color-text-primary)]'
-                          }`}
-                        >
-                          {st === 'submitted'
-                            ? 'Ajukan'
-                            : st === 'approved'
-                              ? 'Setujui'
-                              : st === 'draft'
-                                ? 'Ke Draft'
-                                : PR_STATUS_LABELS[st]}
-                        </button>
-                      ))}
+                      {nextStates.map((st) => {
+                        const isThisBusy = busyPrKey === `${pr.id}:${st}`;
+                        const isRowBusy = busyPrKey !== null && busyPrKey.startsWith(`${pr.id}:`);
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            disabled={isRowBusy}
+                            onClick={() => void handlePRStatusClick(pr.id, st)}
+                            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 ${
+                              st === 'cancelled'
+                                ? 'text-[var(--color-danger)]'
+                                : 'text-[var(--color-text-primary)]'
+                            }`}
+                          >
+                            {isThisBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />}
+                            {isThisBusy
+                              ? 'Memproses...'
+                              : st === 'submitted'
+                                ? 'Ajukan'
+                                : st === 'approved'
+                                  ? 'Setujui'
+                                  : st === 'draft'
+                                    ? 'Ke Draft'
+                                    : PR_STATUS_LABELS[st]}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -449,26 +484,34 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                                   Terima IN
                                 </button>
                               )}
-                              {nextStates.map((st) => (
-                                <button
-                                  key={st}
-                                  type="button"
-                                  onClick={() => onUpdatePRStatus(pr.id, st)}
-                                  className={`min-h-[34px] rounded-md border border-[var(--color-border-strong)] px-2.5 text-xs font-medium hover:bg-[var(--color-bg-subtle)] ${
-                                    st === 'cancelled'
-                                      ? 'text-[var(--color-danger)]'
-                                      : 'text-[var(--color-text-primary)]'
-                                  }`}
-                                >
-                                  {st === 'submitted'
-                                    ? 'Ajukan'
-                                    : st === 'approved'
-                                      ? 'Setujui'
-                                      : st === 'draft'
-                                        ? 'Ke Draft'
-                                        : PR_STATUS_LABELS[st]}
-                                </button>
-                              ))}
+                              {nextStates.map((st) => {
+                                const isThisBusy = busyPrKey === `${pr.id}:${st}`;
+                                const isRowBusy = busyPrKey !== null && busyPrKey.startsWith(`${pr.id}:`);
+                                return (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    disabled={isRowBusy}
+                                    onClick={() => void handlePRStatusClick(pr.id, st)}
+                                    className={`min-h-[34px] inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] px-2.5 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 ${
+                                      st === 'cancelled'
+                                        ? 'text-[var(--color-danger)]'
+                                        : 'text-[var(--color-text-primary)]'
+                                    }`}
+                                  >
+                                    {isThisBusy && <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />}
+                                    {isThisBusy
+                                      ? 'Proses...'
+                                      : st === 'submitted'
+                                        ? 'Ajukan'
+                                        : st === 'approved'
+                                          ? 'Setujui'
+                                          : st === 'draft'
+                                            ? 'Ke Draft'
+                                            : PR_STATUS_LABELS[st]}
+                                  </button>
+                                );
+                              })}
                             </div>
                           </td>
                         )}
@@ -485,7 +528,11 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
       {/* Create PR Modal */}
       <Modal
         open={Boolean(prModalItem)}
-        onClose={() => setPrModalItem(null)}
+        onClose={() => {
+          if (creatingPRRef.current) return;
+          setPrModalItem(null);
+        }}
+        disableClose={creatingPR}
         title={prModalItem ? `Buat Permintaan Beli · ${prModalItem.sku}` : 'Buat PR'}
         subtitle={prModalItem?.name}
         size="sm"
@@ -493,17 +540,23 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
           <>
             <button
               type="button"
-              onClick={() => setPrModalItem(null)}
-              className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium"
+              disabled={creatingPR}
+              onClick={() => {
+                if (creatingPRRef.current) return;
+                setPrModalItem(null);
+              }}
+              className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
               form="pr-form"
-              className="min-h-[44px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)]"
+              disabled={creatingPR}
+              className="min-h-[44px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              Simpan Draft PR
+              {creatingPR && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
+              {creatingPR ? 'Menyimpan...' : 'Simpan Draft PR'}
             </button>
           </>
         }

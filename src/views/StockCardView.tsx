@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, FileText, Printer } from 'lucide-react';
 import { addDaysISO, formatDateID, getTodayWIB } from '../domain/dates';
-import { calculateStockCard, sortPositionsFEFO } from '../domain/fefo';
+import { calculateStockCard, sortPositionsFEFO, type StockCardSummary } from '../domain/fefo';
 import { formatQty } from '../domain/qty';
 import type {
   InventoryItem,
@@ -19,6 +19,10 @@ interface StockCardViewProps {
   transactions: InventoryTransaction[];
   companyName: string;
   initialItemId?: string;
+  remoteSummary?: StockCardSummary | null;
+  remoteLoading?: boolean;
+  remoteError?: string | null;
+  onQueryChange?: (itemId: string, startDate: string, endDate: string) => void;
   onPrint: (itemId: string, startDate: string, endDate: string) => void;
 }
 
@@ -28,6 +32,10 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
   transactions,
   companyName,
   initialItemId,
+  remoteSummary,
+  remoteLoading,
+  remoteError,
+  onQueryChange,
   onPrint,
 }) => {
   const today = getTodayWIB();
@@ -40,10 +48,18 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
     [items, itemId]
   );
 
+  const invalidRange = Boolean(startDate && endDate && startDate > endDate);
+
+  useEffect(() => {
+    if (!onQueryChange || !selectedItem || !startDate || !endDate || invalidRange) return;
+    onQueryChange(selectedItem.id, startDate, endDate);
+  }, [onQueryChange, selectedItem?.id, startDate, endDate, invalidRange]);
+
   const summary = useMemo(() => {
     if (!selectedItem) return null;
+    if (remoteSummary) return remoteSummary;
     return calculateStockCard(transactions, selectedItem.id, startDate, endDate);
-  }, [transactions, selectedItem, startDate, endDate]);
+  }, [remoteSummary, transactions, selectedItem, startDate, endDate]);
 
   const activePositions = useMemo(() => {
     if (!selectedItem) return [];
@@ -63,8 +79,6 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
       />
     );
   }
-
-  const invalidRange = Boolean(startDate && endDate && startDate > endDate);
 
   const inputCls =
     'mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)]';
@@ -132,6 +146,20 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
           >
             <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} />
             Rentang tanggal tidak valid: "Dari Tanggal" tidak boleh lebih baru dari "Sampai Tanggal".
+          </div>
+        )}
+        {remoteError && !invalidRange && (
+          <div
+            role="alert"
+            className="sm:col-span-2 lg:col-span-12 flex items-center gap-2 rounded-lg border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--color-warning)]"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} />
+            {remoteError}
+          </div>
+        )}
+        {remoteLoading && !invalidRange && (
+          <div className="sm:col-span-2 lg:col-span-12 text-xs text-[var(--color-text-secondary)]">
+            Menghitung saldo awal &amp; mutasi dari Supabase...
           </div>
         )}
       </div>

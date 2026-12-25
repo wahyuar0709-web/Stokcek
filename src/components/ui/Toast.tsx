@@ -14,7 +14,7 @@ export const ToastContainer: React.FC<{
   if (toasts.length === 0) return null;
   return (
     <div
-      className="no-print fixed bottom-20 md:bottom-5 right-4 z-[80] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"
+      className="no-print fixed top-4 sm:top-auto sm:bottom-5 right-4 z-[90] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"
       aria-live="polite"
     >
       {toasts.map((toast) => (
@@ -29,7 +29,7 @@ const ToastItem: React.FC<{
   onDismiss: (id: string) => void;
 }> = ({ toast, onDismiss }) => {
   useEffect(() => {
-    const timer = window.setTimeout(() => onDismiss(toast.id), 4000);
+    const timer = window.setTimeout(() => onDismiss(toast.id), 4500);
     return () => window.clearTimeout(timer);
   }, [toast.id, onDismiss]);
 

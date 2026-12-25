@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UpsertItemPayload } from './data/repository';
 import { classifyExpiry, formatDateTimeID, getTodayWIB } from './domain/dates';
-import { isPositionExpired, sortPositionsFEFO } from './domain/fefo';
+import { isPositionExpired, sortPositionsFEFO, type StockCardSummary } from './domain/fefo';
 import { formatQty } from './domain/qty';
-import { canWrite } from './domain/validation';
+import { canWrite, generateIdempotencyKey } from './domain/validation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
-import { api, ApiError } from './services/api';
+import { authService, AuthServiceError } from './services/authService';
+import { backupService } from './services/backupService';
+import { dataService, TRANSACTIONS_PAGE_SIZE } from './services/dataService';
+import type { DashboardSummary } from './services/mappers';
+import { mediaService } from './services/mediaService';
 import {
   cacheWarehouseSnapshot,
   clearOfflineProfile,
@@ -20,20 +24,22 @@ import {
   saveOfflineProfile,
   setLogoutPending,
 } from './services/offlineStore';
+import { writeService, WriteRpcError } from './services/writeService';
 import type {
   AppNotification,
   AppRoute,
   AuthUser,
   InventoryItem,
+  InventoryTransaction,
   PrintDocument,
   PurchaseRequest,
   PurchaseRequestStatus,
   SyncQueueItem,
+  TransactionType,
   WarehouseDatabase,
   WarehouseLocation,
   WarehouseSettings,
 } from './types/inventory';
-import { compressImageFile } from './utils/imageCompress';
 import { AppShell } from './components/layout/AppShell';
 import { CameraScannerModal } from './components/modals/CameraScannerModal';
 import { ItemDetailDrawer } from './components/modals/ItemDetailDrawer';
@@ -69,10 +75,38 @@ function StokCekApp() {
   // Auth & boot state
   const [bootLoading, setBootLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [needsSetup, setNeedsSetup] = useState(false);
   const [allowDemoReset, setAllowDemoReset] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [db, setDb] = useState<WarehouseDatabase | null>(null);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [dataError, setDataError] = useState<string | null>(null);
+
+  // Fase 3 Supabase read state (paginated transactions & RPC summaries)
+  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
+  const [readRpcMissing, setReadRpcMissing] = useState(false);
+  const [rpcBannerDismissed, setRpcBannerDismissed] = useState(false);
+
+  const [txRows, setTxRows] = useState<InventoryTransaction[]>([]);
+  const [txPage, setTxPage] = useState(1);
+  const [txTotalCount, setTxTotalCount] = useState(0);
+  const [txFilter, setTxFilter] = useState<'all' | TransactionType>('all');
+  const [txSearch, setTxSearch] = useState('');
+  const [txLoading, setTxLoading] = useState(false);
+
+  const [stockCardSummary, setStockCardSummary] = useState<StockCardSummary | null>(null);
+  const [stockCardLoading, setStockCardLoading] = useState(false);
+  const [stockCardError, setStockCardError] = useState<string | null>(null);
+  const stockCardReqSeqRef = useRef(0);
+  const txReqSeqRef = useRef(0);
+  const refreshSeqRef = useRef(0);
+  const inFlightKeysRef = useRef<Set<string>>(new Set());
+  const inFlightOpsRef = useRef<Set<string>>(new Set());
+  const txPageRef = useRef(1);
+  const txFilterRef = useRef<'all' | TransactionType>('all');
+  const txSearchRef = useRef('');
+  txPageRef.current = txPage;
+  txFilterRef.current = txFilter;
+  txSearchRef.current = txSearch;
 
   // Navigation & UI state
   const [route, setRoute] = useState<AppRoute>('dashboard');
@@ -147,6 +181,144 @@ function StokCekApp() {
     setOutboxItems(list);
   }, []);
 
+  const loadWarehouseData = useCallback(
+    async (user: AuthUser, opts?: { preserveFilters?: boolean; quiet?: boolean }) => {
+      const seq = ++refreshSeqRef.current;
+      if (!opts?.quiet) {
+        setDataLoading(true);
+      }
+      setDataError(null);
+      try {
+        const res = await dataService.fetchInitialWarehouseData(user);
+        if (seq !== refreshSeqRef.current) return;
+        applyServerDb(res.db, user.id);
+        if (!opts?.preserveFilters) {
+          setTxRows(res.db.transactions);
+          setTxPage(1);
+          setTxTotalCount(res.txTotalCount);
+          setTxFilter('all');
+          setTxSearch('');
+        }
+        setDashboardSummary(res.dashboardSummary);
+        setReadRpcMissing(res.readRpcMissing);
+        if (!opts?.preserveFilters) {
+          setStockCardSummary(null);
+          setStockCardError(null);
+        }
+      } catch (err) {
+        if (seq !== refreshSeqRef.current) return;
+        if (opts?.quiet) {
+          pushToast(
+            'warning',
+            'Data berhasil disimpan, namun tampilan belum sempat disegarkan. Muat ulang bila diperlukan.'
+          );
+          return;
+        }
+        const cached = await loadCachedWarehouseSnapshot(user.id);
+        if (cached) {
+          setDb(cached);
+          setTxRows(cached.transactions);
+          setTxTotalCount(cached.transactions.length);
+          setTxPage(1);
+          pushToast('warning', 'Memuat snapshot offline terakhir dari perangkat.');
+        } else {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Gagal memuat data inventaris gudang dari Supabase.';
+          setDataError(msg);
+          pushToast('error', msg);
+        }
+      } finally {
+        if (!opts?.quiet && seq === refreshSeqRef.current) {
+          setDataLoading(false);
+        }
+      }
+    },
+    [applyServerDb, pushToast]
+  );
+
+  const loadTransactionsPage = useCallback(
+    async (page: number, typeFilter: 'all' | TransactionType, search: string) => {
+      const seq = ++txReqSeqRef.current;
+      setTxLoading(true);
+      try {
+        const res = await dataService.fetchTransactionsPage({
+          page,
+          pageSize: TRANSACTIONS_PAGE_SIZE,
+          typeFilter,
+          search,
+        });
+        if (seq !== txReqSeqRef.current) return;
+        setTxRows(res.rows);
+        setTxPage(res.page);
+        setTxTotalCount(res.totalCount);
+      } catch (err) {
+        if (seq !== txReqSeqRef.current) return;
+        pushToast(
+          'error',
+          err instanceof Error ? err.message : 'Gagal memuat halaman riwayat transaksi.'
+        );
+      } finally {
+        if (seq === txReqSeqRef.current) {
+          setTxLoading(false);
+        }
+      }
+    },
+    [pushToast]
+  );
+
+  const handleTxPageChange = useCallback(
+    (nextPage: number) => {
+      setTxPage(nextPage);
+      void loadTransactionsPage(nextPage, txFilter, txSearch);
+    },
+    [loadTransactionsPage, txFilter, txSearch]
+  );
+
+  const handleTxFilterChange = useCallback(
+    (nextType: 'all' | TransactionType, nextSearch: string) => {
+      setTxFilter(nextType);
+      setTxSearch(nextSearch);
+      setTxPage(1);
+      void loadTransactionsPage(1, nextType, nextSearch);
+    },
+    [loadTransactionsPage]
+  );
+
+  const handleStockCardQueryChange = useCallback(
+    (itemId: string, startDate: string, endDate: string) => {
+      const seq = ++stockCardReqSeqRef.current;
+      setStockCardLoading(true);
+      setStockCardError(null);
+      void (async () => {
+        try {
+          const res = await dataService.fetchStockCard(itemId, startDate, endDate);
+          if (seq !== stockCardReqSeqRef.current) return;
+          if (res.rpcMissing) {
+            setReadRpcMissing(true);
+            setStockCardSummary(null);
+          } else {
+            setStockCardSummary(res.summary);
+          }
+        } catch (err) {
+          if (seq !== stockCardReqSeqRef.current) return;
+          setStockCardSummary(null);
+          setStockCardError(
+            err instanceof Error
+              ? err.message
+              : 'Gagal menghitung kartu stok dari Supabase.'
+          );
+        } finally {
+          if (seq === stockCardReqSeqRef.current) {
+            setStockCardLoading(false);
+          }
+        }
+      })();
+    },
+    []
+  );
+
   const handleAuthenticated = useCallback(
     async (user: AuthUser) => {
       setLogoutPending(false);
@@ -154,25 +326,11 @@ function StokCekApp() {
       needsOnlineRevalidateRef.current = false;
       currentUserIdRef.current = user.id;
       setCurrentUser(user);
-      setNeedsSetup(false);
+      setRpcBannerDismissed(false);
       await refreshOutbox(user.id);
-      try {
-        const res = await api.getState();
-        applyServerDb(res.db, user.id);
-      } catch (err) {
-        const cached = await loadCachedWarehouseSnapshot(user.id);
-        if (cached) {
-          setDb(cached);
-          pushToast('warning', 'Memuat snapshot offline terakhir dari perangkat.');
-        } else {
-          pushToast(
-            'error',
-            err instanceof Error ? err.message : 'Gagal memuat data gudang.'
-          );
-        }
-      }
+      await loadWarehouseData(user);
     },
-    [applyServerDb, pushToast, refreshOutbox]
+    [loadWarehouseData, refreshOutbox]
   );
 
   const tryOpenOfflineSession = useCallback(async (): Promise<boolean> => {
@@ -180,7 +338,6 @@ function StokCekApp() {
     const profile = loadOfflineProfile();
     if (!profile) return false;
     const cached = await loadCachedWarehouseSnapshot(profile.id);
-    if (!cached) return false;
 
     const offlineUser: AuthUser = {
       id: profile.id,
@@ -194,70 +351,83 @@ function StokCekApp() {
     currentUserIdRef.current = offlineUser.id;
     needsOnlineRevalidateRef.current = true;
     setCurrentUser(offlineUser);
-    setNeedsSetup(false);
-    setDb(cached);
+    if (cached) {
+      setDb(cached);
+      setTxRows(cached.transactions);
+      setTxTotalCount(cached.transactions.length);
+      setTxPage(1);
+    } else {
+      setDataError('Mode offline aktif dan belum ada snapshot data tersimpan di perangkat ini.');
+    }
     await refreshOutbox(offlineUser.id);
-    pushToast('warning', 'Mode offline — menampilkan snapshot terakhir dari perangkat.');
+    pushToast(
+      'warning',
+      cached
+        ? 'Mode offline — menampilkan snapshot terakhir dari perangkat.'
+        : 'Mode offline — sesi profil lokal aktif (menunggu koneksi).'
+    );
     return true;
   }, [pushToast, refreshOutbox]);
 
   const loadAuthStatus = useCallback(async () => {
     setBootLoading(true);
     setBootError(null);
+    setAllowDemoReset(false);
     try {
-      // 2a: If a previous offline logout is pending, try logging out first and NEVER auto-login
+      // 2a: If a previous offline logout is pending, finish sign-out first and NEVER auto-login
       if (isLogoutPending()) {
         clearOfflineProfile();
         try {
-          await api.logout();
+          await authService.signOut();
           setLogoutPending(false);
         } catch (err) {
-          if (!(err instanceof ApiError && err.isNetwork)) {
+          if (!(err instanceof AuthServiceError && err.isNetwork)) {
             setLogoutPending(false);
           }
-        }
-        try {
-          const status = await api.authStatus();
-          setNeedsSetup(status.needsSetup);
-          setAllowDemoReset(Boolean(status.allowDemoReset));
-        } catch {
-          setNeedsSetup(false);
         }
         currentUserIdRef.current = null;
         setCurrentUser(null);
         setDb(null);
+        setDataError(null);
         setOutboxItems([]);
         return;
       }
 
-      const status = await api.authStatus();
-      setNeedsSetup(status.needsSetup);
-      setAllowDemoReset(Boolean(status.allowDemoReset));
-      if (!status.needsSetup) {
-        try {
-          const meRes = await api.me();
-          await handleAuthenticated(meRes.user);
-        } catch (err) {
-          if (err instanceof ApiError && err.isNetwork) {
-            const opened = await tryOpenOfflineSession();
-            if (!opened) {
-              setBootError(err.message);
-            }
-          } else {
-            // 401 or invalid session — clear offline profile and stay on AuthView
-            clearOfflineProfile();
+      if (!authService.isConfigured()) {
+        currentUserIdRef.current = null;
+        setCurrentUser(null);
+        setDb(null);
+        setDataError(null);
+        return;
+      }
+
+      try {
+        const user = await authService.getSessionUser();
+        if (user) {
+          await handleAuthenticated(user);
+        } else {
+          clearOfflineProfile();
+        }
+      } catch (err) {
+        if (err instanceof AuthServiceError && err.isNetwork) {
+          const opened = await tryOpenOfflineSession();
+          if (!opened) {
+            setBootError(err.message);
           }
+        } else {
+          // Invalid, expired, or deactivated session — clear offline profile and stay on AuthView
+          clearOfflineProfile();
         }
       }
     } catch (err) {
-      if (err instanceof ApiError && err.isNetwork) {
+      if (err instanceof AuthServiceError && err.isNetwork) {
         const opened = await tryOpenOfflineSession();
         if (opened) return;
       }
       setBootError(
         err instanceof Error
           ? err.message
-          : 'Gagal terhubung ke server StokCek. Pastikan server aktif.'
+          : 'Gagal terhubung ke layanan autentikasi Supabase.'
       );
     } finally {
       setBootLoading(false);
@@ -273,10 +443,10 @@ function StokCekApp() {
   const handleLogout = useCallback(async () => {
     const prevUid = currentUserIdRef.current;
     try {
-      await api.logout();
+      await authService.signOut();
       setLogoutPending(false);
     } catch (err) {
-      if (err instanceof ApiError && err.isNetwork) {
+      if (err instanceof AuthServiceError && err.isNetwork) {
         setLogoutPending(true);
       } else {
         setLogoutPending(false);
@@ -290,6 +460,16 @@ function StokCekApp() {
     currentUserIdRef.current = null;
     setCurrentUser(null);
     setDb(null);
+    setDataError(null);
+    setDashboardSummary(null);
+    setReadRpcMissing(false);
+    setTxRows([]);
+    setTxPage(1);
+    setTxTotalCount(0);
+    setTxFilter('all');
+    setTxSearch('');
+    setStockCardSummary(null);
+    setStockCardError(null);
     setOutboxItems([]);
     setSelectedItemId(null);
     setItemFormOpen(false);
@@ -300,26 +480,31 @@ function StokCekApp() {
     setReadNotifIds(new Set());
   }, []);
 
-  // Handle expired/revoked session token gracefully
-  const handleApiError = useCallback(
-    (err: unknown): string => {
-      if (err instanceof ApiError && err.status === 401) {
-        pushToast('warning', 'Sesi login Anda berakhir. Silakan masuk kembali.');
-        void handleLogout();
-        return 'Sesi berakhir.';
-      }
-      const msg = err instanceof Error ? err.message : String(err);
-      pushToast('error', msg);
-      return msg;
+  const currentUserRef = useRef<AuthUser | null>(null);
+  currentUserRef.current = currentUser;
+
+  const refreshAfterWrite = useCallback(
+    async (userOverride?: AuthUser | null) => {
+      const targetUser = userOverride ?? currentUserRef.current;
+      if (!targetUser) return;
+      const hasCustomTxView =
+        txPageRef.current !== 1 || txFilterRef.current !== 'all' || txSearchRef.current !== '';
+      await Promise.all([
+        loadWarehouseData(targetUser, { quiet: true, preserveFilters: hasCustomTxView }),
+        hasCustomTxView
+          ? loadTransactionsPage(txPageRef.current, txFilterRef.current, txSearchRef.current)
+          : Promise.resolve(),
+      ]);
     },
-    [handleLogout, pushToast]
+    [loadTransactionsPage, loadWarehouseData]
   );
 
-  // Flush offline outbox FIFO (scoped strictly to the logged-in user)
+  // Flush offline outbox FIFO against Supabase Fase 4 write RPCs (same idempotencyKey on retry)
   const syncOutbox = useCallback(
     async (silent = false) => {
       const uid = currentUserIdRef.current;
-      if (!uid || syncingRef.current) return;
+      const activeUser = currentUserRef.current;
+      if (!uid || !activeUser || syncingRef.current) return;
       const queue = await getOutboxItems(uid);
       const pending = queue.filter((q) => q.status !== 'conflict');
       if (pending.length === 0) {
@@ -331,7 +516,6 @@ function StokCekApp() {
       setSyncing(true);
       let syncedCount = 0;
       let conflictCount = 0;
-      let latestDb: WarehouseDatabase | null = null;
 
       try {
         for (const entry of pending) {
@@ -343,37 +527,53 @@ function StokCekApp() {
 
           try {
             if (entry.kind === 'receive') {
-              const res = await api.receiveStock(entry.payload);
-              latestDb = res.db;
-              if (entry.receiptBlob && entry.receiptMime && res.txId) {
+              const recvRes = await writeService.receiveStock({
+                ...(entry.payload as Parameters<typeof writeService.receiveStock>[0]),
+                idempotencyKey: entry.idempotencyKey,
+              });
+              if (!recvRes.duplicate && entry.receiptBlob) {
                 try {
-                  await api.uploadMedia('receipt', res.txId, entry.receiptBlob, entry.receiptMime);
-                  const refreshed = await api.getState();
-                  latestDb = refreshed.db;
-                } catch {
-                  // Transaction itself already synced safely
+                  await mediaService.uploadReceiptPhoto(
+                    recvRes.txId,
+                    entry.receiptBlob,
+                    entry.receiptMime || 'image/webp'
+                  );
+                } catch (mediaErr) {
+                  pushToast(
+                    'warning',
+                    `Transaksi ${entry.label} tersinkron, namun foto surat jalan gagal diunggah: ${
+                      mediaErr instanceof Error ? mediaErr.message : 'kesalahan jaringan.'
+                    }`
+                  );
                 }
               }
             } else if (entry.kind === 'issue') {
-              const res = await api.issueStock(entry.payload);
-              latestDb = res.db;
+              await writeService.issueStock({
+                ...(entry.payload as Parameters<typeof writeService.issueStock>[0]),
+                idempotencyKey: entry.idempotencyKey,
+              });
             } else if (entry.kind === 'transfer') {
-              const res = await api.transferStock(entry.payload);
-              latestDb = res.db;
+              await writeService.transferStock({
+                ...(entry.payload as Parameters<typeof writeService.transferStock>[0]),
+                idempotencyKey: entry.idempotencyKey,
+              });
             } else {
-              const res = await api.toggleQuarantine(
-                entry.payload as {
-                  posId: string;
-                  target: 'active' | 'quarantine';
-                  reason: string;
-                }
-              );
-              latestDb = res.db;
+              const qp = entry.payload as {
+                posId: string;
+                target: 'active' | 'quarantine';
+                reason: string;
+              };
+              await writeService.toggleQuarantine({
+                idempotencyKey: entry.idempotencyKey,
+                posId: qp.posId,
+                target: qp.target,
+                reason: qp.reason,
+              });
             }
             await deleteOutboxItem(entry.idempotencyKey);
             syncedCount++;
           } catch (err) {
-            if (err instanceof ApiError && err.isNetwork) {
+            if (err instanceof WriteRpcError && err.isNetwork) {
               const backToPending: SyncQueueItem = {
                 ...entry,
                 status: 'pending',
@@ -381,11 +581,6 @@ function StokCekApp() {
               };
               await putOutboxItem(backToPending);
               break;
-            }
-            if (err instanceof ApiError && err.status === 401) {
-              await putOutboxItem({ ...entry, status: 'pending' });
-              handleApiError(err);
-              return;
             }
             const conflictItem: SyncQueueItem = {
               ...entry,
@@ -398,8 +593,8 @@ function StokCekApp() {
           }
         }
 
-        if (latestDb) {
-          applyServerDb(latestDb, uid);
+        if (syncedCount > 0) {
+          await refreshAfterWrite(activeUser);
         }
         await refreshOutbox(uid);
 
@@ -418,10 +613,10 @@ function StokCekApp() {
         setSyncing(false);
       }
     },
-    [applyServerDb, handleApiError, pushToast, refreshOutbox]
+    [pushToast, refreshAfterWrite, refreshOutbox]
   );
 
-  // Auto-sync once when authenticated while online, or revalidate & sync on offline -> online transition
+  // Revalidate session, reload reads, & flush offline outbox on login or offline -> online transition
   useEffect(() => {
     const wasOnline = prevOnlineRef.current;
     prevOnlineRef.current = isOnline;
@@ -441,18 +636,24 @@ function StokCekApp() {
     if (needsOnlineRevalidateRef.current) {
       void (async () => {
         try {
-          const meRes = await api.me();
-          saveOfflineProfile(meRes.user);
-          needsOnlineRevalidateRef.current = false;
-          currentUserIdRef.current = meRes.user.id;
-          setCurrentUser(meRes.user);
-          const stateRes = await api.getState();
-          applyServerDb(stateRes.db, meRes.user.id);
-          await syncOutbox(true);
-        } catch (err) {
-          if (err instanceof ApiError && err.status === 401) {
+          const liveUser = await authService.getSessionUser();
+          if (!liveUser) {
             clearOfflineProfile();
             pushToast('warning', 'Sesi login Anda berakhir. Silakan masuk kembali.');
+            void handleLogout();
+            return;
+          }
+          saveOfflineProfile(liveUser);
+          needsOnlineRevalidateRef.current = false;
+          currentUserIdRef.current = liveUser.id;
+          currentUserRef.current = liveUser;
+          setCurrentUser(liveUser);
+          await loadWarehouseData(liveUser);
+          await syncOutbox(true);
+        } catch (err) {
+          if (err instanceof AuthServiceError && (err.status === 401 || err.status === 403)) {
+            clearOfflineProfile();
+            pushToast('warning', err.message || 'Sesi login Anda berakhir. Silakan masuk kembali.');
             void handleLogout();
           }
         }
@@ -460,8 +661,10 @@ function StokCekApp() {
       return;
     }
 
-    void syncOutbox(true);
-  }, [applyServerDb, currentUser, handleLogout, isOnline, pushToast, syncOutbox]);
+    if (db) {
+      void syncOutbox(true);
+    }
+  }, [currentUser, db, handleLogout, isOnline, loadWarehouseData, pushToast, syncOutbox]);
 
   // Trigger window.print cleanly once PrintRoot commits
   useEffect(() => {
@@ -637,17 +840,74 @@ function StokCekApp() {
     setScanResult({ kind: 'unknown', code });
   };
 
-  // --- Server API Mutation Handlers ---
+  // --- Fase 4 Supabase Write RPC Handlers (Storage in Fase 5, backup JSON in Fase 6) ---
+  const handleWriteError = useCallback(
+    (err: unknown): string => {
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast('error', msg);
+      return msg;
+    },
+    [pushToast]
+  );
+
+  const enqueueOffline = useCallback(
+    async (
+      kind: SyncQueueItem['kind'],
+      idempotencyKey: string,
+      label: string,
+      payload: Record<string, unknown>,
+      receiptPhoto?: ReceiptAttachment | null
+    ) => {
+      const createdAt = new Date().toISOString();
+      const uid = currentUserIdRef.current ?? undefined;
+      const offlineNote = `[Offline, dibuat ${formatDateTimeID(createdAt)}]`;
+      const existingNotes = typeof payload.notes === 'string' ? payload.notes.trim() : '';
+      const nextPayload: Record<string, unknown> = {
+        ...payload,
+        notes: existingNotes ? `${existingNotes}\n${offlineNote}` : offlineNote,
+      };
+      const item: SyncQueueItem = {
+        idempotencyKey,
+        userId: uid,
+        kind,
+        label,
+        payload: nextPayload,
+        receiptBlob: receiptPhoto?.blob,
+        receiptMime: receiptPhoto?.mimeType,
+        status: 'pending',
+        createdAt,
+      };
+      await putOutboxItem(item);
+      await refreshOutbox(uid);
+      pushToast(
+        'warning',
+        `Sedang offline — ${label} disimpan ke antrean sinkronisasi lokal.`
+      );
+    },
+    [pushToast, refreshOutbox]
+  );
+
   const handleUpdateSettings = async (
     patch: Partial<WarehouseSettings>
   ): Promise<string | null> => {
+    const opKey = 'settings:update';
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Perubahan pengaturan sedang diproses, mohon tunggu...');
+      return null;
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.updateSettings(patch);
-      applyServerDb(res.db);
+      await writeService.updateSettings(patch);
+      setDb((prev) =>
+        prev ? { ...prev, settings: { ...prev.settings, ...patch } } : prev
+      );
       pushToast('success', 'Pengaturan berhasil disimpan.');
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
@@ -655,95 +915,114 @@ function StokCekApp() {
     payload: UpsertItemPayload,
     pendingPhoto?: PendingPhotoUpload | null
   ): Promise<string | null> => {
+    const opKey = `item:${payload.id ?? payload.sku}`;
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Penyimpanan barang sedang diproses, mohon tunggu...');
+      return null;
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.saveItem(payload as unknown as Record<string, unknown>);
-      applyServerDb(res.db);
-
-      if (pendingPhoto && res.itemId) {
+      const res = await writeService.upsertItem(payload);
+      if (pendingPhoto) {
         try {
-          await api.uploadMedia(
-            'item',
+          const uploaded = await mediaService.uploadItemPhotoFromBlob(
             res.itemId,
             pendingPhoto.blob,
             pendingPhoto.mimeType
           );
-          const refreshed = await api.getState();
-          applyServerDb(refreshed.db);
-        } catch (photoErr) {
+          setDb((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  items: prev.items.map((it) =>
+                    it.id === res.itemId ? { ...it, photoId: uploaded.id } : it
+                  ),
+                }
+              : prev
+          );
+          pushToast(
+            'success',
+            payload.id
+              ? `Barang ${res.sku} & foto diperbarui.`
+              : `Barang ${res.sku} & foto ditambahkan.`
+          );
+        } catch (mediaErr) {
           pushToast(
             'warning',
-            `Barang tersimpan, tetapi foto gagal diunggah: ${
-              photoErr instanceof Error ? photoErr.message : 'coba unggah ulang dari detail barang'
-            }.`
+            `Barang ${res.sku} tersimpan, namun foto gagal diunggah: ${
+              mediaErr instanceof Error ? mediaErr.message : 'terjadi kesalahan.'
+            }`
           );
         }
+      } else {
+        pushToast(
+          'success',
+          payload.id ? `Barang ${res.sku} diperbarui.` : `Barang ${res.sku} ditambahkan.`
+        );
       }
-
-      pushToast(
-        'success',
-        payload.id ? `Barang ${res.sku} diperbarui.` : `Barang ${res.sku} ditambahkan.`
-      );
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
   const handleUploadItemPhoto = async (itemId: string, file: File) => {
+    const opKey = `media:item:${itemId}`;
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Unggah foto barang sedang diproses, mohon tunggu...');
+      return;
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const compressed = await compressImageFile(file, 'item');
-      await api.uploadMedia('item', itemId, compressed.blob, compressed.mimeType);
-      const refreshed = await api.getState();
-      applyServerDb(refreshed.db);
-      pushToast('success', `Foto barang diperbarui (${Math.round(compressed.sizeBytes / 1024)} KB).`);
+      const uploaded = await mediaService.uploadItemPhotoFromFile(itemId, file);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((it) =>
+                it.id === itemId ? { ...it, photoId: uploaded.id } : it
+              ),
+            }
+          : prev
+      );
+      pushToast('success', 'Foto barang berhasil diunggah.');
+      void refreshAfterWrite();
     } catch (err) {
-      handleApiError(err);
+      handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
   const handleDeleteItemPhoto = async (mediaId: string) => {
-    try {
-      await api.deleteMedia(mediaId);
-      const refreshed = await api.getState();
-      applyServerDb(refreshed.db);
-      pushToast('info', 'Foto barang dihapus.');
-    } catch (err) {
-      handleApiError(err);
+    const opKey = `media:del:${mediaId}`;
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Penghapusan foto sedang diproses, mohon tunggu...');
+      return;
     }
-  };
-
-  const enqueueOffline = async (
-    kind: SyncQueueItem['kind'],
-    idempotencyKey: string,
-    label: string,
-    payload: Record<string, unknown>,
-    receiptPhoto?: ReceiptAttachment | null
-  ) => {
-    const createdAt = new Date().toISOString();
-    const uid = currentUserIdRef.current ?? undefined;
-    const offlineNote = `[Offline, dibuat ${formatDateTimeID(createdAt)}]`;
-    const existingNotes = typeof payload.notes === 'string' ? payload.notes.trim() : '';
-    const nextPayload: Record<string, unknown> = {
-      ...payload,
-      notes: existingNotes ? `${existingNotes}\n${offlineNote}` : offlineNote,
-    };
-    const item: SyncQueueItem = {
-      idempotencyKey,
-      userId: uid,
-      kind,
-      label,
-      payload: nextPayload,
-      receiptBlob: receiptPhoto?.blob,
-      receiptMime: receiptPhoto?.mimeType,
-      status: 'pending',
-      createdAt,
-    };
-    await putOutboxItem(item);
-    await refreshOutbox(uid);
-    pushToast(
-      'warning',
-      `Sedang offline — ${label} disimpan ke antrean sinkronisasi lokal.`
-    );
+    inFlightOpsRef.current.add(opKey);
+    try {
+      await mediaService.deleteMedia(mediaId);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((it) =>
+                it.photoId === mediaId ? { ...it, photoId: null } : it
+              ),
+            }
+          : prev
+      );
+      pushToast('info', 'Foto barang dihapus.');
+      void refreshAfterWrite();
+    } catch (err) {
+      handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
+    }
   };
 
   const handleReceive = async (
@@ -762,43 +1041,68 @@ function StokCekApp() {
     },
     receiptPhoto?: ReceiptAttachment | null
   ): Promise<string | null> => {
+    if (inFlightKeysRef.current.has(payload.idempotencyKey)) {
+      pushToast('info', 'Transaksi sedang diproses, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
     const sku = db?.items.find((i) => i.id === payload.itemId)?.sku ?? 'ITEM';
     if (!isOnline) {
-      await enqueueOffline(
-        'receive',
-        payload.idempotencyKey,
-        `IN ${sku} (+${payload.qty})`,
-        payload,
-        receiptPhoto
-      );
-      return null;
+      inFlightKeysRef.current.add(payload.idempotencyKey);
+      try {
+        await enqueueOffline(
+          'receive',
+          payload.idempotencyKey,
+          `IN ${sku} (+${payload.qty})`,
+          payload,
+          receiptPhoto
+        );
+        return null;
+      } finally {
+        inFlightKeysRef.current.delete(payload.idempotencyKey);
+      }
     }
 
+    inFlightKeysRef.current.add(payload.idempotencyKey);
     try {
-      const res = await api.receiveStock(payload);
+      const res = await writeService.receiveStock(payload);
       if (res.duplicate) {
-        pushToast('warning', 'Transaksi sudah pernah tercatat (dicegah idempotency).');
+        pushToast('warning', 'Transaksi sudah pernah tercatat — klik ganda dicegah.');
+        void refreshAfterWrite();
         return null;
       }
-      applyServerDb(res.db);
-      if (receiptPhoto && res.txId) {
+      if (receiptPhoto) {
         try {
-          await api.uploadMedia(
-            'receipt',
+          const uploaded = await mediaService.uploadReceiptPhoto(
             res.txId,
             receiptPhoto.blob,
             receiptPhoto.mimeType
           );
-          const refreshed = await api.getState();
-          applyServerDb(refreshed.db);
-        } catch {
-          pushToast('warning', 'Barang masuk tercatat, namun foto surat jalan gagal diunggah.');
+          setTxRows((prev) =>
+            prev.map((tx) =>
+              tx.id === res.txId
+                ? {
+                    ...tx,
+                    attachmentIds: [...(tx.attachmentIds ?? []), uploaded.id],
+                  }
+                : tx
+            )
+          );
+          pushToast('success', 'Barang masuk & foto surat jalan berhasil dicatat.');
+        } catch (mediaErr) {
+          pushToast(
+            'warning',
+            `Barang masuk tercatat, namun foto surat jalan gagal diunggah: ${
+              mediaErr instanceof Error ? mediaErr.message : 'terjadi kesalahan.'
+            }`
+          );
         }
+      } else {
+        pushToast('success', 'Barang masuk berhasil dicatat.');
       }
-      pushToast('success', 'Barang masuk berhasil dicatat.');
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      if (err instanceof ApiError && err.isNetwork) {
+      if (err instanceof WriteRpcError && err.isNetwork) {
         await enqueueOffline(
           'receive',
           payload.idempotencyKey,
@@ -808,7 +1112,9 @@ function StokCekApp() {
         );
         return null;
       }
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightKeysRef.current.delete(payload.idempotencyKey);
     }
   };
 
@@ -823,33 +1129,44 @@ function StokCekApp() {
     reason: string;
     notes: string;
   }): Promise<string | null> => {
+    if (inFlightKeysRef.current.has(payload.idempotencyKey)) {
+      pushToast('info', 'Transaksi sedang diproses, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
     const sku = db?.items.find((i) => i.id === payload.itemId)?.sku ?? 'ITEM';
     if (!isOnline) {
-      await enqueueOffline(
-        'issue',
-        payload.idempotencyKey,
-        `OUT ${sku} (−${payload.qty})`,
-        payload
-      );
-      return null;
+      inFlightKeysRef.current.add(payload.idempotencyKey);
+      try {
+        await enqueueOffline(
+          'issue',
+          payload.idempotencyKey,
+          `OUT ${sku} (−${payload.qty})`,
+          payload
+        );
+        return null;
+      } finally {
+        inFlightKeysRef.current.delete(payload.idempotencyKey);
+      }
     }
 
+    inFlightKeysRef.current.add(payload.idempotencyKey);
     try {
-      const res = await api.issueStock(payload);
+      const res = await writeService.issueStock(payload);
       if (res.duplicate) {
-        pushToast('warning', 'Transaksi sudah pernah tercatat (dicegah idempotency).');
+        pushToast('warning', 'Transaksi sudah pernah tercatat — klik ganda dicegah.');
+        void refreshAfterWrite();
         return null;
       }
-      applyServerDb(res.db);
       pushToast(
         'success',
         res.count > 1
           ? `Barang keluar dicatat (auto-split FEFO ke ${res.count} batch).`
           : 'Barang keluar berhasil dicatat.'
       );
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      if (err instanceof ApiError && err.isNetwork) {
+      if (err instanceof WriteRpcError && err.isNetwork) {
         await enqueueOffline(
           'issue',
           payload.idempotencyKey,
@@ -858,7 +1175,9 @@ function StokCekApp() {
         );
         return null;
       }
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightKeysRef.current.delete(payload.idempotencyKey);
     }
   };
 
@@ -870,23 +1189,38 @@ function StokCekApp() {
     referenceDoc: string;
     notes: string;
   }): Promise<string | null> => {
+    if (inFlightKeysRef.current.has(payload.idempotencyKey)) {
+      pushToast('info', 'Transfer sedang diproses, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
     if (!isOnline) {
-      await enqueueOffline(
-        'transfer',
-        payload.idempotencyKey,
-        `TRANSFER → ${payload.toLocationCode} (${payload.qty})`,
-        payload
-      );
-      return null;
+      inFlightKeysRef.current.add(payload.idempotencyKey);
+      try {
+        await enqueueOffline(
+          'transfer',
+          payload.idempotencyKey,
+          `TRANSFER → ${payload.toLocationCode} (${payload.qty})`,
+          payload
+        );
+        return null;
+      } finally {
+        inFlightKeysRef.current.delete(payload.idempotencyKey);
+      }
     }
 
+    inFlightKeysRef.current.add(payload.idempotencyKey);
     try {
-      const res = await api.transferStock(payload);
-      applyServerDb(res.db);
+      const res = await writeService.transferStock(payload);
+      if (res.duplicate) {
+        pushToast('warning', 'Transfer sudah pernah tercatat — klik ganda dicegah.');
+        void refreshAfterWrite();
+        return null;
+      }
       pushToast('success', 'Transfer antar lokasi bin berhasil.');
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      if (err instanceof ApiError && err.isNetwork) {
+      if (err instanceof WriteRpcError && err.isNetwork) {
         await enqueueOffline(
           'transfer',
           payload.idempotencyKey,
@@ -895,27 +1229,77 @@ function StokCekApp() {
         );
         return null;
       }
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightKeysRef.current.delete(payload.idempotencyKey);
     }
   };
 
   const handleToggleQuarantine = async (
     posId: string,
     target: 'active' | 'quarantine',
-    reason: string
+    reason: string,
+    providedKey?: string
   ): Promise<string | null> => {
+    const idempotencyKey = providedKey || generateIdempotencyKey('QR');
+    if (inFlightKeysRef.current.has(idempotencyKey)) {
+      pushToast('info', 'Perubahan status karantina sedang diproses, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
+    if (!isOnline) {
+      inFlightKeysRef.current.add(idempotencyKey);
+      try {
+        await enqueueOffline(
+          'quarantine',
+          idempotencyKey,
+          `${target === 'quarantine' ? 'KARANTINA' : 'RILIS-QC'}`,
+          { posId, target, reason }
+        );
+        return null;
+      } finally {
+        inFlightKeysRef.current.delete(idempotencyKey);
+      }
+    }
+
+    inFlightKeysRef.current.add(idempotencyKey);
     try {
-      const res = await api.toggleQuarantine({ posId, target, reason });
-      applyServerDb(res.db);
+      const res = await writeService.toggleQuarantine({ idempotencyKey, posId, target, reason });
+      if (res.duplicate) {
+        pushToast('warning', 'Status karantina sudah tercatat — klik ganda dicegah.');
+        void refreshAfterWrite();
+        return null;
+      }
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              batches: prev.batches.map((b) =>
+                b.id === posId ? { ...b, status: target } : b
+              ),
+            }
+          : prev
+      );
       pushToast(
         'success',
         target === 'quarantine'
           ? 'Batch dipindahkan ke status Karantina.'
           : 'Batch dikembalikan ke status Aktif.'
       );
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      if (err instanceof WriteRpcError && err.isNetwork) {
+        await enqueueOffline(
+          'quarantine',
+          idempotencyKey,
+          `${target === 'quarantine' ? 'KARANTINA' : 'RILIS-QC'}`,
+          { posId, target, reason }
+        );
+        return null;
+      }
+      return handleWriteError(err);
+    } finally {
+      inFlightKeysRef.current.delete(idempotencyKey);
     }
   };
 
@@ -923,14 +1307,22 @@ function StokCekApp() {
     title: string;
     scopeType: 'all' | 'zone' | 'category' | 'critical';
     scopeValue: string;
-  }) => {
+  }): Promise<{ error: string | null; sessionId?: string }> => {
+    const opKey = 'opname:create';
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Sesi opname sedang dibuat, mohon tunggu...');
+      return { error: 'Permintaan sedang diproses.' };
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.createOpname(payload);
-      applyServerDb(res.db);
+      const res = await writeService.createOpname(payload);
       pushToast('success', `Sesi opname ${res.sessionCode} dibuat.`);
+      await refreshAfterWrite();
       return { error: null, sessionId: res.sessionId };
     } catch (err) {
-      return { error: handleApiError(err) };
+      return { error: handleWriteError(err) };
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
@@ -941,38 +1333,74 @@ function StokCekApp() {
     reason: string
   ): Promise<string | null> => {
     try {
-      const res = await api.updateOpnameEntry(sessionId, entryId, physicalQty, reason);
-      applyServerDb(res.db);
+      await writeService.updateOpnameEntry(sessionId, entryId, physicalQty, reason);
+      await refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
     }
   };
 
   const handlePostSession = async (sessionId: string): Promise<string | null> => {
+    const opKey = `opname:post:${sessionId}`;
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Posting opname sedang diproses, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.postOpname(sessionId);
-      applyServerDb(res.db);
+      const res = await writeService.postOpname(sessionId);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              stockCounts: prev.stockCounts.map((s) =>
+                s.id === sessionId ? { ...s, status: 'completed' } : s
+              ),
+            }
+          : prev
+      );
       pushToast(
         res.conflictCount > 0 ? 'warning' : 'success',
         res.conflictCount > 0
           ? `Opname diposting (${res.adjustedCount} penyesuaian, ${res.conflictCount} konflik live terdeteksi & disesuaikan).`
           : `Opname selesai & dikunci (${res.adjustedCount} penyesuaian).`
       );
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
   const handleCancelSession = async (sessionId: string): Promise<string | null> => {
+    const opKey = `opname:cancel:${sessionId}`;
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Pembatalan opname sedang diproses, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.cancelOpname(sessionId);
-      applyServerDb(res.db);
+      await writeService.cancelOpname(sessionId);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              stockCounts: prev.stockCounts.map((s) =>
+                s.id === sessionId ? { ...s, status: 'cancelled' } : s
+              ),
+            }
+          : prev
+      );
       pushToast('info', 'Sesi opname dibatalkan.');
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
@@ -982,13 +1410,21 @@ function StokCekApp() {
     notes: string;
     supplierName?: string;
   }): Promise<string | null> => {
+    const opKey = `pr:create:${payload.itemId}`;
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Draft PR sedang dibuat, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.createPR(payload);
-      applyServerDb(res.db);
+      const res = await writeService.createPR(payload);
       pushToast('success', `Draft PR ${res.prNumber} berhasil dibuat.`);
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
@@ -996,13 +1432,31 @@ function StokCekApp() {
     prId: string,
     nextStatus: PurchaseRequestStatus
   ): Promise<string | null> => {
+    const opKey = `pr:status:${prId}`;
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Status PR sedang diperbarui, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.updatePRStatus(prId, nextStatus);
-      applyServerDb(res.db);
+      await writeService.updatePRStatus(prId, nextStatus);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              purchaseRequests: prev.purchaseRequests.map((p) =>
+                p.id === prId ? { ...p, status: nextStatus } : p
+              ),
+            }
+          : prev
+      );
       pushToast('success', 'Status PR berhasil diperbarui.');
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
@@ -1018,71 +1472,99 @@ function StokCekApp() {
   const handleSaveLocation = async (
     loc: Omit<WarehouseLocation, 'code'> & { code: string; originalCode?: string }
   ): Promise<string | null> => {
+    const opKey = `loc:save:${loc.originalCode ?? loc.code}`;
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Penyimpanan lokasi sedang diproses, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.saveLocation(loc);
-      applyServerDb(res.db);
+      const res = await writeService.upsertLocation(loc);
       pushToast(
         'success',
-        loc.originalCode
-          ? `Lokasi ${loc.code.toUpperCase()} diperbarui.`
-          : `Lokasi ${loc.code.toUpperCase()} disimpan.`
+        loc.originalCode ? `Lokasi ${res.code} diperbarui.` : `Lokasi ${res.code} disimpan.`
       );
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
   const handleDeleteLocation = async (code: string): Promise<string | null> => {
+    const opKey = `loc:del:${code}`;
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Penghapusan lokasi sedang diproses, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.deleteLocation(code);
-      applyServerDb(res.db);
+      await writeService.deleteLocation(code);
+      setDb((prev) =>
+        prev
+          ? { ...prev, locations: prev.locations.filter((l) => l.code !== code) }
+          : prev
+      );
       pushToast('info', `Lokasi ${code} dihapus.`);
+      void refreshAfterWrite();
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
   const handleExportJSON = async () => {
+    const activeUser = currentUserRef.current;
+    if (!activeUser) return;
+    const opKey = 'backup:export';
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Ekspor backup sedang diproses, mohon tunggu...');
+      return;
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const json = await api.exportBackup();
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `stokcek-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      pushToast('success', 'Backup JSON database berhasil diunduh.');
+      const res = await backupService.exportBackupJSON(activeUser);
+      pushToast(
+        'success',
+        `Backup ${res.filename} diunduh (${res.counts.items} barang, ${res.counts.transactions} transaksi).`
+      );
     } catch (err) {
-      handleApiError(err);
+      handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
   const handleImportJSON = async (raw: string): Promise<string | null> => {
+    const activeUser = currentUserRef.current;
+    if (!activeUser) return 'Sesi login tidak ditemukan.';
+    const opKey = 'backup:import';
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Impor backup sedang diproses, mohon tunggu...');
+      return 'Permintaan sedang diproses.';
+    }
+    inFlightOpsRef.current.add(opKey);
     try {
-      const res = await api.importBackup(raw);
-      applyServerDb(res.db);
-      setSelectedItemId(null);
-      pushToast('success', 'Backup JSON berhasil dipulihkan.');
+      const counts = await backupService.importBackupJSON(activeUser, raw);
+      pushToast(
+        'success',
+        `Backup berhasil dipulihkan (${counts.items} barang, ${counts.batches} batch, ${counts.transactions} transaksi).`
+      );
+      await loadWarehouseData(activeUser);
       return null;
     } catch (err) {
-      return handleApiError(err);
+      return handleWriteError(err);
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
     }
   };
 
   const handleResetSeed = async () => {
-    try {
-      const res = await api.resetSeed();
-      applyServerDb(res.db);
-      setSelectedItemId(null);
-      pushToast('success', 'Database direset ke data contoh PT Rayard Deli Indonesia.');
-    } catch (err) {
-      handleApiError(err);
-    }
+    pushToast('info', 'Reset data contoh tidak tersedia pada mode Supabase produksi.');
   };
 
   const openStockCardFor = (id: string) => {
@@ -1131,16 +1613,48 @@ function StokCekApp() {
   if (!currentUser) {
     return (
       <>
-        <AuthView needsSetup={needsSetup} onAuthenticated={(u) => void handleAuthenticated(u)} />
+        <AuthView onAuthenticated={(u) => void handleAuthenticated(u)} />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
+    );
+  }
+
+  if (!db && dataError && !dataLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4">
+        <div className="max-w-md w-full rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 text-center space-y-4">
+          <h1 className="text-lg font-bold text-[var(--color-text-primary)]">
+            Gagal Memuat Data Gudang
+          </h1>
+          <p className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
+            {dataError}
+          </p>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void loadWarehouseData(currentUser)}
+              className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
+            >
+              Coba Lagi
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-danger)]/50 px-5 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+            >
+              Keluar
+            </button>
+          </div>
+        </div>
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </div>
     );
   }
 
   if (!db || !effectiveSettings) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] text-sm text-[var(--color-text-secondary)]">
-        Memuat data inventaris gudang...
+        Memuat data inventaris gudang dari Supabase...
       </div>
     );
   }
@@ -1176,15 +1690,34 @@ function StokCekApp() {
         reorderAlertCount={reorderAlertCount}
         activeOpnameCount={activeOpnameCount}
       >
+        {readRpcMissing && !rpcBannerDismissed && (
+          <div
+            role="status"
+            className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] px-4 py-3 text-xs text-[var(--color-text-primary)]"
+          >
+            <span>
+              Fungsi agregasi server (<span className="font-mono font-semibold">002_read_rpc.sql</span>) belum dijalankan di Supabase SQL Editor. Ringkasan dasbor &amp; kartu stok sementara memakai data halaman yang dimuat.
+            </span>
+            <button
+              type="button"
+              onClick={() => setRpcBannerDismissed(true)}
+              className="self-start sm:self-auto shrink-0 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 py-1 text-xs font-semibold hover:bg-[var(--color-bg-subtle)]"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
         {route === 'dashboard' && (
           <DashboardView
             items={db.items}
             batches={db.batches}
-            transactions={db.transactions}
+            transactions={txRows}
             purchaseRequests={db.purchaseRequests}
             warnDays={effectiveSettings.expiryWarnDays}
             cautionDays={effectiveSettings.expiryCautionDays}
             canEdit={canEdit}
+            summary={dashboardSummary}
             onNavigate={setRoute}
             onOpenTx={(mode, itemId) => setTxModal({ open: true, mode, itemId })}
             onSelectItem={setSelectedItemId}
@@ -1226,10 +1759,20 @@ function StokCekApp() {
 
         {route === 'transactions' && (
           <TransactionsView
-            transactions={db.transactions}
+            transactions={txRows}
             canEdit={canEdit}
             onOpenTx={(mode) => setTxModal({ open: true, mode })}
             onSelectItem={setSelectedItemId}
+            serverPagination={{
+              page: txPage,
+              pageSize: TRANSACTIONS_PAGE_SIZE,
+              totalCount: txTotalCount,
+              loading: txLoading,
+              typeFilter: txFilter,
+              search: txSearch,
+              onPageChange: handleTxPageChange,
+              onFilterChange: handleTxFilterChange,
+            }}
           />
         )}
 
@@ -1264,9 +1807,13 @@ function StokCekApp() {
             key={stockCardItemId ?? 'default'}
             items={db.items}
             batches={db.batches}
-            transactions={db.transactions}
+            transactions={txRows}
             companyName={effectiveSettings.companyName}
             initialItemId={stockCardItemId}
+            remoteSummary={stockCardSummary}
+            remoteLoading={stockCardLoading}
+            remoteError={stockCardError}
+            onQueryChange={handleStockCardQueryChange}
             onPrint={(itemId, startDate, endDate) =>
               setPrintDoc({ kind: 'stock-card', itemId, startDate, endDate })
             }
@@ -1625,20 +2172,33 @@ function StokCekApp() {
         onClose={() => setToggleActiveTarget(null)}
         onConfirm={async () => {
           if (!toggleActiveTarget) return;
+          const target = toggleActiveTarget;
+          const opKey = `item-active:${target.id}`;
+          if (inFlightOpsRef.current.has(opKey)) return;
+          inFlightOpsRef.current.add(opKey);
           try {
-            const res = await api.setItemActive(
-              toggleActiveTarget.id,
-              !toggleActiveTarget.isActive
+            await writeService.setItemActive(target.id, !target.isActive);
+            setDb((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    items: prev.items.map((it) =>
+                      it.id === target.id ? { ...it, isActive: !target.isActive } : it
+                    ),
+                  }
+                : prev
             );
-            applyServerDb(res.db);
             pushToast(
               'info',
-              toggleActiveTarget.isActive
-                ? `${toggleActiveTarget.sku} dinonaktifkan.`
-                : `${toggleActiveTarget.sku} diaktifkan kembali.`
+              target.isActive
+                ? `${target.sku} dinonaktifkan.`
+                : `${target.sku} diaktifkan kembali.`
             );
+            void refreshAfterWrite();
           } catch (err) {
-            handleApiError(err);
+            handleWriteError(err);
+          } finally {
+            inFlightOpsRef.current.delete(opKey);
           }
         }}
         title={
@@ -1659,8 +2219,11 @@ function StokCekApp() {
         items={db.items}
         batches={db.batches}
         locations={db.locations}
-        transactions={db.transactions}
+        transactions={txRows}
         purchaseRequests={db.purchaseRequests}
+        stockCardSummaryOverride={
+          printDoc?.kind === 'stock-card' ? stockCardSummary : null
+        }
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

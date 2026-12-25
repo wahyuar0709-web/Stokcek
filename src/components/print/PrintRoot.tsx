@@ -1,6 +1,6 @@
 import React from 'react';
 import { formatDateID, formatDateTimeID } from '../../domain/dates';
-import { calculateStockCard, sortPositionsFEFO } from '../../domain/fefo';
+import { calculateStockCard, sortPositionsFEFO, type StockCardSummary } from '../../domain/fefo';
 import { formatCurrencyIDR, formatQty } from '../../domain/qty';
 import type {
   InventoryItem,
@@ -22,6 +22,7 @@ interface PrintRootProps {
   batches: StockBatch[];
   transactions: InventoryTransaction[];
   purchaseRequests: PurchaseRequest[];
+  stockCardSummaryOverride?: StockCardSummary | null;
 }
 
 export const PrintRoot: React.FC<PrintRootProps> = ({
@@ -32,6 +33,7 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
   batches,
   transactions,
   purchaseRequests,
+  stockCardSummaryOverride,
 }) => {
   if (!doc) return <div id="print-root" />;
 
@@ -40,7 +42,9 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
   if (doc.kind === 'stock-card') {
     const item = items.find((i) => i.id === doc.itemId);
     if (!item) return <div id="print-root" />;
-    const summary = calculateStockCard(transactions, item.id, doc.startDate, doc.endDate);
+    const summary =
+      stockCardSummaryOverride ??
+      calculateStockCard(transactions, item.id, doc.startDate, doc.endDate);
     const activeBatches = sortPositionsFEFO(
       batches.filter((b) => b.itemId === item.id && b.status !== 'depleted' && b.quantity > 0)
     );

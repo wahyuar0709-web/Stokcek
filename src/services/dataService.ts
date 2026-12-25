@@ -1,0 +1,478 @@
+import type { StockCardSummary } from '../domain/fefo';
+import { roundQty } from '../domain/qty';
+import type {
+  AuthUser,
+  InventoryTransaction,
+  TransactionType,
+  WarehouseDatabase,
+} from '../types/inventory';
+import {
+  mapBatch,
+  mapDashboardSummary,
+  mapItem,
+  mapLocation,
+  mapMedia,
+  mapPurchaseRequest,
+  mapSettings,
+  mapStockCounts,
+  mapTransaction,
+  type BatchRow,
+  type DashboardSummary,
+  type ItemPriceRow,
+  type ItemRow,
+  type LocationRow,
+  type MediaRow,
+  type PrPriceRow,
+  type PurchaseRequestRow,
+  type RpcDashboardSummaryRow,
+  type RpcStockCardRow,
+  type SettingsRow,
+  type StockCountEntryRow,
+  type StockCountRow,
+  type TransactionRow,
+} from './mappers';
+import { getSupabaseClient } from './supabase';
+
+export const TRANSACTIONS_PAGE_SIZE = 50;
+const CHUNK_SIZE = 500; // Always below Supabase's 1,000-row default cap
+
+export interface TransactionsPageParams {
+  page: number; // 1-indexed
+  pageSize?: number;
+  typeFilter?: 'all' | TransactionType;
+  search?: string;
+}
+
+export interface TransactionsPageResult {
+  rows: InventoryTransaction[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface InitialWarehouseDataResult {
+  db: WarehouseDatabase;
+  txTotalCount: number;
+  dashboardSummary: DashboardSummary | null;
+  readRpcMissing: boolean;
+}
+
+function isRpcMissingError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === 'PGRST202' || err.code === '42883') return true;
+  const msg = (err.message || '').toLowerCase();
+  return msg.includes('could not find the function') || msg.includes('does not exist');
+}
+
+function toFriendlyDbError(err: { code?: string; message?: string }, fallback: string): Error {
+  const msg = (err.message || '').toLowerCase();
+  if (err.code === '42501' || msg.includes('akses ditolak')) {
+    return new Error('Akses ditolak. Pastikan akun Anda aktif.');
+  }
+  if (msg.includes('failed to fetch') || msg.includes('network')) {
+    return new Error('Tidak dapat terhubung ke server Supabase. Periksa koneksi internet Anda.');
+  }
+  return new Error(err.message || fallback);
+}
+
+// Strip PostgREST filter syntax characters before passing user search text into .or()
+function sanitizeSearchTerm(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[,()*%"'\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .slice(0, 80);
+}
+
+async function fetchAllPaged<T>(
+  fetchChunk: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { code?: string; message?: string } | null }>,
+  fallbackError: string,
+  maxRows = 20_000
+): Promise<T[]> {
+  const all: T[] = [];
+  let from = 0;
+
+  while (from < maxRows) {
+    const to = from + CHUNK_SIZE - 1;
+    const { data, error } = await fetchChunk(from, to);
+    if (error) {
+      throw toFriendlyDbError(error, fallbackError);
+    }
+    const batch = data ?? [];
+    all.push(...batch);
+    if (batch.length < CHUNK_SIZE) break;
+    from += CHUNK_SIZE;
+  }
+
+  return all;
+}
+
+async function attachReceiptMediaIds(
+  txs: TransactionRow[]
+): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  if (txs.length === 0) return map;
+
+  const supabase = getSupabaseClient();
+  const ids = txs.map((t) => t.id);
+  const { data, error } = await supabase
+    .from('media')
+    .select('id, entity_id')
+    .eq('entity_type', 'receipt')
+    .in('entity_id', ids);
+
+  if (error || !data) return map;
+
+  for (const row of data as Array<{ id: string; entity_id: string }>) {
+    const list = map.get(row.entity_id);
+    if (list) list.push(row.id);
+    else map.set(row.entity_id, [row.id]);
+  }
+  return map;
+}
+
+function orderSameTimestampRows(
+  rows: InventoryTransaction[],
+  openingBalance: number
+): InventoryTransaction[] {
+  if (rows.length <= 1) return rows;
+
+  const result: InventoryTransaction[] = [];
+  let prevBalance: number | null = roundQty(openingBalance);
+  let i = 0;
+
+  while (i < rows.length) {
+    let j = i + 1;
+    while (j < rows.length && rows[j].createdAt === rows[i].createdAt) {
+      j++;
+    }
+    const group = rows.slice(i, j);
+    if (group.length === 1) {
+      result.push(group[0]);
+      prevBalance = roundQty(group[0].balanceAfter);
+    } else {
+      const remaining = [...group].sort((a, b) => a.id.localeCompare(b.id));
+      let expectedBefore: number | null = prevBalance;
+      while (remaining.length > 0) {
+        let nextIdx = -1;
+        if (expectedBefore !== null) {
+          nextIdx = remaining.findIndex(
+            (tx) => roundQty(tx.balanceBefore) === expectedBefore && roundQty(tx.signedDelta) === 0
+          );
+          if (nextIdx === -1) {
+            nextIdx = remaining.findIndex((tx) => roundQty(tx.balanceBefore) === expectedBefore);
+          }
+        }
+        if (nextIdx === -1) nextIdx = 0;
+        const [next] = remaining.splice(nextIdx, 1);
+        result.push(next);
+        expectedBefore = roundQty(next.balanceAfter);
+      }
+      prevBalance = expectedBefore;
+    }
+    i = j;
+  }
+
+  return result;
+}
+
+export async function fetchTransactionsPage(
+  params: TransactionsPageParams
+): Promise<TransactionsPageResult> {
+  const supabase = getSupabaseClient();
+  const pageSize = Math.min(Math.max(1, params.pageSize ?? TRANSACTIONS_PAGE_SIZE), 100);
+  const page = Math.max(1, params.page);
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
+  let query = supabase
+    .from('transactions')
+    .select('*', { count: 'exact' })
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false });
+
+  if (params.typeFilter && params.typeFilter !== 'all') {
+    query = query.eq('type', params.typeFilter);
+  }
+
+  const safeSearch = sanitizeSearchTerm(params.search ?? '');
+  if (safeSearch) {
+    const pattern = `*${safeSearch}*`;
+    query = query.or(
+      [
+        `id.ilike.${pattern}`,
+        `sku.ilike.${pattern}`,
+        `item_name.ilike.${pattern}`,
+        `lot_number.ilike.${pattern}`,
+        `reference_doc.ilike.${pattern}`,
+        `counterparty.ilike.${pattern}`,
+        `actor_name.ilike.${pattern}`,
+        `from_location.ilike.${pattern}`,
+        `to_location.ilike.${pattern}`,
+        `reason.ilike.${pattern}`,
+      ].join(',')
+    );
+  }
+
+  const { data, count, error } = await query.range(from, to);
+  if (error) {
+    throw toFriendlyDbError(error, 'Gagal memuat riwayat transaksi.');
+  }
+
+  const txRows = (data ?? []) as TransactionRow[];
+  const attachmentMap = await attachReceiptMediaIds(txRows);
+
+  return {
+    rows: txRows.map((row) => mapTransaction(row, attachmentMap)),
+    totalCount: count ?? txRows.length,
+    page,
+    pageSize,
+  };
+}
+
+export async function fetchDashboardSummary(
+  warnDays: number,
+  cautionDays: number
+): Promise<{ summary: DashboardSummary | null; rpcMissing: boolean }> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('rpc_dashboard_summary', {
+    p_warn_days: warnDays,
+    p_caution_days: cautionDays,
+  });
+
+  if (error) {
+    if (isRpcMissingError(error)) {
+      return { summary: null, rpcMissing: true };
+    }
+    throw toFriendlyDbError(error, 'Gagal memuat ringkasan dasbor.');
+  }
+
+  if (!data) {
+    return { summary: null, rpcMissing: false };
+  }
+
+  return {
+    summary: mapDashboardSummary(data as RpcDashboardSummaryRow),
+    rpcMissing: false,
+  };
+}
+
+export async function fetchStockCard(
+  itemId: string,
+  startDate: string,
+  endDate: string
+): Promise<{ summary: StockCardSummary | null; rpcMissing: boolean }> {
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('rpc_stock_card', {
+    p_item_id: itemId,
+    p_start_date: startDate,
+    p_end_date: endDate,
+  });
+
+  if (error) {
+    if (isRpcMissingError(error)) {
+      return { summary: null, rpcMissing: true };
+    }
+    throw toFriendlyDbError(error, 'Gagal memuat kartu stok.');
+  }
+
+  if (!data) {
+    return { summary: null, rpcMissing: false };
+  }
+
+  const raw = data as RpcStockCardRow;
+  const openingBalance = roundQty(Number(raw.opening_balance ?? 0));
+  const rawRows = (raw.rows ?? []) as TransactionRow[];
+  const attachmentMap = await attachReceiptMediaIds(rawRows);
+  const orderedRows = orderSameTimestampRows(
+    rawRows.map((r) => mapTransaction(r, attachmentMap)),
+    openingBalance
+  );
+  const closingBalance =
+    orderedRows.length > 0
+      ? orderedRows[orderedRows.length - 1].balanceAfter
+      : roundQty(Number(raw.closing_balance ?? openingBalance));
+
+  return {
+    summary: {
+      openingBalance,
+      rows: orderedRows,
+      totalIn: roundQty(Number(raw.total_in ?? 0)),
+      totalOut: roundQty(Number(raw.total_out ?? 0)),
+      totalAdjustNet: roundQty(Number(raw.total_adjust_net ?? 0)),
+      closingBalance: roundQty(closingBalance),
+    },
+    rpcMissing: false,
+  };
+}
+
+export async function fetchInitialWarehouseData(
+  user: AuthUser
+): Promise<InitialWarehouseDataResult> {
+  const supabase = getSupabaseClient();
+  const isAdmin = user.role === 'admin';
+
+  // Fetch settings & master data in bounded chunks respecting Supabase 1,000-row cap
+  const [
+    settingsRes,
+    locationRows,
+    itemRows,
+    batchRows,
+    prRows,
+    sessionRows,
+    entryRows,
+    itemMediaRows,
+    txPage,
+    itemPriceRows,
+    prPriceRows,
+  ] = await Promise.all([
+    supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
+    fetchAllPaged<LocationRow>(
+      (from, to) =>
+        supabase
+          .from('locations')
+          .select('*')
+          .order('code', { ascending: true })
+          .range(from, to),
+      'Gagal memuat daftar lokasi rak.'
+    ),
+    fetchAllPaged<ItemRow>(
+      (from, to) =>
+        supabase
+          .from('items')
+          .select('*')
+          .order('sku', { ascending: true })
+          .range(from, to),
+      'Gagal memuat master barang.'
+    ),
+    fetchAllPaged<BatchRow>(
+      (from, to) =>
+        supabase
+          .from('batches')
+          .select('*')
+          .neq('status', 'depleted')
+          .gt('quantity', 0)
+          .order('id', { ascending: true })
+          .range(from, to),
+      'Gagal memuat posisi batch stok.'
+    ),
+    fetchAllPaged<PurchaseRequestRow>(
+      (from, to) =>
+        supabase
+          .from('purchase_requests')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+      'Gagal memuat daftar Purchase Request.'
+    ),
+    fetchAllPaged<StockCountRow>(
+      (from, to) =>
+        supabase
+          .from('stock_counts')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(from, to),
+      'Gagal memuat sesi stock opname.'
+    ),
+    fetchAllPaged<StockCountEntryRow>(
+      (from, to) =>
+        supabase
+          .from('stock_count_entries')
+          .select('*')
+          .order('id', { ascending: true })
+          .range(from, to),
+      'Gagal memuat rincian stock opname.'
+    ),
+    fetchAllPaged<MediaRow>(
+      (from, to) =>
+        supabase
+          .from('media')
+          .select('id, entity_type, entity_id, storage_path, mime_type, size_bytes, uploaded_by_name, created_at')
+          .eq('entity_type', 'item')
+          .order('created_at', { ascending: false })
+          .range(from, to),
+      'Gagal memuat metadata foto barang.'
+    ),
+    fetchTransactionsPage({ page: 1, pageSize: TRANSACTIONS_PAGE_SIZE }),
+    isAdmin
+      ? fetchAllPaged<ItemPriceRow>(
+          (from, to) =>
+            supabase
+              .from('item_prices')
+              .select('item_id, unit_cost')
+              .order('item_id', { ascending: true })
+              .range(from, to),
+          'Gagal memuat harga barang.'
+        )
+      : Promise.resolve([] as ItemPriceRow[]),
+    isAdmin
+      ? fetchAllPaged<PrPriceRow>(
+          (from, to) =>
+            supabase
+              .from('pr_prices')
+              .select('pr_id, estimated_cost')
+              .order('pr_id', { ascending: true })
+              .range(from, to),
+          'Gagal memuat estimasi biaya PR.'
+        )
+      : Promise.resolve([] as PrPriceRow[]),
+  ]);
+
+  if (settingsRes.error) {
+    throw toFriendlyDbError(settingsRes.error, 'Gagal memuat pengaturan gudang.');
+  }
+
+  const settings = mapSettings((settingsRes.data ?? null) as SettingsRow | null, user);
+
+  const itemPriceMap = new Map<string, number>();
+  for (const p of itemPriceRows) {
+    const num = Number(p.unit_cost ?? 0);
+    itemPriceMap.set(p.item_id, Number.isFinite(num) ? Math.round(num * 100) / 100 : 0);
+  }
+
+  const prPriceMap = new Map<string, number>();
+  for (const p of prPriceRows) {
+    const num = Number(p.estimated_cost ?? 0);
+    prPriceMap.set(p.pr_id, Number.isFinite(num) ? Math.round(num * 100) / 100 : 0);
+  }
+
+  const db: WarehouseDatabase = {
+    schemaVersion: 1,
+    settings,
+    locations: locationRows.map(mapLocation),
+    items: itemRows.map((row) => mapItem(row, isAdmin ? itemPriceMap : undefined)),
+    batches: batchRows.map(mapBatch),
+    transactions: txPage.rows,
+    stockCounts: mapStockCounts(sessionRows, entryRows),
+    purchaseRequests: prRows.map((row) => mapPurchaseRequest(row, isAdmin ? prPriceMap : undefined)),
+    media: itemMediaRows.map(mapMedia),
+  };
+
+  let dashboardSummary: DashboardSummary | null = null;
+  let readRpcMissing = false;
+  try {
+    const dash = await fetchDashboardSummary(settings.expiryWarnDays, settings.expiryCautionDays);
+    dashboardSummary = dash.summary;
+    readRpcMissing = dash.rpcMissing;
+  } catch {
+    // Non-fatal fallback: DashboardView computes from loaded state if RPC temporarily fails
+    dashboardSummary = null;
+  }
+
+  return {
+    db,
+    txTotalCount: txPage.totalCount,
+    dashboardSummary,
+    readRpcMissing,
+  };
+}
+
+export const dataService = {
+  TRANSACTIONS_PAGE_SIZE,
+  fetchInitialWarehouseData,
+  fetchTransactionsPage,
+  fetchDashboardSummary,
+  fetchStockCard,
+};

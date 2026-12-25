@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Edit3,
+  Loader2,
   MapPin,
   Plus,
   RefreshCw,
@@ -69,6 +70,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [locError, setLocError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [deleteLocTarget, setDeleteLocTarget] = useState<string | null>(null);
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [savingLoc, setSavingLoc] = useState(false);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [importingBackup, setImportingBackup] = useState(false);
+  const [pendingImportRaw, setPendingImportRaw] = useState<string | null>(null);
+  const [pendingImportName, setPendingImportName] = useState('');
+  const savingSettingsRef = useRef(false);
+  const savingLocRef = useRef(false);
+  const exportingRef = useRef(false);
+  const importingRef = useRef(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -104,20 +115,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSaveLocation = async (e: React.FormEvent) => {
     e.preventDefault();
-    const err = await onSaveLocation({
-      code: locCode,
-      originalCode: editingLocCode ?? undefined,
-      zone: locZone,
-      rack: locRack,
-      bin: locBin,
-      description: locDesc,
-      isActive: true,
-    });
-    if (err) {
-      setLocError(err);
-      return;
+    if (savingLocRef.current) return;
+    savingLocRef.current = true;
+    setSavingLoc(true);
+    setLocError(null);
+    try {
+      const err = await onSaveLocation({
+        code: locCode,
+        originalCode: editingLocCode ?? undefined,
+        zone: locZone,
+        rack: locRack,
+        bin: locBin,
+        description: locDesc,
+        isActive: true,
+      });
+      if (err) {
+        setLocError(err);
+        return;
+      }
+      resetLocForm();
+    } finally {
+      savingLocRef.current = false;
+      setSavingLoc(false);
     }
-    resetLocForm();
+  };
+
+  const handleSaveSettings = async () => {
+    if (savingSettingsRef.current) return;
+    savingSettingsRef.current = true;
+    setSavingSettings(true);
+    try {
+      await onUpdateSettings({
+        companyName,
+        activeDepartment: department,
+        expiryWarnDays: Number(warnDays) || 30,
+        expiryCautionDays: Number(cautionDays) || 60,
+      });
+    } finally {
+      savingSettingsRef.current = false;
+      setSavingSettings(false);
+    }
   };
 
   return (
@@ -222,17 +259,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {isAdmin && (
           <button
             type="button"
-            onClick={() =>
-              void onUpdateSettings({
-                companyName,
-                activeDepartment: department,
-                expiryWarnDays: Number(warnDays) || 30,
-                expiryCautionDays: Number(cautionDays) || 60,
-              })
-            }
-            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+            disabled={savingSettings}
+            onClick={() => void handleSaveSettings()}
+            className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            Perbarui Profil &amp; Ambang
+            {savingSettings && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
+            {savingSettings ? 'Menyimpan...' : 'Perbarui Profil & Ambang'}
           </button>
         )}
       </section>
@@ -350,9 +382,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               />
               <button
                 type="submit"
-                className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] whitespace-nowrap"
+                disabled={savingLoc}
+                className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                {editingLocCode ? (
+                {savingLoc ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+                    Menyimpan...
+                  </>
+                ) : editingLocCode ? (
                   <>
                     <Edit3 className="h-4 w-4" strokeWidth={2} />
                     Simpan Perubahan
@@ -375,30 +413,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div>
             <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
               {allowDemoReset
-                ? 'Backup Database Server (JSON) & Reset Contoh'
-                : 'Backup Database Server (JSON)'}
+                ? 'Backup Database Supabase (JSON) & Reset Contoh'
+                : 'Backup Database Supabase (JSON)'}
             </h2>
             <p className="text-xs text-[var(--color-text-secondary)]">
-              Khusus Admin (memuat seluruh data harga satuan). Untuk backup foto fisik, ikuti panduan <code>DEPLOYMENT.md</code>.
+              Khusus Admin (memuat seluruh halaman data termasuk harga satuan). File foto di Supabase Storage tidak termasuk dalam JSON ini — lihat panduan <code>DEPLOYMENT.md</code>.
             </p>
           </div>
 
           <div className="flex flex-wrap gap-2.5">
             <button
               type="button"
-              onClick={() => void onExportJSON()}
-              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium hover:bg-[var(--color-bg-subtle)]"
+              disabled={exportingBackup || importingBackup}
+              onClick={() => {
+                if (exportingRef.current) return;
+                exportingRef.current = true;
+                setExportingBackup(true);
+                void Promise.resolve(onExportJSON()).finally(() => {
+                  exportingRef.current = false;
+                  setExportingBackup(false);
+                });
+              }}
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-60"
             >
-              <Download className="h-4 w-4" strokeWidth={1.75} />
-              Ekspor Backup JSON
+              {exportingBackup ? (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+              ) : (
+                <Download className="h-4 w-4" strokeWidth={1.75} />
+              )}
+              {exportingBackup ? 'Mengekspor...' : 'Ekspor Backup JSON'}
             </button>
             <button
               type="button"
+              disabled={exportingBackup || importingBackup}
               onClick={() => fileInputRef.current?.click()}
-              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium hover:bg-[var(--color-bg-subtle)]"
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-60"
             >
-              <Upload className="h-4 w-4" strokeWidth={1.75} />
-              Impor Backup JSON
+              {importingBackup ? (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+              ) : (
+                <Upload className="h-4 w-4" strokeWidth={1.75} />
+              )}
+              {importingBackup ? 'Mengimpor...' : 'Impor Backup JSON'}
             </button>
             <input
               ref={fileInputRef}
@@ -407,13 +463,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
+                e.target.value = '';
                 if (!file) return;
                 const reader = new FileReader();
                 reader.onload = () => {
-                  void onImportJSON(String(reader.result ?? ''));
+                  setPendingImportName(file.name);
+                  setPendingImportRaw(String(reader.result ?? ''));
                 };
                 reader.readAsText(file);
-                e.target.value = '';
               }}
             />
             {allowDemoReset && (
@@ -430,6 +487,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
       )}
 
+      <ConfirmModal
+        open={Boolean(pendingImportRaw)}
+        onClose={() => {
+          setPendingImportRaw(null);
+          setPendingImportName('');
+        }}
+        onConfirm={async () => {
+          if (!pendingImportRaw || importingRef.current) return;
+          importingRef.current = true;
+          setImportingBackup(true);
+          try {
+            await onImportJSON(pendingImportRaw);
+          } finally {
+            importingRef.current = false;
+            setImportingBackup(false);
+          }
+        }}
+        title="Pulihkan Data dari Backup JSON?"
+        description={`File "${pendingImportName}" akan mengganti seluruh data lokasi, barang, batch, transaksi, PR, dan opname di database dalam satu transaksi atomik. Pastikan Anda sudah mengekspor backup terbaru sebelum melanjutkan.`}
+        confirmLabel="Ya, Pulihkan Backup"
+        danger
+      />
+
       {allowDemoReset && (
         <ConfirmModal
           open={confirmReset}
@@ -445,8 +525,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <ConfirmModal
         open={Boolean(deleteLocTarget)}
         onClose={() => setDeleteLocTarget(null)}
-        onConfirm={() => {
-          if (deleteLocTarget) void onDeleteLocation(deleteLocTarget);
+        onConfirm={async () => {
+          if (deleteLocTarget) await onDeleteLocation(deleteLocTarget);
         }}
         title={`Hapus Lokasi ${deleteLocTarget ?? ''}?`}
         description="Lokasi rak/bin akan dihapus permanen dari master lokasi. Penghapusan otomatis ditolak jika masih ada stok aktif di lokasi tersebut."

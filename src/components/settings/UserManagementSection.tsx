@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { KeyRound, Shield, UserCheck, UserPlus, UserX } from 'lucide-react';
-import { api } from '../../services/api';
+import { authService } from '../../services/authService';
 import type { AuthUser, UserRole } from '../../types/inventory';
 import { ROLE_LABELS } from '../../types/inventory';
 import { Modal } from '../ui/Modal';
@@ -42,8 +42,8 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await api.listUsers();
-      setUsers(res.users);
+      const list = await authService.listUsers();
+      setUsers(list);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memuat daftar pengguna.';
       setLoadError(msg);
@@ -62,19 +62,19 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
     e.preventDefault();
     setFormErr(null);
     try {
-      const res = await api.createUser({
+      const created = await authService.createUser({
         username: newUsername,
         displayName: newName,
         role: newRole,
         password: newPass,
       });
-      setUsers((prev) => [...prev, res.user]);
+      setUsers((prev) => [...prev, created]);
       setCreateOpen(false);
       setNewUsername('');
       setNewName('');
       setNewRole('viewer');
       setNewPass('');
-      onNotify('success', `Akun ${res.user.username} (${ROLE_LABELS[res.user.role]}) berhasil dibuat.`);
+      onNotify('success', `Akun ${created.username} (${ROLE_LABELS[created.role]}) berhasil dibuat.`);
     } catch (err) {
       setFormErr(err instanceof Error ? err.message : 'Gagal membuat akun.');
     }
@@ -82,13 +82,13 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
 
   const handleToggleActive = async (target: AuthUser) => {
     try {
-      const res = await api.updateUser(target.id, { isActive: !target.isActive });
-      setUsers((prev) => prev.map((u) => (u.id === target.id ? res.user : u)));
+      const updated = await authService.updateUser(target.id, { isActive: !target.isActive });
+      setUsers((prev) => prev.map((u) => (u.id === target.id ? updated : u)));
       onNotify(
         'info',
-        res.user.isActive
-          ? `Akun ${res.user.username} diaktifkan kembali.`
-          : `Akun ${res.user.username} dinonaktifkan & sesinya diputus.`
+        updated.isActive
+          ? `Akun ${updated.username} diaktifkan kembali.`
+          : `Akun ${updated.username} dinonaktifkan & sesinya diputus.`
       );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal mengubah status akun.');
@@ -97,9 +97,9 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
 
   const handleChangeRole = async (target: AuthUser, role: UserRole) => {
     try {
-      const res = await api.updateUser(target.id, { role });
-      setUsers((prev) => prev.map((u) => (u.id === target.id ? res.user : u)));
-      onNotify('success', `Peran ${res.user.username} diubah menjadi ${ROLE_LABELS[role]}.`);
+      const updated = await authService.updateUser(target.id, { role });
+      setUsers((prev) => prev.map((u) => (u.id === target.id ? updated : u)));
+      onNotify('success', `Peran ${updated.username} diubah menjadi ${ROLE_LABELS[role]}.`);
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'Gagal mengubah peran.');
     }
@@ -110,7 +110,7 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
     if (!resetTarget) return;
     setFormErr(null);
     try {
-      await api.resetUserPassword(resetTarget.id, resetPass);
+      await authService.resetUserPassword(resetTarget.id, resetPass);
       onNotify('success', `Password untuk ${resetTarget.username} berhasil direset.`);
       setResetTarget(null);
       setResetPass('');
@@ -127,7 +127,7 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
     }
     setOwnBusy(true);
     try {
-      await api.changePassword({ currentPassword: currPass, newPassword: ownNewPass });
+      await authService.changeOwnPassword(currPass, ownNewPass);
       setCurrPass('');
       setOwnNewPass('');
       setOwnConfirmPass('');

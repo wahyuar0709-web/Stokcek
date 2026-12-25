@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
+  ChevronLeft,
+  ChevronRight,
   Download,
   History,
   Paperclip,
@@ -18,11 +20,23 @@ import { Modal } from '../components/ui/Modal';
 import { TxTypeText } from '../components/ui/StatusIndicators';
 import type { TxModalMode } from '../components/modals/TransactionModal';
 
+export interface TransactionsServerPagination {
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  loading: boolean;
+  typeFilter: 'all' | TransactionType;
+  search: string;
+  onPageChange: (nextPage: number) => void;
+  onFilterChange: (nextType: 'all' | TransactionType, nextSearch: string) => void;
+}
+
 interface TransactionsViewProps {
   transactions: InventoryTransaction[];
   canEdit: boolean;
   onOpenTx: (mode: TxModalMode) => void;
   onSelectItem: (itemId: string) => void;
+  serverPagination?: TransactionsServerPagination;
 }
 
 export const TransactionsView: React.FC<TransactionsViewProps> = ({
@@ -30,15 +44,43 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   canEdit,
   onOpenTx,
   onSelectItem,
+  serverPagination,
 }) => {
-  const [typeFilter, setTypeFilter] = useState<'all' | TransactionType>('all');
-  const [query, setQuery] = useState('');
+  const [localTypeFilter, setLocalTypeFilter] = useState<'all' | TransactionType>('all');
+  const [localQuery, setLocalQuery] = useState('');
+  const [serverDraftQuery, setServerDraftQuery] = useState(serverPagination?.search ?? '');
   const [previewTx, setPreviewTx] = useState<InventoryTransaction | null>(null);
 
+  const typeFilter = serverPagination ? serverPagination.typeFilter : localTypeFilter;
+  const query = serverPagination ? serverDraftQuery : localQuery;
+  const hasServerPagination = Boolean(serverPagination);
+  const serverSearch = serverPagination?.search ?? '';
+  const serverTypeFilter = serverPagination?.typeFilter ?? 'all';
+  const serverOnFilterChange = serverPagination?.onFilterChange;
+
+  // Keep draft search synced if parent resets it externally
+  useEffect(() => {
+    if (hasServerPagination) {
+      setServerDraftQuery(serverSearch);
+    }
+  }, [hasServerPagination, serverSearch]);
+
+  // Debounce server search calls by 250ms
+  useEffect(() => {
+    if (!hasServerPagination || !serverOnFilterChange) return;
+    const trimmed = serverDraftQuery.trim();
+    if (trimmed === serverSearch.trim()) return;
+    const timer = window.setTimeout(() => {
+      serverOnFilterChange(serverTypeFilter, trimmed);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [hasServerPagination, serverDraftQuery, serverSearch, serverTypeFilter, serverOnFilterChange]);
+
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    if (serverPagination) return transactions;
+    const q = localQuery.trim().toLowerCase();
     return transactions.filter((tx) => {
-      if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
+      if (localTypeFilter !== 'all' && tx.type !== localTypeFilter) return false;
       if (q) {
         const hay = [
           tx.id,
@@ -58,7 +100,11 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
       }
       return true;
     });
-  }, [transactions, typeFilter, query]);
+  }, [serverPagination, transactions, localTypeFilter, localQuery]);
+
+  const totalPages = serverPagination
+    ? Math.max(1, Math.ceil(serverPagination.totalCount / Math.max(1, serverPagination.pageSize)))
+    : 1;
 
   const handleExportCSV = () => {
     const headers = [
@@ -176,7 +222,11 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           <input
             type="search"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (serverPagination) setServerDraftQuery(next);
+              else setLocalQuery(next);
+            }}
             placeholder="Cari ID transaksi, SKU, lot, dokumen PO/WO, petugas..."
             aria-label="Cari riwayat transaksi"
             className="min-h-[44px] sm:min-h-[38px] w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] pl-9 pr-3 text-base sm:text-sm"
@@ -185,7 +235,14 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
         <select
           aria-label="Filter jenis transaksi"
           value={typeFilter}
-          onChange={(e) => setTypeFilter(e.target.value as 'all' | TransactionType)}
+          onChange={(e) => {
+            const next = e.target.value as 'all' | TransactionType;
+            if (serverPagination) {
+              serverPagination.onFilterChange(next, serverDraftQuery.trim());
+            } else {
+              setLocalTypeFilter(next);
+            }
+          }}
           className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm"
         >
           <option value="all">Semua Jenis</option>
@@ -197,7 +254,24 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
         </select>
       </div>
 
-      {filtered.length === 0 ? (
+      {serverPagination && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-text-secondary)]">
+          <span>
+            {serverPagination.loading
+              ? 'Memuat halaman transaksi...'
+              : `Menampilkan ${filtered.length} dari ${serverPagination.totalCount} transaksi (${serverPagination.pageSize} per halaman).`}
+          </span>
+          <span className="font-mono tabular-nums">
+            Halaman {serverPagination.page} / {totalPages}
+          </span>
+        </div>
+      )}
+
+      {serverPagination?.loading && filtered.length === 0 ? (
+        <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-8 text-center text-sm text-[var(--color-text-secondary)]">
+          Memuat riwayat transaksi dari Supabase...
+        </div>
+      ) : filtered.length === 0 ? (
         <EmptyState
           icon={History}
           title="Belum ada transaksi yang sesuai"
@@ -369,6 +443,36 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               </table>
             </div>
           </div>
+
+          {serverPagination && totalPages > 1 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 py-3">
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                Halaman <strong className="font-mono text-[var(--color-text-primary)]">{serverPagination.page}</strong> dari{' '}
+                <strong className="font-mono text-[var(--color-text-primary)]">{totalPages}</strong> ·{' '}
+                <span className="font-mono tabular-nums">{serverPagination.totalCount}</span> transaksi
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={serverPagination.loading || serverPagination.page <= 1}
+                  onClick={() => serverPagination.onPageChange(serverPagination.page - 1)}
+                  className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-4 w-4" strokeWidth={2} />
+                  Sebelumnya
+                </button>
+                <button
+                  type="button"
+                  disabled={serverPagination.loading || serverPagination.page >= totalPages}
+                  onClick={() => serverPagination.onPageChange(serverPagination.page + 1)}
+                  className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
+                >
+                  Berikutnya
+                  <ChevronRight className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </div>
+            </div>
+          )}
         </>
       )}
 

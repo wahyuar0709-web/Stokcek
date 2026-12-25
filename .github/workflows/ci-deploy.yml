@@ -1,4 +1,4 @@
-name: CI & Deploy VPS
+name: CI
 
 on:
   push:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   ci:
-    name: Lint, Build & Smoke Check
+    name: Lint & Build
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -38,128 +38,6 @@ jobs:
       - name: Type check (lint)
         run: npm run lint
 
-      - name: Build frontend & server
+      - name: Build frontend (dist/)
         run: npm run build
 
-      - name: Smoke test server startup
-        env:
-          NODE_ENV: production
-          PORT: '3999'
-        run: |
-          TMP_DIR="$(mktemp -d)"
-          export DB_PATH="$TMP_DIR/stokcek.sqlite"
-          export UPLOAD_DIR="$TMP_DIR/uploads"
-          node dist-server/server.mjs >"$TMP_DIR/server.log" 2>&1 &
-          SERVER_PID=$!
-          trap 'kill "$SERVER_PID" 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT
-
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:3999/api/health >/dev/null 2>&1; then
-              break
-            fi
-            sleep 0.5
-          done
-
-          HEALTH="$(curl -fsS http://127.0.0.1:3999/api/health)"
-          STATUS="$(curl -fsS http://127.0.0.1:3999/api/auth/status)"
-          echo "Health: $HEALTH"
-          echo "Auth status: $STATUS"
-          echo "$STATUS" | grep -q '"allowDemoReset":false'
-
-  deploy:
-    name: Deploy to VPS (SSH)
-    needs: ci
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Check VPS secrets
-        id: check_secrets
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
-        run: |
-          MISSING=""
-          [ -z "$VPS_HOST" ] && MISSING="$MISSING VPS_HOST"
-          [ -z "$VPS_USER" ] && MISSING="$MISSING VPS_USER"
-          [ -z "$VPS_SSH_KEY" ] && MISSING="$MISSING VPS_SSH_KEY"
-          [ -z "$VPS_APP_DIR" ] && MISSING="$MISSING VPS_APP_DIR"
-          if [ -n "$MISSING" ]; then
-            echo "::notice::Deploy dilewati karena GitHub Secrets belum lengkap:$MISSING. Isi Secrets tersebut di Settings → Secrets and variables → Actions untuk mengaktifkan auto-deploy VPS."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Configure SSH & Deploy
-        if: steps.check_secrets.outputs.ready == 'true'
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_PORT: ${{ secrets.VPS_PORT }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-          VPS_APP_DIR: ${{ secrets.VPS_APP_DIR }}
-          APP_PORT: ${{ secrets.APP_PORT }}
-        run: |
-          set -euo pipefail
-          SSH_PORT="${VPS_PORT:-22}"
-          TARGET_PORT="${APP_PORT:-3000}"
-
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-
-          if [ -n "$VPS_KNOWN_HOSTS" ]; then
-            printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          else
-            ssh-keyscan -p "$SSH_PORT" "$VPS_HOST" > ~/.ssh/known_hosts
-          fi
-          chmod 644 ~/.ssh/known_hosts
-          test -s ~/.ssh/known_hosts
-
-          B64_APP_DIR="$(printf '%s' "$VPS_APP_DIR" | base64 -w0)"
-          B64_APP_PORT="$(printf '%s' "$TARGET_PORT" | base64 -w0)"
-
-          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" \
-            -o StrictHostKeyChecking=yes \
-            -o BatchMode=yes \
-            -o ConnectTimeout=20 \
-            "${VPS_USER}@${VPS_HOST}" \
-            "bash -s -- \"$B64_APP_DIR\" \"$B64_APP_PORT\"" <<'REMOTE'
-          set -euo pipefail
-          APP_DIR="$(printf '%s' "$1" | base64 -d)"
-          APP_PORT="$(printf '%s' "$2" | base64 -d)"
-
-          cd "$APP_DIR"
-          test -d .git
-          git fetch origin main
-          git pull --ff-only origin main
-          npm ci
-          npm run build
-
-          if pm2 describe stokcek >/dev/null 2>&1; then
-            pm2 restart stokcek --update-env
-          else
-            pm2 start "npm run start" --name stokcek
-          fi
-          pm2 save
-
-          for i in $(seq 1 20); do
-            if curl -fsS "http://127.0.0.1:${APP_PORT}/api/health" >/dev/null 2>&1; then
-              echo "Deploy sehat: http://127.0.0.1:${APP_PORT}/api/health OK"
-              exit 0
-            fi
-            sleep 0.5
-          done
-          echo "Health check gagal setelah deploy!" >&2
-          exit 1
-          REMOTE
-
-      - name: Cleanup SSH key
-        if: always()
-        run: rm -f ~/.ssh/id_deploy

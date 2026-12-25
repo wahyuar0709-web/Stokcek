@@ -3,8 +3,8 @@
 > **Format Reference:** Spec-Driven Development pattern adapted from **`github/spec-kit`** and **`Fission-AI/OpenSpec`**.
 > **Product:** StokCek — Sistem Inventaris Gudang Industri (Raw Material, Spare Part / MRO, & Tools / Indirect)
 > **Organization:** PT Rayard Deli Indonesia
-> **Stage:** Produksi / Self-Hosted — Express + SQLite + Login Cookie HttpOnly + PWA Offline-First
-> **Version:** 2.0.0
+> **Stage:** Produksi — Supabase (PostgreSQL + RLS + RPC + Auth + Storage Privat) + Cloudflare Pages + PWA Offline-First
+> **Version:** 3.0.0
 > **Last Updated:** 2026-12-25
 
 ---
@@ -26,9 +26,9 @@
 ## 2. Solution Overview
 
 - **High-level summary:**
-  StokCek adalah aplikasi **Progressive Web App (PWA)** berbahasa Indonesia untuk mengelola seluruh kategori barang gudang industri (**Raw Material**, **Spare Part / MRO**, dan **Tools / Indirect**) dalam satu katalog terpadu. Aplikasi berjalan dengan arsitektur **Express + SQLite (`node:sqlite`, WAL, FK aktif) + penyimpanan lampiran lokal (`UPLOAD_DIR`)** dan autentikasi multi-pengguna berbasis **cookie sesi `HttpOnly`** (`Admin` / `Editor` / `Viewer`), lengkap dengan *Service Worker* (`stokcek-static-v5`), antrean offline IndexedDB per pengguna, kompresi gzip JSON, serta Backup/Restore JSON hingga 100 MB (khusus Admin).
+  StokCek adalah aplikasi **Progressive Web App (PWA)** berbahasa Indonesia untuk mengelola seluruh kategori barang gudang industri (**Raw Material**, **Spare Part / MRO**, dan **Tools / Indirect**) dalam satu katalog terpadu. Aplikasi berjalan sebagai SPA statis di **Cloudflare Pages** yang terhubung ke **Supabase (PostgreSQL + RLS + RPC atomik + Auth + Storage privat bucket `media` + Edge Function `admin-users`)**, lengkap dengan *Service Worker* (`stokcek-static-v6`), antrean offline IndexedDB per pengguna, kompresi foto otomatis di browser, serta Ekspor/Impor Backup JSON atomik (khusus Admin).
 - **Core user journey:**
-  1. Buka aplikasi → layar **Setup Admin Pertama** (jika DB baru & tanpa `ADMIN_INITIAL_PASSWORD`) atau **Login** dengan username/password → masuk ke **Ringkasan Gudang** (DB produksi baru mulai kosong kecuali `SEED_DEMO=1`), KPI prioritas, grafik IN/OUT 7 hari, dan daftar batch mendekati kedaluwarsa (**FEFO**).
+  1. Buka aplikasi → **Login** dengan akun Supabase Auth (pendaftaran publik nonaktif; Admin mengelola akun lewat **Pengaturan → Kelola Akun Pengguna**) → masuk ke **Ringkasan Gudang**, KPI prioritas, grafik IN/OUT 7 hari, dan daftar batch mendekati kedaluwarsa (**FEFO**).
   2. Kelola katalog **Master Inventaris** dan posisi stok per kombinasi `(Lot, Lokasi Bin)`.
   3. Catat **Barang Masuk (IN)** (termasuk tautan parsial ke PR), **Barang Keluar (OUT)** (auto-split FEFO lintas batch & blokir otomatis batch kedaluwarsa/karantina), **Transfer Antar-Bin**, dan **Karantina/Lepas**.
   4. Jalankan **Stock Opname / Cycle Count Dinamis** (per zona/kategori/kritikalitas) dengan deteksi konflik stok *live* sebelum posting penyesuaian (`ADJUST`).
@@ -106,28 +106,28 @@
 - **REQ-016:** Modul **Label Rak & Barcode** harus menghasilkan barcode **Code-128B** dalam format **SVG** murni di sisi klien (lengkap dengan *check digit* mod-103 dan *quiet zone* minimal 10× modul) dalam 3 format cetak: *A4 24 stiker*, *A4 12 stiker*, dan *Label Rak Besar 100×50mm*.
   - **Why:** Bekerja offline, hasil vektor tajam untuk printer laser/termal, dan benar-benar terbaca scanner laser/kamera.
   - **Done when:** Seluruh label terpilih dirender tajam dan tercetak rapi per kartu label (`break-inside: avoid`).
-- **REQ-017:** Aplikasi menerapkan autentikasi multi-pengguna (username/password, *rate-limit* login berbasis `TRUST_PROXY`) dengan **cookie sesi `HttpOnly`** yang mengatur hak akses di server, UI, dan *repository*:
-  - `Viewer`: hanya baca, filter, cari, lihat Kartu Stok/FEFO/PR, dan cetak PDF/label.
-  - `Editor`: semua hak `Viewer` + tambah/edit item & lokasi, IN/OUT/Transfer/Karantina, Stock Opname, unggah foto lampiran, dan buat/kelola PR.
-  - `Admin`: semua hak `Editor` + kelola pengguna, ubah profil perusahaan & ambang kedaluwarsa, Ekspor/Impor Backup JSON (parser khusus `100mb` setelah cek Admin), dan Reset Data Contoh (hanya aktif di luar produksi; `403` saat `NODE_ENV=production`).
-  - **Why:** Menjamin kontrol akses dan jejak audit per pengguna secara nyata di sisi server.
-  - **Done when:** Request tanpa login ditolak `401`, peran `Viewer`/`Editor` ditolak `403` pada rute di luar haknya, dan spoofing `X-Forwarded-For` tanpa proxy tepercaya tetap terkena `429`.
+- **REQ-017:** Aplikasi menerapkan autentikasi multi-pengguna **Supabase Auth** (pendaftaran publik nonaktif) dengan penegakan hak akses di database (**RLS** via `public.my_role()`, RPC `security definer`, Edge Function `admin-users`) dan UI:
+  - `Viewer`: hanya baca, filter, cari, lihat Kartu Stok/FEFO/PR, dan cetak PDF/label. Tidak dapat membaca harga (`item_prices`, `pr_prices`).
+  - `Editor`: semua hak `Viewer` + tambah/edit item & lokasi, IN/OUT/Transfer/Karantina, Stock Opname, unggah foto lampiran (Storage privat `media`), dan buat/kelola PR. Tidak dapat membaca harga atau mengakses fitur Admin.
+  - `Admin`: semua hak `Editor` + akses tabel harga, kelola pengguna (`admin-users`), ubah profil perusahaan & ambang kedaluwarsa, serta Ekspor/Impor Backup JSON (`rpc_import_backup`).
+  - **Why:** Menjamin kontrol akses, pemisahan data harga, dan jejak audit per pengguna secara nyata di sisi server/database.
+  - **Done when:** Request tanpa login ditolak RLS, peran `Viewer`/`Editor` tidak dapat menulis di luar haknya atau membaca `item_prices`/`pr_prices`, dan seluruh aksi Admin terverifikasi di sisi server.
 
-### 3.7 Penyimpanan SQLite, Data Besar, Backup JSON & PWA Offline-First
+### 3.7 Penyimpanan Supabase, Data Besar, Backup JSON & PWA Offline-First
 
-- **REQ-018:** Seluruh state disimpan persisten di **SQLite server-side** (`DB_PATH`, mode WAL, foreign key aktif) dengan penulisan mode *diff* (hanya baris berubah; tabel `transactions` bersifat *insert-only* pada transaksi normal; `{ replaceAll: true }` khusus impor/reset/inisialisasi), penyimpanan foto lokal (`UPLOAD_DIR`), kompresi gzip otomatis untuk respons JSON ≥ 1 KB, dan database produksi baru **kosong** kecuali `SEED_DEMO=1`. Endpoint `POST /api/backup/import` memakai parser `100mb` setelah verifikasi Admin sementara parser global tetap `10mb`.
-  - **Why:** Aman untuk histori puluhan ribu transaksi tanpa menulis ulang seluruh ledger, cepat dikirim lewat jaringan gudang, dan bebas error `413` saat restore backup besar.
-  - **Done when:** Ekspor lalu impor ulang 20.000 transaksi menghasilkan status `200`, data identik, respons terkompresi gzip, dan transaksi baru hanya menyisipkan 1 baris pada SQLite tanpa mengubah `rowid` lama.
-- **REQ-019:** Aplikasi memenuhi standar **PWA Offline-First** (`manifest.webmanifest`, `public/sw.js` `stokcek-static-v5` yang ikut men-cache `/assets/*` dari `index.html`, ikon PNG 192/512/maskable/apple-touch-icon, tombol install + panduan iOS Safari, banner status jaringan `aria-live="polite"`), profil offline 7 hari (id/nama/peran tanpa token/password), penanda `logoutPending` agar logout offline tetap memaksa login saat kembali online, serta antrean offline IndexedDB terisolasi per `userId` dengan catatan `[Offline, dibuat <waktu WIB>]` tanpa mengubah `createdAt` transaksi. Respons `502`/`503`/`504` diperlakukan sebagai gangguan jaringan untuk dicoba ulang.
-  - **Why:** Aplikasi tetap dapat dibuka dan dipakai di area gudang tanpa sinyal tanpa membocorkan antrean atau sesi antar pengguna di perangkat bersama.
-  - **Done when:** Manifest dan service worker aktif di build Vite; logout offline memicu login ulang saat online; antrean user A tidak tampil atau terkirim saat user B login.
+- **REQ-018:** Seluruh state disimpan persisten di **Supabase PostgreSQL** (`001_schema.sql`–`004_backup_rpc.sql`) dengan penegakan RLS baca-saja untuk klien, seluruh mutasi melewati fungsi RPC `security definer` (`003_write_rpc.sql`), agregasi ringkasan/kartu stok lewat `002_read_rpc.sql`, dan lampiran foto di bucket privat **`media`** (batas **2 MB/file**, kompresi otomatis di browser, akses unduh privat tanpa URL publik). Ekspor Backup JSON mengambil seluruh halaman per chunk (`CHUNK_SIZE = 500`) dan impor dijalankan secara atomik dalam satu transaksi Postgres via `rpc_import_backup` khusus Admin (`004_backup_rpc.sql`).
+  - **Why:** Aman dari manipulasi langsung klien, skalabel dengan paginasi, bebas kebocoran foto publik, dan mudah dicadangkan di luar paket gratis Supabase.
+  - **Done when:** Ekspor lalu impor ulang backup JSON (termasuk riwayat ribuan transaksi) berhasil atomik oleh Admin, peran selain Admin ditolak, dan foto hanya dapat diakses oleh pengguna aktif terautentikasi.
+- **REQ-019:** Aplikasi memenuhi standar **PWA Offline-First** (`manifest.webmanifest`, `public/sw.js` `stokcek-static-v6` yang men-cache `/assets/*` dari `index.html` dan **melewati seluruh domain/endpoint Supabase**, ikon PNG 192/512/maskable/apple-touch-icon, tombol install + panduan iOS Safari, banner status jaringan `aria-live="polite"`), profil offline 7 hari (id/nama/peran tanpa token/password), penanda `logoutPending` agar logout offline tetap memaksa login saat kembali online, serta antrean offline IndexedDB terisolasi per `userId` dengan catatan `[Offline, dibuat <waktu WIB>]` tanpa mengubah `createdAt` transaksi.
+  - **Why:** Aplikasi tetap dapat dibuka dan dipakai di area gudang tanpa sinyal tanpa membocorkan antrean, data sensitif Supabase, atau sesi antar pengguna di perangkat bersama.
+  - **Done when:** Manifest dan service worker aktif di build Vite; API Supabase tidak pernah masuk cache SW; logout offline memicu login ulang saat online; antrean user A tidak tampil atau terkirim saat user B login.
 
 ---
 
 ## 4. Guardrails & Rules to Keep
 
-- **Arsitektur Berlaku:** Selalu gunakan **Express + SQLite + cookie sesi `HttpOnly`**. Jangan mengembalikan penyimpanan ke `localStorage` tanpa login.
-- **Abstraksi Domain Bersama:** Seluruh aturan stok dan validasi melewati `src/domain/*` dan `src/data/repository.ts` yang dipakai ulang oleh server API.
+- **Arsitektur Berlaku:** Selalu gunakan **Supabase (PostgreSQL + RLS + RPC + Auth + Storage privat) + Cloudflare Pages**. Jangan mengembalikan penyimpanan ke `localStorage` tanpa login atau menaruh `service_role` di klien.
+- **Abstraksi Domain Bersama:** Seluruh aturan stok dan validasi melewati `src/domain/*`, layanan klien `src/services/*`, dan migrasi RPC `supabase/migrations/*`.
 - **Anti-Regresi Desain:** Ikuti token warna, tipografi (`Plus Jakarta Sans` + `JetBrains Mono tabular-nums`), target sentuh 48px mobile, *Zero-Pill static metadata*, dan `@media print` yang ditetapkan di **`DESIGN.md`**.
 - **Minimal Dependencies:** Hindari paket eksternal berat untuk barcode/PDF — gunakan encoder **Code-128B SVG** murni dan `@media print` CSS standar.
 - **Bahasa Konsisten:** Seluruh label UI, pesan validasi, status, dan dokumen cetak menggunakan **Bahasa Indonesia** yang jelas dan lugas.

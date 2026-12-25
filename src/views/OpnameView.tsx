@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
+  Loader2,
   Minus,
   Plus,
   Trash2,
@@ -63,6 +64,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [reasonDrafts, setReasonDrafts] = useState<Record<string, string>>({});
   const [busyAction, setBusyAction] = useState<'post' | 'cancel' | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [busyEntryIds, setBusyEntryIds] = useState<Set<string>>(() => new Set());
+  const busyActionRef = useRef<'post' | 'cancel' | null>(null);
+  const creatingRef = useRef(false);
+  const busyEntryIdsRef = useRef<Set<string>>(new Set());
   const reasonTimersRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
@@ -120,6 +126,8 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
   }, [activeSession, locationMap]);
 
   const handleOpenCreate = () => {
+    creatingRef.current = false;
+    setCreating(false);
     setFormError(null);
     setTitle('');
     setScopeType('zone');
@@ -129,17 +137,43 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await onCreateSession({
-      title,
-      scopeType,
-      scopeValue: scopeType === 'all' ? 'all' : scopeType === 'critical' ? 'critical' : scopeValue,
-    });
-    if (res.error) {
-      setFormError(res.error);
-      return;
+    if (creatingRef.current) return;
+    creatingRef.current = true;
+    setCreating(true);
+    setFormError(null);
+    try {
+      const res = await onCreateSession({
+        title,
+        scopeType,
+        scopeValue: scopeType === 'all' ? 'all' : scopeType === 'critical' ? 'critical' : scopeValue,
+      });
+      if (res.error) {
+        setFormError(res.error);
+        return;
+      }
+      if (res.sessionId) setSelectedId(res.sessionId);
+      setCreateOpen(false);
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
     }
-    if (res.sessionId) setSelectedId(res.sessionId);
-    setCreateOpen(false);
+  };
+
+  const runEntryUpdate = async (
+    sessionId: string,
+    entryId: string,
+    physicalQty: number | null,
+    reason: string
+  ): Promise<string | null> => {
+    if (busyEntryIdsRef.current.has(entryId)) return null;
+    busyEntryIdsRef.current.add(entryId);
+    setBusyEntryIds(new Set(busyEntryIdsRef.current));
+    try {
+      return await onUpdateEntry(sessionId, entryId, physicalQty, reason);
+    } finally {
+      busyEntryIdsRef.current.delete(entryId);
+      setBusyEntryIds(new Set(busyEntryIdsRef.current));
+    }
   };
 
   const countedCount = activeSession
@@ -249,7 +283,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                       aria-label="Batalkan sesi opname"
                       className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] disabled:opacity-45"
                     >
-                      <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                      {busyAction === 'cancel' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+                      ) : (
+                        <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                      )}
                       {busyAction === 'cancel' ? 'Membatalkan...' : 'Batalkan'}
                     </button>
                     <button
@@ -258,7 +296,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                       onClick={() => setConfirmPost(true)}
                       className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40 whitespace-nowrap"
                     >
-                      <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
+                      {busyAction === 'post' ? (
+                        <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
+                      )}
                       {busyAction === 'post' ? 'Memposting...' : 'Posting Penyesuaian'}
                     </button>
                   </div>
@@ -354,6 +396,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                             <>
                               <button
                                 type="button"
+                                disabled={busyEntryIds.has(entry.id)}
                                 aria-label={`Kurangi hitung ${entry.sku}`}
                                 onClick={() => {
                                   const curr = entry.physicalQty ?? compareQty;
@@ -363,14 +406,15 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                     delete copy[entry.id];
                                     return copy;
                                   });
-                                  onUpdateEntry(activeSession.id, entry.id, next, entry.reason);
+                                  void runEntryUpdate(activeSession.id, entry.id, next, entry.reason);
                                 }}
-                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
                               >
                                 <Minus className="h-4 w-4" strokeWidth={2} />
                               </button>
                               <input
                                 type="number"
+                                disabled={busyEntryIds.has(entry.id)}
                                 aria-label={`Hasil hitung fisik ${entry.sku}`}
                                 min="0"
                                 step={entry.allowDecimal ? '0.001' : '1'}
@@ -390,7 +434,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                   if (raw === undefined) return;
                                   const trimmed = raw.trim();
                                   void (async () => {
-                                    const err = await onUpdateEntry(
+                                    const err = await runEntryUpdate(
                                       activeSession.id,
                                       entry.id,
                                       trimmed === '' ? null : Number(trimmed),
@@ -411,10 +455,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                   }
                                 }}
                                 placeholder="Fisik"
-                                className="h-12 sm:h-10 w-24 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-center font-mono text-base sm:text-sm tabular-nums font-semibold"
+                                className="h-12 sm:h-10 w-24 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-center font-mono text-base sm:text-sm tabular-nums font-semibold disabled:opacity-60"
                               />
                               <button
                                 type="button"
+                                disabled={busyEntryIds.has(entry.id)}
                                 aria-label={`Tambah hitung ${entry.sku}`}
                                 onClick={() => {
                                   const curr = entry.physicalQty ?? compareQty;
@@ -424,9 +469,9 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                     delete copy[entry.id];
                                     return copy;
                                   });
-                                  onUpdateEntry(activeSession.id, entry.id, next, entry.reason);
+                                  void runEntryUpdate(activeSession.id, entry.id, next, entry.reason);
                                 }}
-                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
                               >
                                 <Plus className="h-4 w-4" strokeWidth={2} />
                               </button>
@@ -534,7 +579,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
       {/* Create Opname Modal */}
       <Modal
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          if (creatingRef.current) return;
+          setCreateOpen(false);
+        }}
+        disableClose={creating}
         title="Buat Sesi Stock Opname"
         subtitle="Snapshot saldo saat ini akan direkam sebagai acuan deteksi konflik live."
         size="sm"
@@ -542,17 +591,23 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
           <>
             <button
               type="button"
-              onClick={() => setCreateOpen(false)}
-              className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium"
+              disabled={creating}
+              onClick={() => {
+                if (creatingRef.current) return;
+                setCreateOpen(false);
+              }}
+              className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
               form="opname-create-form"
-              className="min-h-[44px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)]"
+              disabled={creating}
+              className="min-h-[44px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              Mulai Hitung
+              {creating && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
+              {creating ? 'Membuat...' : 'Mulai Hitung'}
             </button>
           </>
         }
@@ -642,10 +697,16 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
       <ConfirmModal
         open={confirmPost}
         onClose={() => setConfirmPost(false)}
-        onConfirm={() => {
-          if (!activeSession) return;
+        onConfirm={async () => {
+          if (!activeSession || busyActionRef.current) return;
+          busyActionRef.current = 'post';
           setBusyAction('post');
-          void Promise.resolve(onPostSession(activeSession.id)).finally(() => setBusyAction(null));
+          try {
+            await onPostSession(activeSession.id);
+          } finally {
+            busyActionRef.current = null;
+            setBusyAction(null);
+          }
         }}
         title="Setujui & Posting Stock Opname?"
         description="Sistem akan membaca ulang stok live setiap posisi, mencatat transaksi penyesuaian (ADJUST) bagi item berselisih, dan mengunci sesi ini secara permanen."
@@ -655,10 +716,16 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
       <ConfirmModal
         open={confirmCancel}
         onClose={() => setConfirmCancel(false)}
-        onConfirm={() => {
-          if (!activeSession) return;
+        onConfirm={async () => {
+          if (!activeSession || busyActionRef.current) return;
+          busyActionRef.current = 'cancel';
           setBusyAction('cancel');
-          void Promise.resolve(onCancelSession(activeSession.id)).finally(() => setBusyAction(null));
+          try {
+            await onCancelSession(activeSession.id);
+          } finally {
+            busyActionRef.current = null;
+            setBusyAction(null);
+          }
         }}
         title="Batalkan Sesi Opname?"
         description="Sesi akan dikunci sebagai dibatalkan tanpa mengubah saldo stok."

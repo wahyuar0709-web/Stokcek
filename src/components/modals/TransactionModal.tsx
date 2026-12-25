@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Loader2,
   Paperclip,
   ShieldAlert,
   Trash2,
@@ -165,6 +166,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   );
   const receiptInputRef = useRef<HTMLInputElement>(null);
   const qtyInputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
 
   const today = getTodayWIB();
   const prevOpenRef = useRef(false);
@@ -182,6 +184,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     if (!justOpened) return;
     prevInitialItemIdRef.current = initialItemId;
 
+    submittingRef.current = false;
+    setSubmitting(false);
     setError(null);
     setReceiptPhoto(null);
     setReceiptPreview((prev) => {
@@ -409,11 +413,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current || compressing || savedSummary) return;
     if (!selectedItem) {
       setError('Pilih barang terlebih dahulu.');
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -492,6 +498,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         rackCode: rackLabel,
       });
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -621,7 +628,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               type="submit"
               form="tx-form"
               disabled={submitting || compressing || !selectedItem}
-              className={`min-h-[52px] sm:min-h-[40px] flex-1 sm:flex-none rounded-lg px-5 text-sm font-semibold hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed ${
+              className={`min-h-[52px] sm:min-h-[40px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg px-5 text-sm font-semibold hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed ${
                 mode === 'IN'
                   ? 'bg-[var(--color-success)] text-[var(--color-on-success)]'
                   : mode === 'OUT'
@@ -629,6 +636,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
               }`}
             >
+              {submitting && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
               {submitLabel}
             </button>
           </div>
@@ -681,6 +689,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <button
                 key={id}
                 type="button"
+                disabled={submitting}
                 onClick={() => {
                   setMode(id);
                   setOutSubMode('normal_fefo');
@@ -690,7 +699,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   setPrId('');
                   setCounterparty('');
                 }}
-                className={`min-h-[44px] sm:min-h-[36px] rounded-md text-sm font-semibold whitespace-nowrap transition-colors ${
+                className={`min-h-[44px] sm:min-h-[36px] rounded-md text-sm font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${
                   mode === id
                     ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
                     : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'

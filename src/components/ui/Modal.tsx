@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Loader2, X } from 'lucide-react';
 
 interface ModalProps {
   open: boolean;
@@ -140,7 +140,7 @@ export const Modal: React.FC<ModalProps> = ({
 export const ConfirmModal: React.FC<{
   open: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: () => void | Promise<unknown>;
   title: string;
   description: string;
   confirmLabel?: string;
@@ -154,34 +154,58 @@ export const ConfirmModal: React.FC<{
   confirmLabel = 'Konfirmasi',
   danger = false,
 }) => {
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    if (!open) {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, [open]);
+
+  const handleConfirm = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await onConfirm();
+      onClose();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
   return (
     <Modal
       open={open}
       onClose={onClose}
+      disableClose={busy}
       title={title}
       size="sm"
       footer={
         <>
           <button
             type="button"
+            disabled={busy}
             onClick={onClose}
-            className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+            className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
           >
             Batal
           </button>
           <button
             type="button"
-            onClick={() => {
-              onConfirm();
-              onClose();
-            }}
-            className={`min-h-[48px] sm:min-h-[40px] rounded-lg px-4 text-sm font-semibold transition-opacity hover:opacity-95 ${
+            disabled={busy}
+            onClick={() => void handleConfirm()}
+            className={`min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition-opacity hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed ${
               danger
                 ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)]'
                 : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
             }`}
           >
-            {confirmLabel}
+            {busy && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
+            {busy ? 'Memproses...' : confirmLabel}
           </button>
         </>
       }

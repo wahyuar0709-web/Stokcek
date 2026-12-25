@@ -243,3 +243,18 @@ export async function getCachedMediaBlob(id: string): Promise<Blob | null> {
     return null;
   }
 }
+
+export async function deleteCachedMediaBlob(id: string): Promise<void> {
+  try {
+    const idb = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = idb.transaction('mediaCache', 'readwrite');
+      tx.objectStore('mediaCache').delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    idb.close();
+  } catch {
+    // Ignore storage errors
+  }
+}

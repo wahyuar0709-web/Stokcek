@@ -18,6 +18,7 @@ import type {
   PurchaseRequest,
   StockBatch,
 } from '../types/inventory';
+import type { DashboardSummary } from '../services/mappers';
 import { ExpiryLabel, StockStatusLabel, TxTypeText } from '../components/ui/StatusIndicators';
 import type { TxModalMode } from '../components/modals/TransactionModal';
 
@@ -29,6 +30,7 @@ interface DashboardViewProps {
   warnDays: number;
   cautionDays: number;
   canEdit: boolean;
+  summary?: DashboardSummary | null;
   onNavigate: (route: AppRoute) => void;
   onOpenTx: (mode: TxModalMode, itemId?: string) => void;
   onSelectItem: (itemId: string) => void;
@@ -44,6 +46,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   warnDays,
   cautionDays,
   canEdit,
+  summary,
   onNavigate,
   onOpenTx,
   onSelectItem,
@@ -55,6 +58,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const itemMap = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
   const kpis = useMemo(() => {
+    if (summary) {
+      return {
+        totalSkus: summary.totalSkus,
+        lowOrOut: summary.lowOrOut,
+        criticalAlert: summary.criticalAlert,
+        expiringCount: summary.expiringCount,
+        openPRs: summary.openPRs,
+      };
+    }
     const lowOrOut = activeItems.filter((i) => i.currentStock <= i.reorderPoint).length;
     const criticalAlert = activeItems.filter(
       (i) => i.criticality === 'critical' && i.currentStock <= i.reorderPoint
@@ -72,9 +84,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       expiringCount,
       openPRs,
     };
-  }, [activeItems, batches, purchaseRequests, warnDays, cautionDays, today]);
+  }, [summary, activeItems, batches, purchaseRequests, warnDays, cautionDays, today]);
 
   const chartDays = useMemo(() => {
+    if (summary && summary.chartDays.length > 0) {
+      return summary.chartDays;
+    }
     const days: Array<{ key: string; label: string; inCount: number; outCount: number }> = [];
     for (let i = 6; i >= 0; i--) {
       const key = addDaysISO(today, -i);
@@ -94,7 +109,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       else if (tx.type === 'OUT') bucket.outCount += 1;
     }
     return days;
-  }, [transactions, today]);
+  }, [summary, transactions, today]);
 
   const maxBar = Math.max(
     1,
@@ -102,6 +117,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   const fefoAlerts = useMemo(() => {
+    if (summary) {
+      return summary.fefoAlerts.map((entry) => ({
+        batch: entry.batch,
+        item: {
+          id: entry.itemId,
+          name: entry.itemName,
+          unit: entry.itemUnit,
+        },
+        exp: classifyExpiry(entry.batch.expiryDate, warnDays, cautionDays, today),
+      }));
+    }
     return batches
       .filter((b) => b.status !== 'depleted' && b.quantity > 0 && (b.expiryDate || b.status === 'quarantine'))
       .map((b) => ({
@@ -119,9 +145,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       )
       .sort((a, b) => (a.exp.daysLeft ?? 999) - (b.exp.daysLeft ?? 999))
       .slice(0, 6);
-  }, [batches, itemMap, warnDays, cautionDays, today]);
+  }, [summary, batches, itemMap, warnDays, cautionDays, today]);
 
   const priorityStock = useMemo(() => {
+    if (summary) return summary.priorityStock;
     return activeItems
       .filter((i) => i.currentStock <= i.reorderPoint)
       .sort((a, b) => {
@@ -130,9 +157,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         return score(a) - score(b);
       })
       .slice(0, 5);
-  }, [activeItems]);
+  }, [summary, activeItems]);
 
-  const recentTxs = transactions.slice(0, 6);
+  const recentTxs = summary ? summary.recentTransactions : transactions.slice(0, 6);
 
   return (
     <div className="space-y-6">

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ImageOff } from 'lucide-react';
-import { api } from '../../services/api';
+import { mediaService } from '../../services/mediaService';
 import { cacheMediaBlob, getCachedMediaBlob } from '../../services/offlineStore';
 
 interface AuthImageProps {
@@ -42,7 +42,7 @@ export const AuthImage: React.FC<AuthImageProps> = ({
       }
 
       try {
-        const blob = await api.fetchMediaBlob(mediaId);
+        const blob = await mediaService.fetchMediaBlob(mediaId);
         if (cancelled) return;
         await cacheMediaBlob(mediaId, blob);
         objectUrl = URL.createObjectURL(blob);
@@ -72,7 +72,7 @@ export const AuthImage: React.FC<AuthImageProps> = ({
   }
 
   if (!src) {
-    return <div className={`${fallbackClassName} animate-pulse`} aria-hidden="true" />;
+    return <div className={fallbackClassName} aria-hidden="true" />;
   }
 
   return (

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stokcek-static-v5';
+const CACHE_NAME = 'stokcek-static-v6';
 const FONT_CACHE = 'stokcek-fonts-v1';
 const APP_SHELL = [
   '/',
@@ -54,7 +54,17 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/')) return;
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.hostname.endsWith('.supabase.co') ||
+    url.hostname.endsWith('.supabase.in') ||
+    url.pathname.startsWith('/rest/v1/') ||
+    url.pathname.startsWith('/auth/v1/') ||
+    url.pathname.startsWith('/storage/v1/') ||
+    url.pathname.startsWith('/functions/v1/')
+  ) {
+    return;
+  }
   if (url.origin !== self.location.origin) {
     // Cache-first for Google Fonts only
     if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {

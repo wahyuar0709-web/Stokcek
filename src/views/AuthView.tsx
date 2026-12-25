@@ -1,46 +1,42 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, ShieldCheck, UserPlus, Warehouse } from 'lucide-react';
-import { api } from '../services/api';
+import { AlertCircle, Eye, EyeOff, Lock, Warehouse } from 'lucide-react';
+import { authService } from '../services/authService';
+import { isSupabaseConfigured, USER_EMAIL_DOMAIN } from '../services/supabase';
 import type { AuthUser } from '../types/inventory';
 
 interface AuthViewProps {
-  needsSetup: boolean;
   onAuthenticated: (user: AuthUser) => void;
 }
 
-export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated }) => {
+export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
   const [username, setUsername] = useState('');
-  const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const configured = isSupabaseConfigured();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-
-    if (needsSetup && password !== confirmPassword) {
-      setError('Konfirmasi password tidak cocok.');
+    if (!configured) {
+      setError('Konfigurasi Supabase belum diatur pada environment aplikasi.');
       return;
     }
 
     setLoading(true);
     try {
-      const user = needsSetup
-        ? await api.setupAdmin({ username, displayName, password })
-        : await api.login({ username, password });
+      const user = await authService.signInWithUsername(username, password);
       onAuthenticated(user);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal memproses permintaan.');
+      setError(err instanceof Error ? err.message : 'Gagal masuk ke sistem.');
     } finally {
       setLoading(false);
     }
   };
 
   const inputCls =
-    'mt-1.5 w-full min-h-[48px] sm:min-h-[42px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]';
+    'mt-1.5 w-full min-h-[48px] sm:min-h-[42px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] disabled:opacity-60';
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4 py-10">
@@ -61,24 +57,27 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
 
         <div className="mb-5">
           <h2 className="text-base font-bold text-[var(--color-text-primary)] flex items-center gap-2">
-            {needsSetup ? (
-              <>
-                <UserPlus className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={2} />
-                Setup Akun Admin Pertama
-              </>
-            ) : (
-              <>
-                <Lock className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={2} />
-                Masuk ke Sistem Gudang
-              </>
-            )}
+            <Lock className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={2} />
+            Masuk ke Sistem Gudang
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            {needsSetup
-              ? 'Belum ada akun terdaftar di server ini. Buat akun Admin pertama untuk mengelola stok dan membuat akun Editor atau Viewer. Halaman ini akan terkunci otomatis setelah digunakan.'
-              : 'Masukkan username dan password yang dibuat oleh Admin untuk mengakses katalog, transaksi, dan laporan stok.'}
+            Masukkan username dan password yang dibuat oleh Admin untuk mengakses katalog, transaksi, dan laporan stok.
           </p>
         </div>
+
+        {!configured && (
+          <div
+            role="alert"
+            className="mb-4 flex items-start gap-2.5 rounded-lg border border-[var(--color-warning)]/50 bg-[var(--color-warning-soft)] px-3.5 py-3 text-xs leading-relaxed text-[var(--color-warning)]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={2} />
+            <span>
+              Koneksi Supabase belum dikonfigurasi. Atur environment variable{' '}
+              <code className="font-mono font-semibold">VITE_SUPABASE_URL</code> dan{' '}
+              <code className="font-mono font-semibold">VITE_SUPABASE_ANON_KEY</code> lalu muat ulang aplikasi.
+            </span>
+          </div>
+        )}
 
         {error && (
           <div
@@ -90,24 +89,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {needsSetup && (
-            <div>
-              <label htmlFor="auth-name" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-                Nama Lengkap Admin *
-              </label>
-              <input
-                id="auth-name"
-                type="text"
-                autoComplete="name"
-                required
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="Misal: Joko Susilo"
-                className={inputCls}
-              />
-            </div>
-          )}
-
           <div>
             <label htmlFor="auth-username" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
               Username *
@@ -120,9 +101,10 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
               autoCapitalize="none"
               autoCorrect="off"
               required
+              disabled={!configured || loading}
               value={username}
               onChange={(e) => setUsername(e.target.value.toLowerCase())}
-              placeholder={needsSetup ? 'admin' : 'Masukkan username'}
+              placeholder="Masukkan username"
               className={`${inputCls} font-mono`}
             />
           </div>
@@ -136,12 +118,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
                 id="auth-password"
                 name="password"
                 type={showPass ? 'text' : 'password'}
-                autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                autoComplete="current-password"
                 required
-                minLength={needsSetup ? 8 : 1}
+                minLength={1}
+                disabled={!configured || loading}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={needsSetup ? 'Minimal 8 karakter' : 'Masukkan password'}
+                placeholder="Masukkan password"
                 className={`${inputCls} pr-12`}
               />
               <button
@@ -155,44 +138,17 @@ export const AuthView: React.FC<AuthViewProps> = ({ needsSetup, onAuthenticated 
             </div>
           </div>
 
-          {needsSetup && (
-            <div>
-              <label htmlFor="auth-confirm" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-                Ulangi Password *
-              </label>
-              <input
-                id="auth-confirm"
-                name="confirm-password"
-                type={showPass ? 'text' : 'password'}
-                autoComplete="new-password"
-                required
-                minLength={8}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Ketik ulang password"
-                className={inputCls}
-              />
-            </div>
-          )}
-
           <button
             type="submit"
-            disabled={loading}
+            disabled={!configured || loading}
             className="w-full min-h-[48px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-2"
           >
-            {needsSetup ? (
-              <>
-                <ShieldCheck className="h-4 w-4" strokeWidth={2} />
-                {loading ? 'Menyimpan...' : 'Buat Akun Admin & Masuk'}
-              </>
-            ) : (
-              loading ? 'Memeriksa...' : 'Masuk'
-            )}
+            {loading ? 'Memeriksa...' : 'Masuk'}
           </button>
         </form>
 
         <p className="mt-6 text-center text-[11px] text-[var(--color-text-muted)]">
-          Mode server pribadi · Data harga hanya terlihat oleh akun Admin
+          Autentikasi Supabase (@{USER_EMAIL_DOMAIN}) · Data harga khusus akun Admin
         </p>
       </div>
     </div>

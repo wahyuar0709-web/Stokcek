@@ -6,6 +6,7 @@ import {
   Camera,
   Edit3,
   FileText,
+  Loader2,
   Printer,
   ShieldAlert,
   ShieldCheck,
@@ -15,6 +16,7 @@ import {
 import { classifyExpiry, formatDateID, getTodayWIB } from '../../domain/dates';
 import { sortPositionsFEFO } from '../../domain/fefo';
 import { formatCurrencyIDR, formatQty } from '../../domain/qty';
+import { generateIdempotencyKey } from '../../domain/validation';
 import type { InventoryItem, StockBatch } from '../../types/inventory';
 import { CATEGORY_LABELS } from '../../types/inventory';
 import { AuthImage } from '../ui/AuthImage';
@@ -41,7 +43,8 @@ interface ItemDetailDrawerProps {
   onToggleQuarantine: (
     posId: string,
     target: 'active' | 'quarantine',
-    reason: string
+    reason: string,
+    idempotencyKey?: string
   ) => string | null | Promise<string | null>;
   onToggleActive: (item: InventoryItem) => void;
 }
@@ -71,7 +74,11 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   const [scrapConfirmPos, setScrapConfirmPos] = useState<StockBatch | null>(null);
   const [quarantineReason, setQuarantineReason] = useState('');
   const [qError, setQError] = useState<string | null>(null);
+  const [quarantineBusy, setQuarantineBusy] = useState(false);
+  const quarantineBusyRef = useRef(false);
+  const quarantineKeyRef = useRef('');
   const [photoBusy, setPhotoBusy] = useState(false);
+  const photoBusyRef = useRef(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
 
   const today = getTodayWIB();
@@ -217,11 +224,13 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
                       e.target.value = '';
-                      if (!file) return;
+                      if (!file || photoBusyRef.current) return;
+                      photoBusyRef.current = true;
                       setPhotoBusy(true);
                       try {
                         await onUploadItemPhoto(item.id, file);
                       } finally {
+                        photoBusyRef.current = false;
                         setPhotoBusy(false);
                       }
                     }}
@@ -229,22 +238,31 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                   <button
                     type="button"
                     disabled={photoBusy}
-                    onClick={() => photoInputRef.current?.click()}
+                    onClick={() => {
+                      if (photoBusyRef.current) return;
+                      photoInputRef.current?.click();
+                    }}
                     className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
                   >
-                    <Camera className="h-3.5 w-3.5 text-[var(--color-primary)]" strokeWidth={1.75} />
-                    {photoBusy ? 'Mengunggah...' : item.photoId ? 'Ganti Foto' : 'Unggah Foto'}
+                    {photoBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--color-primary)]" strokeWidth={2} />
+                    ) : (
+                      <Camera className="h-3.5 w-3.5 text-[var(--color-primary)]" strokeWidth={1.75} />
+                    )}
+                    {photoBusy ? 'Memproses...' : item.photoId ? 'Ganti Foto' : 'Unggah Foto'}
                   </button>
                   {item.photoId && (
                     <button
                       type="button"
                       disabled={photoBusy}
                       onClick={async () => {
-                        if (!item.photoId) return;
+                        if (!item.photoId || photoBusyRef.current) return;
+                        photoBusyRef.current = true;
                         setPhotoBusy(true);
                         try {
                           await onDeleteItemPhoto(item.photoId);
                         } finally {
+                          photoBusyRef.current = false;
                           setPhotoBusy(false);
                         }
                       }}
@@ -449,6 +467,9 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                           <button
                             type="button"
                             onClick={() => {
+                              quarantineKeyRef.current = generateIdempotencyKey('QR');
+                              quarantineBusyRef.current = false;
+                              setQuarantineBusy(false);
                               setQuarantineReason('');
                               setQError(null);
                               setQuarantineTarget({
@@ -509,7 +530,11 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
       {/* Quarantine Reason Modal */}
       <Modal
         open={Boolean(quarantineTarget)}
-        onClose={() => setQuarantineTarget(null)}
+        onClose={() => {
+          if (quarantineBusyRef.current) return;
+          setQuarantineTarget(null);
+        }}
+        disableClose={quarantineBusy}
         title={
           quarantineTarget?.next === 'quarantine'
             ? 'Pindahkan ke Karantina'
@@ -525,34 +550,56 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
           <>
             <button
               type="button"
-              onClick={() => setQuarantineTarget(null)}
-              className="min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium"
+              disabled={quarantineBusy}
+              onClick={() => {
+                if (quarantineBusyRef.current) return;
+                setQuarantineTarget(null);
+              }}
+              className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium disabled:opacity-50"
             >
               Batal
             </button>
             <button
-              type="button"
-              onClick={async () => {
-                if (!quarantineTarget) return;
-                const err = await onToggleQuarantine(
-                  quarantineTarget.pos.id,
-                  quarantineTarget.next,
-                  quarantineReason
-                );
-                if (err) {
-                  setQError(err);
-                  return;
-                }
-                setQuarantineTarget(null);
-              }}
-              className="min-h-[40px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)]"
+              type="submit"
+              form="quarantine-form"
+              disabled={quarantineBusy}
+              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              Simpan Status
+              {quarantineBusy && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
+              {quarantineBusy ? 'Menyimpan...' : 'Simpan Status'}
             </button>
           </>
         }
       >
-        <div className="space-y-3">
+        <form
+          id="quarantine-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!quarantineTarget || quarantineBusyRef.current) return;
+            quarantineBusyRef.current = true;
+            setQuarantineBusy(true);
+            setQError(null);
+            try {
+              const key = quarantineKeyRef.current || generateIdempotencyKey('QR');
+              quarantineKeyRef.current = key;
+              const err = await onToggleQuarantine(
+                quarantineTarget.pos.id,
+                quarantineTarget.next,
+                quarantineReason,
+                key
+              );
+              if (err) {
+                setQError(err);
+                return;
+              }
+              setQuarantineTarget(null);
+            } finally {
+              quarantineBusyRef.current = false;
+              setQuarantineBusy(false);
+            }
+          }}
+          className="space-y-3"
+        >
           {qError && (
             <p className="rounded-lg bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]">
               {qError}
@@ -564,6 +611,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
           <input
             id="q-reason"
             type="text"
+            disabled={quarantineBusy}
             value={quarantineReason}
             onChange={(e) => setQuarantineReason(e.target.value)}
             placeholder={
@@ -571,9 +619,9 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                 ? 'Contoh: Kemasan rusak / Menunggu uji QC'
                 : 'Contoh: Lulus verifikasi ulang QC'
             }
-            className="w-full min-h-[44px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm"
+            className="w-full min-h-[44px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm disabled:opacity-60"
           />
-        </div>
+        </form>
       </Modal>
 
       <ConfirmModal

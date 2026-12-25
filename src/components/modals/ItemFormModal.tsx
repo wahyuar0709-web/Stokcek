@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Trash2 } from 'lucide-react';
+import { Camera, Loader2, Trash2 } from 'lucide-react';
 import type { UpsertItemPayload } from '../../data/repository';
 import { isBulkUnit } from '../../domain/qty';
 import { normalizeSku } from '../../domain/validation';
@@ -63,6 +63,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -72,6 +73,8 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    savingRef.current = false;
+    setSaving(false);
     setError(null);
     setPendingPhoto(null);
     setPhotoPreviewUrl((prev) => {
@@ -163,6 +166,8 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current || compressing) return;
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -193,6 +198,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       }
       onClose();
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -223,8 +229,9 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
             type="submit"
             form="item-form"
             disabled={saving || compressing}
-            className="min-h-[48px] sm:min-h-[40px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60"
+            className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed"
           >
+            {saving && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
             {saving
               ? 'Menyimpan...'
               : editingItem
