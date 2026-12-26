@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
   ArrowDownLeft,
+  ArrowUp,
+  ArrowUpDown,
   ArrowUpRight,
   Boxes,
+  Calendar,
   Camera,
   Plus,
   Search,
@@ -26,6 +30,31 @@ import {
   StockStatusLabel,
 } from '../components/ui/StatusIndicators';
 import type { TxModalMode } from '../components/modals/TransactionModal';
+
+type InventorySortKey =
+  | 'sku'
+  | 'name'
+  | 'category'
+  | 'location'
+  | 'arrival'
+  | 'criticality'
+  | 'stock'
+  | 'rop'
+  | 'status';
+
+type SortDir = 'asc' | 'desc';
+
+const CRITICALITY_RANK: Record<CriticalityLevel, number> = {
+  critical: 0,
+  essential: 1,
+  standard: 2,
+};
+
+const STOCK_STATUS_RANK: Record<'out' | 'low' | 'safe', number> = {
+  out: 0,
+  low: 1,
+  safe: 2,
+};
 
 interface InventoryViewProps {
   items: InventoryItem[];
@@ -65,13 +94,24 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [critFilter, setCritFilter] = useState<'all' | CriticalityLevel>('all');
   const [zoneFilter, setZoneFilter] = useState('all');
   const [showInactive, setShowInactive] = useState(false);
+  const [sortKey, setSortKey] = useState<InventorySortKey>('sku');
+  const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [visibleCount, setVisibleCount] = useState(100);
 
   const today = getTodayWIB();
 
   useEffect(() => {
     setVisibleCount(100);
-  }, [searchQuery, categoryFilter, statusFilter, critFilter, zoneFilter, showInactive]);
+  }, [searchQuery, categoryFilter, statusFilter, critFilter, zoneFilter, showInactive, sortKey, sortDir]);
+
+  const handleSort = (key: InventorySortKey) => {
+    if (sortKey === key) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+      return;
+    }
+    setSortKey(key);
+    setSortDir(key === 'arrival' || key === 'stock' || key === 'rop' ? 'desc' : 'asc');
+  };
 
   const locZoneMap = useMemo(
     () => new Map(locations.map((l) => [l.code, l.zone])),
@@ -186,8 +226,76 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return map;
   }, [items, batchesByItem]);
 
-  const visibleItems = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
-  const remainingCount = Math.max(0, filtered.length - visibleItems.length);
+  const sortedItems = useMemo(() => {
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const toMs = (iso: string | undefined): number | null => {
+      if (!iso) return null;
+      const ms = Date.parse(iso);
+      return Number.isFinite(ms) ? ms : null;
+    };
+    const copy = [...filtered];
+    copy.sort((a, b) => {
+      let cmp = 0;
+      switch (sortKey) {
+        case 'sku':
+          cmp = a.sku.localeCompare(b.sku, 'id', { numeric: true, sensitivity: 'base' });
+          break;
+        case 'name':
+          cmp = a.name.localeCompare(b.name, 'id', { numeric: true, sensitivity: 'base' });
+          break;
+        case 'category':
+          cmp = CATEGORY_LABELS[a.category].localeCompare(CATEGORY_LABELS[b.category], 'id');
+          break;
+        case 'location':
+          cmp = a.defaultLocationCode.localeCompare(b.defaultLocationCode, 'id', {
+            numeric: true,
+            sensitivity: 'base',
+          });
+          break;
+        case 'arrival': {
+          const msA = toMs(latestArrivalByItem.get(a.id));
+          const msB = toMs(latestArrivalByItem.get(b.id));
+          if (msA === null && msB === null) cmp = 0;
+          else if (msA === null) return 1;
+          else if (msB === null) return -1;
+          else cmp = msA - msB;
+          break;
+        }
+        case 'criticality':
+          cmp = CRITICALITY_RANK[a.criticality] - CRITICALITY_RANK[b.criticality];
+          break;
+        case 'stock':
+          cmp = a.currentStock - b.currentStock;
+          break;
+        case 'rop':
+          cmp = a.reorderPoint - b.reorderPoint;
+          break;
+        case 'status':
+          cmp = STOCK_STATUS_RANK[getItemStockState(a)] - STOCK_STATUS_RANK[getItemStockState(b)];
+          break;
+      }
+      if (cmp !== 0) return cmp * dir;
+      return a.sku.localeCompare(b.sku, 'id', { numeric: true, sensitivity: 'base' });
+    });
+    return copy;
+  }, [filtered, latestArrivalByItem, sortKey, sortDir]);
+
+  const visibleItems = useMemo(() => sortedItems.slice(0, visibleCount), [sortedItems, visibleCount]);
+  const remainingCount = Math.max(0, sortedItems.length - visibleItems.length);
+
+  const renderSortIcon = (key: InventorySortKey) => {
+    if (sortKey !== key) {
+      return <ArrowUpDown className="h-3.5 w-3.5 shrink-0 opacity-45" strokeWidth={1.75} />;
+    }
+    return sortDir === 'asc' ? (
+      <ArrowUp className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" strokeWidth={2.25} />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 shrink-0 text-[var(--color-primary)]" strokeWidth={2.25} />
+    );
+  };
+
+  const getAriaSort = (key: InventorySortKey): 'ascending' | 'descending' | 'none' =>
+    sortKey === key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none';
 
   const controlCls =
     'min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)]';
@@ -310,10 +418,47 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         </label>
       </div>
 
-      {/* Results Count */}
-      <p className="text-xs text-[var(--color-text-muted)]">
-        Menampilkan <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{visibleItems.length}</strong> dari <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{filtered.length}</strong> item
-      </p>
+      {/* Results Count & Mobile Sort */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-[var(--color-text-muted)]">
+          Menampilkan <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{visibleItems.length}</strong> dari <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{sortedItems.length}</strong> item
+        </p>
+        <div className="flex items-center gap-1.5 md:hidden">
+          <select
+            aria-label="Urutkan daftar barang"
+            value={sortKey}
+            onChange={(e) => {
+              const next = e.target.value as InventorySortKey;
+              setSortKey(next);
+              setSortDir(next === 'arrival' || next === 'stock' || next === 'rop' ? 'desc' : 'asc');
+            }}
+            className="min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+          >
+            <option value="sku">Urut: SKU</option>
+            <option value="name">Urut: Nama</option>
+            <option value="arrival">Urut: Tgl Kedatangan</option>
+            <option value="stock">Urut: Stok</option>
+            <option value="rop">Urut: ROP</option>
+            <option value="criticality">Urut: Kritikalitas</option>
+            <option value="status">Urut: Status</option>
+            <option value="location">Urut: Lokasi</option>
+            <option value="category">Urut: Kategori</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+            aria-label={sortDir === 'asc' ? 'Urutan naik (ketuk untuk balik)' : 'Urutan turun (ketuk untuk balik)'}
+            title={sortDir === 'asc' ? 'Urutan naik' : 'Urutan turun'}
+            className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)]"
+          >
+            {sortDir === 'asc' ? (
+              <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
+            ) : (
+              <ArrowDown className="h-4 w-4" strokeWidth={2.25} />
+            )}
+          </button>
+        </div>
+      </div>
 
       {filtered.length === 0 ? (
         <EmptyState
@@ -341,15 +486,87 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               <table className="w-full text-sm">
                 <thead className="bg-[var(--color-bg-subtle)] border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                   <tr>
-                    <th className="py-3 pl-4 pr-3">SKU &amp; Nama Barang</th>
-                    <th className="py-3 px-3">Kategori</th>
-                    <th className="py-3 px-3">Lokasi / Batch FEFO</th>
-                    <th className="py-3 px-3">Tgl Kedatangan</th>
-                    <th className="py-3 px-3">Kritikalitas</th>
-                    <th className="py-3 px-3 text-right">Stok Saat Ini</th>
-                    <th className="py-3 px-3 text-right">ROP</th>
-                    <th className="py-3 px-3">Status</th>
-                    {canEdit && <th className="py-3 pl-3 pr-4 text-right">Aksi Cepat</th>}
+                    <th className="py-2.5 pl-4 pr-3" aria-sort={getAriaSort('name')}>
+                      <button
+                        type="button"
+                        onClick={() => handleSort('name')}
+                        className="inline-flex items-center gap-1 whitespace-nowrap hover:text-[var(--color-text-primary)] cursor-pointer"
+                      >
+                        <span>SKU &amp; Nama Barang</span>
+                        {renderSortIcon('name')}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3" aria-sort={getAriaSort('category')}>
+                      <button
+                        type="button"
+                        onClick={() => handleSort('category')}
+                        className="inline-flex items-center gap-1 whitespace-nowrap hover:text-[var(--color-text-primary)] cursor-pointer"
+                      >
+                        <span>Kategori</span>
+                        {renderSortIcon('category')}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3" aria-sort={getAriaSort('location')}>
+                      <button
+                        type="button"
+                        onClick={() => handleSort('location')}
+                        className="inline-flex items-center gap-1 whitespace-nowrap hover:text-[var(--color-text-primary)] cursor-pointer"
+                      >
+                        <span>Lokasi / Batch FEFO</span>
+                        {renderSortIcon('location')}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3" aria-sort={getAriaSort('arrival')}>
+                      <button
+                        type="button"
+                        onClick={() => handleSort('arrival')}
+                        className="inline-flex items-center gap-1 whitespace-nowrap hover:text-[var(--color-text-primary)] cursor-pointer"
+                      >
+                        <span>Tgl Kedatangan</span>
+                        {renderSortIcon('arrival')}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3" aria-sort={getAriaSort('criticality')}>
+                      <button
+                        type="button"
+                        onClick={() => handleSort('criticality')}
+                        className="inline-flex items-center gap-1 whitespace-nowrap hover:text-[var(--color-text-primary)] cursor-pointer"
+                      >
+                        <span>Kritikalitas</span>
+                        {renderSortIcon('criticality')}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3 text-right" aria-sort={getAriaSort('stock')}>
+                      <button
+                        type="button"
+                        onClick={() => handleSort('stock')}
+                        className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-[var(--color-text-primary)] cursor-pointer"
+                      >
+                        <span>Stok Saat Ini</span>
+                        {renderSortIcon('stock')}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3 text-right" aria-sort={getAriaSort('rop')}>
+                      <button
+                        type="button"
+                        onClick={() => handleSort('rop')}
+                        className="inline-flex items-center justify-end gap-1 whitespace-nowrap hover:text-[var(--color-text-primary)] cursor-pointer"
+                      >
+                        <span>ROP</span>
+                        {renderSortIcon('rop')}
+                      </button>
+                    </th>
+                    <th className="py-2.5 px-3" aria-sort={getAriaSort('status')}>
+                      <button
+                        type="button"
+                        onClick={() => handleSort('status')}
+                        className="inline-flex items-center gap-1 whitespace-nowrap hover:text-[var(--color-text-primary)] cursor-pointer"
+                      >
+                        <span>Status</span>
+                        {renderSortIcon('status')}
+                      </button>
+                    </th>
+                    {canEdit && <th className="py-2.5 pl-3 pr-4 text-right">Aksi Cepat</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-border-default)]">
@@ -501,40 +718,46 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectItem(item.id)}
-                  className="w-full text-left flex items-start justify-between gap-3"
+                  className="w-full text-left space-y-2.5"
                 >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div className="h-12 w-12 shrink-0 rounded-lg border border-[var(--color-border-default)] overflow-hidden bg-[var(--color-bg-subtle)]">
-                      <AuthImage mediaId={item.photoId} alt={item.name} />
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="h-12 w-12 shrink-0 rounded-lg border border-[var(--color-border-default)] overflow-hidden bg-[var(--color-bg-subtle)]">
+                        <AuthImage mediaId={item.photoId} alt={item.name} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">
+                          {item.name}
+                        </p>
+                        {item.specification && (
+                          <p className="mt-0.5 text-xs text-[var(--color-text-secondary)] truncate">
+                            {item.specification}
+                          </p>
+                        )}
+                        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                          <span className="font-mono font-medium">{item.sku}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span className="font-mono">{item.defaultLocationCode}</span>
+                          <span aria-hidden="true"> · </span>
+                          <span>{CATEGORY_LABELS[item.category]}</span>
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">
-                        {item.name}
+                    <div className="text-right shrink-0">
+                      <p className="font-mono text-base font-bold tabular-nums text-[var(--color-text-primary)]">
+                        {formatQty(item.currentStock)}
                       </p>
-                      {item.specification && (
-                        <p className="mt-0.5 text-xs text-[var(--color-text-secondary)] truncate">
-                          {item.specification}
-                        </p>
-                      )}
-                      <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                        <span className="font-mono font-medium">{item.sku}</span>
-                        <span aria-hidden="true"> · </span>
-                        <span className="font-mono">{item.defaultLocationCode}</span>
-                        <span aria-hidden="true"> · </span>
-                        <span>{CATEGORY_LABELS[item.category]}</span>
-                      </p>
-                      {latestArrival && (
-                        <p className="mt-0.5 text-[11px] font-mono text-[var(--color-text-muted)]">
-                          Kedatangan: {formatDateID(latestArrival)}
-                        </p>
-                      )}
+                      <p className="text-[11px] text-[var(--color-text-muted)]">{item.unit}</p>
                     </div>
                   </div>
-                  <div className="text-right shrink-0">
-                    <p className="font-mono text-base font-bold tabular-nums text-[var(--color-text-primary)]">
-                      {formatQty(item.currentStock)}
-                    </p>
-                    <p className="text-[11px] text-[var(--color-text-muted)]">{item.unit}</p>
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-subtle)]/70 px-3 py-1.5 text-xs">
+                    <span className="inline-flex items-center gap-1.5 text-[var(--color-text-secondary)]">
+                      <Calendar className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" strokeWidth={1.75} />
+                      <span>Tgl Kedatangan</span>
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-[var(--color-text-primary)]">
+                      {latestArrival ? formatDateID(latestArrival) : '—'}
+                    </span>
                   </div>
                 </button>
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--color-border-default)]">
