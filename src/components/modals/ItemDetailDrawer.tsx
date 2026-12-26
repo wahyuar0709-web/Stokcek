@@ -90,6 +90,16 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
     );
   }, [batches, item]);
 
+  const latestReceivedAt = useMemo(() => {
+    let latest = '';
+    for (const p of positions) {
+      if (p.receivedAt && (!latest || p.receivedAt > latest)) {
+        latest = p.receivedAt;
+      }
+    }
+    return latest || null;
+  }, [positions]);
+
   const drawerRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const hasQuarantineModalRef = useRef(false);
@@ -191,6 +201,11 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
             <h2 className="mt-1 text-lg font-bold leading-snug text-[var(--color-text-primary)]">
               {item.name}
             </h2>
+            {item.specification && (
+              <p className="mt-0.5 text-sm text-[var(--color-text-secondary)]">
+                {item.specification}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -388,7 +403,28 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
               <dt className="text-xs text-[var(--color-text-muted)]">Supplier Utama</dt>
               <dd className="mt-0.5 font-medium">{item.supplierName || '—'}</dd>
             </div>
+            <div>
+              <dt className="text-xs text-[var(--color-text-muted)]">Kedatangan Terakhir</dt>
+              <dd className="mt-0.5 font-mono font-medium">
+                {latestReceivedAt ? formatDateID(latestReceivedAt) : '—'}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-[var(--color-text-muted)]">Spesifikasi</dt>
+              <dd className="mt-0.5 font-medium">{item.specification || '—'}</dd>
+            </div>
           </dl>
+
+          {item.notes && (
+            <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 px-4 py-3">
+              <p className="text-xs font-semibold text-[var(--color-text-secondary)]">
+                Catatan &amp; Referensi Audit
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--color-text-primary)] whitespace-pre-line break-words">
+                {item.notes}
+              </p>
+            </div>
+          )}
 
           {/* Positions (Unified Lot & Bin, sorted FEFO) */}
           <div>
@@ -438,6 +474,18 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
                               </span>
                             ) : (
                               <ExpiryLabel status={exp.status} daysLeft={exp.daysLeft} />
+                            )}
+                            <span aria-hidden="true" className="text-[var(--color-border-strong)]">·</span>
+                            <span className="font-mono text-[var(--color-text-secondary)]">
+                              Masuk {formatDateID(pos.receivedAt)}
+                            </span>
+                            {pos.supplierRef && (
+                              <>
+                                <span aria-hidden="true" className="text-[var(--color-border-strong)]">·</span>
+                                <span className="font-mono text-[var(--color-text-muted)]">
+                                  {pos.supplierRef}
+                                </span>
+                              </>
                             )}
                             {pos.expiryDate && (
                               <>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -65,8 +65,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [critFilter, setCritFilter] = useState<'all' | CriticalityLevel>('all');
   const [zoneFilter, setZoneFilter] = useState('all');
   const [showInactive, setShowInactive] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(100);
 
   const today = getTodayWIB();
+
+  useEffect(() => {
+    setVisibleCount(100);
+  }, [searchQuery, categoryFilter, statusFilter, critFilter, zoneFilter, showInactive]);
 
   const locZoneMap = useMemo(
     () => new Map(locations.map((l) => [l.code, l.zone])),
@@ -124,11 +129,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         const hay = [
           it.sku,
           it.name,
+          it.specification ?? '',
+          it.notes ?? '',
           it.subCategory,
           it.defaultLocationCode,
           it.machineRef,
           it.supplierName,
-          ...itemBatches.map((b) => `${b.lotNumber} ${b.locationCode}`),
+          ...itemBatches.map((b) => `${b.lotNumber} ${b.locationCode} ${b.supplierRef}`),
         ]
           .join(' ')
           .toLowerCase();
@@ -150,6 +157,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     warnDays,
     cautionDays,
   ]);
+
+  const latestArrivalByItem = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [itemId, list] of batchesByItem.entries()) {
+      let latest = '';
+      for (const b of list) {
+        if (b.receivedAt && (!latest || b.receivedAt > latest)) {
+          latest = b.receivedAt;
+        }
+      }
+      if (latest) map.set(itemId, latest);
+    }
+    return map;
+  }, [batchesByItem]);
+
+  const visibleItems = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+  const remainingCount = Math.max(0, filtered.length - visibleItems.length);
 
   const controlCls =
     'min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)]';
@@ -206,7 +230,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Cari SKU, nama, lot, mesin, atau lokasi rak..."
+              placeholder="Cari SKU, nama, spesifikasi, kode BC, invoice, atau rak..."
               aria-label="Filter katalog barang"
               data-testid="sku-search-input"
               className={`${controlCls} w-full pl-9 placeholder:text-[var(--color-text-muted)]`}
@@ -274,7 +298,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
       {/* Results Count */}
       <p className="text-xs text-[var(--color-text-muted)]">
-        Menampilkan <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{filtered.length}</strong> item
+        Menampilkan <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{visibleItems.length}</strong> dari <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{filtered.length}</strong> item
       </p>
 
       {filtered.length === 0 ? (
@@ -306,6 +330,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <th className="py-3 pl-4 pr-3">SKU &amp; Nama Barang</th>
                     <th className="py-3 px-3">Kategori</th>
                     <th className="py-3 px-3">Lokasi / Batch FEFO</th>
+                    <th className="py-3 px-3">Tgl Kedatangan</th>
                     <th className="py-3 px-3">Kritikalitas</th>
                     <th className="py-3 px-3 text-right">Stok Saat Ini</th>
                     <th className="py-3 px-3 text-right">ROP</th>
@@ -314,7 +339,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-border-default)]">
-                  {filtered.map((item) => {
+                  {visibleItems.map((item) => {
                     const itemPos = sortPositionsFEFO(batchesByItem.get(item.id) ?? []);
                     const hasExpiredActive = itemPos.some(
                       (b) => b.status === 'active' && b.expiryDate !== null && b.expiryDate < today
@@ -345,6 +370,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                               <p className="font-semibold text-[var(--color-text-primary)] group-hover:text-[var(--color-primary)]">
                                 {item.name}
                               </p>
+                              {item.specification && (
+                                <p className="mt-0.5 text-xs text-[var(--color-text-secondary)] truncate max-w-[300px]">
+                                  {item.specification}
+                                </p>
+                              )}
                               <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
                                 <span className="font-mono text-[var(--color-text-secondary)]">
                                   {item.sku}
@@ -394,6 +424,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             </p>
                           )}
                         </td>
+                        <td className="py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap font-mono tabular-nums">
+                          {latestArrivalByItem.get(item.id)
+                            ? formatDateID(latestArrivalByItem.get(item.id)!)
+                            : '—'}
+                        </td>
                         <td className="py-3 px-3">
                           <CriticalityLabel level={item.criticality} />
                         </td>
@@ -442,7 +477,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
           {/* Mobile Card List (>= 48px touch targets) */}
           <div className="md:hidden space-y-2.5">
-            {filtered.map((item) => (
+            {visibleItems.map((item) => {
+              const latestArrival = latestArrivalByItem.get(item.id);
+              return (
               <div
                 key={item.id}
                 className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 space-y-3"
@@ -460,6 +497,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">
                         {item.name}
                       </p>
+                      {item.specification && (
+                        <p className="mt-0.5 text-xs text-[var(--color-text-secondary)] truncate">
+                          {item.specification}
+                        </p>
+                      )}
                       <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
                         <span className="font-mono font-medium">{item.sku}</span>
                         <span aria-hidden="true"> · </span>
@@ -467,6 +509,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         <span aria-hidden="true"> · </span>
                         <span>{CATEGORY_LABELS[item.category]}</span>
                       </p>
+                      {latestArrival && (
+                        <p className="mt-0.5 text-[11px] font-mono text-[var(--color-text-muted)]">
+                          Kedatangan: {formatDateID(latestArrival)}
+                        </p>
+                      )}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
@@ -505,8 +552,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
+
+          {remainingCount > 0 && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + 100)}
+                className="min-h-[44px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-5 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+              >
+                Tampilkan {Math.min(100, remainingCount)} lagi (sisa {remainingCount})
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

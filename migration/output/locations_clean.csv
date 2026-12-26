@@ -1,0 +1,33 @@
+﻿code,zone,rack,bin,description,is_active
+1A,Rak 1,1,A,Rak 1 Bin A (asal: 1A),true
+1B,Rak 1,1,B,Rak 1 Bin B (asal: 1B),true
+1C,Rak 1,1,C,Rak 1 Bin C (asal: 1C),true
+1E,Rak 1,1,E,Rak 1 Bin E (asal: 1E),true
+1F,Rak 1,1,F,Rak 1 Bin F (asal: 1F),true
+1G,Rak 1,1,G,Rak 1 Bin G (asal: 1G),true
+1I,Rak 1,1,I,Rak 1 Bin I (asal: 1I),true
+1J,Rak 1,1,J,Rak 1 Bin J (asal: 1J),true
+1K,Rak 1,1,K,Rak 1 Bin K (asal: 1K),true
+1M,Rak 1,1,M,Rak 1 Bin M (asal: 1M),true
+1N,Rak 1,1,N,Rak 1 Bin N (asal: 1N),true
+1O,Rak 1,1,O,Rak 1 Bin O (asal: 1O),true
+1Q,Rak 1,1,Q,Rak 1 Bin Q (asal: 1Q),true
+1S,Rak 1,1,S,Rak 1 Bin S (asal: 1S),true
+2K,Rak 2,2,K,Rak 2 Bin K (asal: 2K),true
+2O,Rak 2,2,O,Rak 2 Bin O (asal: 2O),true
+2R,Rak 2,2,R,Rak 2 Bin R (asal: 2R),true
+3-A,Rak 3,3,A,Rak 3 Bin A (asal: 3-A),true
+3-B,Rak 3,3,B,Rak 3 Bin B (asal: 3-B),true
+3-F,Rak 3,3,F,Rak 3 Bin F (asal: 3-F),true
+3-G,Rak 3,3,G,Rak 3 Bin G (asal: 3-G),true
+3-J,Rak 3,3,J,Rak 3 Bin J (asal: 3-J),true
+3-K,Rak 3,3,K,Rak 3 Bin K (asal: 3-K),true
+3-N,Rak 3,3,N,Rak 3 Bin N (asal: 3-N),true
+3-O,Rak 3,3,O,Rak 3 Bin O (asal: 3-O),true
+8H,Rak 8,8,H,Rak 8 Bin H (asal: 8H),true
+8J,Rak 8,8,J,Rak 8 Bin J (asal: 8J),true
+8K,Rak 8,8,K,Rak 8 Bin K (asal: 8K),true
+8L,Rak 8,8,L,Rak 8 Bin L (asal: 8L),true
+BELUM-DIATUR,Belum Diatur,,,Lokasi default untuk barang migrasi tanpa nomor rak,true
+RAK-4,Rak 4,4,,Rak 4 (Spare Part),true
+RAK-7,Rak 7,7,,Rak 7 (Spare Part),true

@@ -40,6 +40,8 @@ export interface ItemRow {
   id: string;
   sku: string;
   name: string;
+  specification?: string | null;
+  notes?: string | null;
   category: ItemCategory;
   sub_category: string;
   unit: string;
@@ -277,6 +279,8 @@ export function mapItem(row: ItemRow, priceMap?: Map<string, number>): Inventory
     id: row.id,
     sku: row.sku,
     name: row.name,
+    specification: row.specification ?? '',
+    notes: row.notes ?? '',
     category: row.category,
     subCategory: row.sub_category ?? '',
     unit: row.unit,

@@ -41,7 +41,7 @@ const SETTINGS_COLUMNS =
   'id, company_name, expiry_warn_days, expiry_caution_days, active_department';
 const LOCATION_COLUMNS = 'code, zone, rack, bin, description, is_active';
 const ITEM_COLUMNS =
-  'id, sku, name, category, sub_category, unit, allow_decimal, current_stock, min_stock, reorder_point, max_stock, default_location_code, photo_id, track_batch, shelf_life_days, criticality, machine_ref, lead_time_days, supplier_name, is_active, created_at, updated_at';
+  'id, sku, name, specification, notes, category, sub_category, unit, allow_decimal, current_stock, min_stock, reorder_point, max_stock, default_location_code, photo_id, track_batch, shelf_life_days, criticality, machine_ref, lead_time_days, supplier_name, is_active, created_at, updated_at';
 const BATCH_COLUMNS =
   'id, item_id, lot_number, location_code, manufacture_date, expiry_date, quantity, status, supplier_ref, received_at, updated_at';
 const PR_COLUMNS =

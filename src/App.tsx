@@ -2266,6 +2266,7 @@ function StokCekApp() {
         open={itemFormOpen}
         onClose={() => setItemFormOpen(false)}
         editingItem={editingItem}
+        existingItems={db.items}
         locations={db.locations}
         isAdmin={Boolean(isAdmin)}
         onSave={handleSaveItem}

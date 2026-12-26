@@ -1,0 +1,74 @@
+{
+  "generatedAt": "2026-12-26T13:27:06.213Z",
+  "counts": {
+    "locations": 32,
+    "itemsTotal": 2411,
+    "itemsFromLedger": 1874,
+    "itemsZeroStockMaster": 537,
+    "archivedSpareExcluded": 13,
+    "archivedMasterSkusSkipped": 3,
+    "batchesTotal": 2063,
+    "batchesActive": 1435,
+    "batchesDepleted": 628,
+    "transactionsTotal": 4085,
+    "txIn": 2059,
+    "txOut": 2026,
+    "bcTempSkus": 62,
+    "stoNotesCount": 141
+  },
+  "totals": {
+    "totalIn": 79520,
+    "totalOut": 35591,
+    "totalItemStock": 43929,
+    "totalBatchStock": 43929,
+    "diff": 0,
+    "batchDiff": 0
+  },
+  "byTab": {
+    "rows": {
+      "SPARE": 747,
+      "TOOLS": 228,
+      "INDIRECT": 1040,
+      "CONSUMABLE": 48
+    },
+    "outEvents": {
+      "SPARE": 235,
+      "TOOLS": 250,
+      "INDIRECT": 1216,
+      "CONSUMABLE": 325
+    },
+    "qtyIn": {
+      "SPARE": 16333,
+      "TOOLS": 9655,
+      "INDIRECT": 47519,
+      "CONSUMABLE": 6013
+    },
+    "qtyOut": {
+      "SPARE": 9015,
+      "TOOLS": 1096,
+      "INDIRECT": 20508,
+      "CONSUMABLE": 4972
+    },
+    "stokAkhir": {
+      "SPARE": 7318,
+      "TOOLS": 8559,
+      "INDIRECT": 27011,
+      "CONSUMABLE": 1041
+    }
+  },
+  "fixes": {
+    "headerFixes": 10,
+    "excelDateGlitchFixes": 8,
+    "nonNumericOutSkipped": 7,
+    "conflictingSkuRemaps": 6,
+    "emptyCodeAssigned": 2,
+    "missingUnitFilled": 2,
+    "clampedInDates": 11,
+    "suspectedDuplicateGroups": 6,
+    "multiUnitSkus": 23
+  },
+  "sqlBytes": {
+    "sql007": 608,
+    "sql008": 2732229
+  }
+}

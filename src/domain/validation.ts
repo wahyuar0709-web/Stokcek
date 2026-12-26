@@ -78,3 +78,47 @@ export function generateDocCode(prefix: string): string {
   }
   return `${prefix}-${yy}${mm}-${suffix}`;
 }
+
+export interface SkuPrefixOption {
+  prefix: string;
+  label: string;
+  category: 'raw_material' | 'spare_part' | 'tools_indirect';
+}
+
+export const SKU_PREFIX_SUGGESTIONS: SkuPrefixOption[] = [
+  { prefix: 'MRO-01', label: 'MRO-01 · Mekanikal / Belt / Bearing', category: 'spare_part' },
+  { prefix: 'MRO-02', label: 'MRO-02 · Elektrikal / Motor / Sensor', category: 'spare_part' },
+  { prefix: 'MRO-03', label: 'MRO-03 · Pneumatik / Hidrolik', category: 'spare_part' },
+  { prefix: 'MRO-04', label: 'MRO-04 · Tools / Cutting / Mata Bor', category: 'tools_indirect' },
+  { prefix: 'MRO-05', label: 'MRO-05 · Utility / Bangunan / Cat', category: 'tools_indirect' },
+  { prefix: 'MRO-06', label: 'MRO-06 · Container / Packaging', category: 'tools_indirect' },
+  { prefix: 'MRO-07', label: 'MRO-07 · ATK / Kebersihan / Indirect', category: 'tools_indirect' },
+  { prefix: 'MRO-08', label: 'MRO-08 · Lain-lain MRO', category: 'tools_indirect' },
+  { prefix: 'HSE-01', label: 'HSE-01 · APD / Safety', category: 'tools_indirect' },
+  { prefix: 'HSE-03', label: 'HSE-03 · Rambu / K3', category: 'tools_indirect' },
+  { prefix: 'RM-01', label: 'RM-01 · Raw Material', category: 'raw_material' },
+  { prefix: 'CAPEX-01', label: 'CAPEX-01 · Aset / Mesin', category: 'tools_indirect' },
+];
+
+export function suggestNextSku(prefix: string, existingSkus: string[]): string {
+  const cleanPrefix = normalizeSku(prefix).replace(/-+$/, '');
+  const used = new Set(existingSkus.map((s) => normalizeSku(s)));
+  const escaped = cleanPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^${escaped}-(\\d+)$`);
+  let maxNum = 0;
+  for (const sku of used) {
+    const match = sku.match(re);
+    if (match) {
+      const n = Number(match[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let seq = maxNum + 1;
+  let candidate = `${cleanPrefix}-${String(seq).padStart(3, '0')}`;
+  while (used.has(candidate)) {
+    seq += 1;
+    candidate = `${cleanPrefix}-${String(seq).padStart(3, '0')}`;
+  }
+  return candidate;
+}
+

@@ -40,6 +40,8 @@ export interface InventoryItem {
   id: string;
   sku: string;
   name: string;
+  specification?: string;
+  notes?: string;
   category: ItemCategory;
   subCategory: string;
   unit: string;
@@ -297,13 +299,37 @@ export const UNIT_OPTIONS = [
   'PCS',
   'SET',
   'UNIT',
+  'PSG',
   'EA',
   'PACK',
   'BOX',
+  'DUS',
+  'RIM',
+  'DZ',
+  'ROLL',
+  'LEMBAR',
+  'BATANG',
+  'BUKU',
   'KG',
   'GRAM',
+  'GR',
   'LITER',
   'ML',
   'METER',
-  'ROLL',
+  'M',
+  'CM',
+  'MM',
+  'JERIGEN',
+  'PAIL',
+  'GALON',
+  'BOTOL',
+  'CAN',
+  'TABUNG',
+  'TUBE',
+  'BAG',
+  'SAK',
+  'IKAT',
+  'BUNGKUS',
+  'STRIP',
+  'LOT',
 ];

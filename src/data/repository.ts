@@ -48,6 +48,8 @@ export interface UpsertItemPayload {
   id?: string;
   sku: string;
   name: string;
+  specification?: string;
+  notes?: string;
   category: ItemCategory;
   subCategory: string;
   unit: string;

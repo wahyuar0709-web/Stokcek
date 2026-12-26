@@ -1,6 +1,6 @@
 export const QTY_SCALE = 1000;
 
-const BULK_UNITS = new Set(['KG', 'GRAM', 'LITER', 'ML', 'METER', 'ROLL']);
+const BULK_UNITS = new Set(['KG', 'GRAM', 'GR', 'LITER', 'ML', 'METER', 'M', 'CM', 'MM', 'ROLL']);
 
 export function isBulkUnit(unit: string): boolean {
   return BULK_UNITS.has(unit.trim().toUpperCase());

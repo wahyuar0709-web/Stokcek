@@ -1,8 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Loader2, Trash2 } from 'lucide-react';
+import { Camera, Loader2, Sparkles, Trash2 } from 'lucide-react';
 import type { UpsertItemPayload } from '../../data/repository';
 import { isBulkUnit } from '../../domain/qty';
-import { normalizeSku, validateSkuFormat } from '../../domain/validation';
+import {
+  normalizeSku,
+  SKU_PREFIX_SUGGESTIONS,
+  suggestNextSku,
+  validateSkuFormat,
+} from '../../domain/validation';
 import type {
   CriticalityLevel,
   InventoryItem,
@@ -24,6 +29,7 @@ interface ItemFormModalProps {
   open: boolean;
   onClose: () => void;
   editingItem?: InventoryItem | null;
+  existingItems?: InventoryItem[];
   locations: WarehouseLocation[];
   isAdmin: boolean;
   onSave: (
@@ -36,12 +42,16 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   open,
   onClose,
   editingItem,
+  existingItems = [],
   locations,
   isAdmin,
   onSave,
 }) => {
   const [sku, setSku] = useState('');
+  const [skuPrefix, setSkuPrefix] = useState('MRO-01');
   const [name, setName] = useState('');
+  const [specification, setSpecification] = useState('');
+  const [notes, setNotes] = useState('');
   const [category, setCategory] = useState<ItemCategory>('spare_part');
   const [subCategory, setSubCategory] = useState('');
   const [unit, setUnit] = useState('PCS');
@@ -94,6 +104,8 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
     if (editingItem) {
       setSku(editingItem.sku);
       setName(editingItem.name);
+      setSpecification(editingItem.specification ?? '');
+      setNotes(editingItem.notes ?? '');
       setCategory(editingItem.category);
       setSubCategory(editingItem.subCategory);
       setUnit(editingItem.unit);
@@ -109,9 +121,14 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setMachineRef(editingItem.machineRef);
       setLeadTimeDays(String(editingItem.leadTimeDays));
       setSupplierName(editingItem.supplierName);
+      const matchedPrefix = editingItem.sku.match(/^([A-Z]+-\d{2})/)?.[1];
+      if (matchedPrefix) setSkuPrefix(matchedPrefix);
     } else {
       setSku('');
+      setSkuPrefix('MRO-01');
       setName('');
+      setSpecification('');
+      setNotes('');
       setCategory('spare_part');
       setSubCategory('');
       setUnit('PCS');
@@ -134,15 +151,43 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
     setCategory(next);
     if (!editingItem) {
       if (next === 'raw_material') {
+        setSkuPrefix('RM-01');
         setTrackBatch(true);
         setUnit('KG');
         setAllowDecimal(true);
+      } else if (next === 'tools_indirect') {
+        setSkuPrefix('MRO-04');
+        setTrackBatch(false);
+        setUnit('PCS');
+        setAllowDecimal(false);
       } else {
+        setSkuPrefix('MRO-01');
         setTrackBatch(false);
         setUnit('PCS');
         setAllowDecimal(false);
       }
     }
+  };
+
+  const findDuplicateItem = (rawSku: string) => {
+    const normalized = normalizeSku(rawSku);
+    if (!normalized) return null;
+    return (
+      existingItems.find(
+        (it) => normalizeSku(it.sku) === normalized && (!editingItem || it.id !== editingItem.id)
+      ) ?? null
+    );
+  };
+
+  const duplicateMatch = findDuplicateItem(sku);
+
+  const handleGenerateSku = () => {
+    const nextCode = suggestNextSku(
+      skuPrefix,
+      existingItems.map((it) => it.sku)
+    );
+    setSku(nextCode);
+    if (fieldErrors.sku) setFieldErrors((p) => ({ ...p, sku: undefined }));
   };
 
   const handleUnitChange = (next: string) => {
@@ -183,7 +228,11 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
     const nextErrors: typeof fieldErrors = {};
 
     const skuValidation = validateSkuFormat(normalizedSku);
+    const dup = findDuplicateItem(normalizedSku);
     if (skuValidation) nextErrors.sku = skuValidation;
+    else if (dup) {
+      nextErrors.sku = `Kode SKU "${normalizedSku}" sudah digunakan oleh "${dup.name}".`;
+    }
     if (!trimmedName) nextErrors.name = 'Nama barang wajib diisi.';
     if (!defaultLocationCode) nextErrors.defaultLocationCode = 'Pilih lokasi rak default.';
 
@@ -223,6 +272,8 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
         id: editingItem?.id,
         sku: normalizedSku,
         name: trimmedName,
+        specification: specification.trim(),
+        notes: notes.trim(),
         category,
         subCategory,
         unit,
@@ -305,25 +356,60 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
             <label htmlFor="item-sku" className={labelCls}>
               Kode SKU (Barcode-Safe) *
             </label>
-            <input
-              ref={skuInputRef}
-              id="item-sku"
-              type="text"
-              value={sku}
-              onChange={(e) => {
-                setSku(e.target.value.toUpperCase());
-                if (fieldErrors.sku) setFieldErrors((p) => ({ ...p, sku: undefined }));
-              }}
-              placeholder="Contoh: SP-BRG-6205"
-              required
-              aria-required="true"
-              aria-invalid={Boolean(fieldErrors.sku)}
-              aria-describedby={fieldErrors.sku ? 'item-sku-error' : undefined}
-              className={`${inputCls} font-mono ${fieldErrors.sku ? 'border-[var(--color-danger)]' : ''}`}
-            />
-            {fieldErrors.sku && (
+            <div className="mt-1 flex gap-2">
+              <input
+                ref={skuInputRef}
+                id="item-sku"
+                type="text"
+                value={sku}
+                onChange={(e) => {
+                  setSku(e.target.value.toUpperCase());
+                  if (fieldErrors.sku) setFieldErrors((p) => ({ ...p, sku: undefined }));
+                }}
+                placeholder="Contoh: MRO-01-01-001"
+                required
+                aria-required="true"
+                aria-invalid={Boolean(fieldErrors.sku || duplicateMatch)}
+                aria-describedby={fieldErrors.sku || duplicateMatch ? 'item-sku-error' : undefined}
+                className={`flex-1 min-h-[44px] sm:min-h-[40px] rounded-lg border bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] font-mono ${
+                  fieldErrors.sku || duplicateMatch
+                    ? 'border-[var(--color-danger)]'
+                    : 'border-[var(--color-border-strong)]'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={handleGenerateSku}
+                title="Buat kode otomatis berikutnya yang unik"
+                className="min-h-[44px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-3 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-bg-surface)] whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Auto
+              </button>
+            </div>
+            <div className="mt-1.5 flex items-center gap-2">
+              <select
+                aria-label="Pilih prefix kode otomatis"
+                value={skuPrefix}
+                onChange={(e) => setSkuPrefix(e.target.value)}
+                className="flex-1 min-h-[32px] rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/50 px-2 text-xs text-[var(--color-text-secondary)]"
+              >
+                {SKU_PREFIX_SUGGESTIONS.map((opt) => (
+                  <option key={opt.prefix} value={opt.prefix}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {(fieldErrors.sku || duplicateMatch) && (
               <p id="item-sku-error" role="alert" className="mt-1 text-xs font-medium text-[var(--color-danger)]">
-                {fieldErrors.sku}
+                {fieldErrors.sku ||
+                  `Kode SKU "${normalizeSku(sku)}" sudah digunakan oleh "${duplicateMatch?.name}".`}
+              </p>
+            )}
+            {editingItem && normalizeSku(sku) && normalizeSku(sku) !== editingItem.sku && !duplicateMatch && !fieldErrors.sku && (
+              <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                Riwayat transaksi lama tetap utuh dan terhubung ke barang ini.
               </p>
             )}
           </div>
@@ -369,6 +455,20 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
               {fieldErrors.name}
             </p>
           )}
+        </div>
+
+        <div>
+          <label htmlFor="item-spec" className={labelCls}>
+            Spesifikasi Teknis / Ukuran
+          </label>
+          <input
+            id="item-spec"
+            type="text"
+            value={specification}
+            onChange={(e) => setSpecification(e.target.value)}
+            placeholder="Contoh: 8x70R / 200x8x60 Z16 / 24V DC"
+            className={inputCls}
+          />
         </div>
 
         {/* Optional Photo Upload */}
@@ -470,6 +570,9 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
                   {u}
                 </option>
               ))}
+              {unit && !UNIT_OPTIONS.includes(unit) && (
+                <option value={unit}>{unit}</option>
+              )}
             </select>
           </div>
           <div>
@@ -632,6 +735,20 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
               className={inputCls}
             />
           </div>
+        </div>
+
+        <div>
+          <label htmlFor="item-notes" className={labelCls}>
+            Catatan / Kode Lama / Referensi BC &amp; STO
+          </label>
+          <textarea
+            id="item-notes"
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Contoh: Kode lama 5606-00087 · Invoice · Catatan STO"
+            className={`${inputCls} py-2 resize-y`}
+          />
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-t border-[var(--color-border-default)] pt-4">
