@@ -110,15 +110,15 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Selector Column */}
-      <div className="lg:col-span-5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 sm:p-5 space-y-4">
-        <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1">
+      <div className="lg:col-span-5 card-surface rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1 border border-[var(--color-border-default)]">
           <button
             type="button"
             onClick={() => setLabelType('sku')}
-            className={`min-h-[40px] sm:min-h-[34px] rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+            className={`min-h-[40px] sm:min-h-[34px] rounded-lg text-xs sm:text-sm font-semibold transition-all ${
               labelType === 'sku'
                 ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
-                : 'text-[var(--color-text-secondary)]'
+                : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
             }`}
           >
             Label Barang (SKU)
@@ -126,10 +126,10 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
           <button
             type="button"
             onClick={() => setLabelType('rack')}
-            className={`min-h-[40px] sm:min-h-[34px] rounded-md text-xs sm:text-sm font-semibold transition-colors ${
+            className={`min-h-[40px] sm:min-h-[34px] rounded-lg text-xs sm:text-sm font-semibold transition-all ${
               labelType === 'rack'
                 ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
-                : 'text-[var(--color-text-secondary)]'
+                : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
             }`}
           >
             Label Rak (Bin)
@@ -150,7 +150,7 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
             aria-label="Filter zona rak label"
             value={zoneFilter}
             onChange={(e) => setZoneFilter(e.target.value)}
-            className="min-h-[44px] sm:min-h-[38px] flex-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm"
+            className="min-h-[44px] sm:min-h-[38px] flex-1 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm focus:border-[var(--color-primary)] focus:outline-none"
           >
             <option value="all">Semua Zona</option>
             {zones.map((z) => (
@@ -162,14 +162,14 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
           <button
             type="button"
             onClick={selectAllVisible}
-            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)]"
+            className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] transition-colors"
           >
             Pilih Semua
           </button>
           <button
             type="button"
             onClick={clearSelection}
-            className="min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)]"
+            className="min-h-[44px] sm:min-h-[38px] rounded-xl border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] transition-colors"
           >
             Kosongkan
           </button>
@@ -271,7 +271,7 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
               ? onPrintLabels(selectedIds, format, copies)
               : onPrintRackLabels(selectedLocCodes, format, copies)
           }
-          className="w-full min-h-[48px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40"
+          className="w-full min-h-[48px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-40"
         >
           <Printer className="h-4 w-4" strokeWidth={2} />
           Cetak {currentCount * copies} {labelType === 'sku' ? 'Label Barcode' : 'Label Lokasi Rak'}
@@ -279,7 +279,7 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
       </div>
 
       {/* Live Sticker Preview */}
-      <div className="lg:col-span-7 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 sm:p-5 space-y-4">
+      <div className="lg:col-span-7 card-surface rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
             Pratinjau Stiker Code-128B (SVG Vektor)

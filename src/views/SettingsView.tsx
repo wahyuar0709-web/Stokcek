@@ -91,7 +91,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [settings]);
 
   const inputCls =
-    'mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm disabled:opacity-60';
+    'mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm focus:border-[var(--color-primary)] focus:outline-none transition-colors disabled:opacity-60';
 
   const resetLocForm = () => {
     setEditingLocCode(null);
@@ -163,7 +163,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <UserManagementSection currentUser={currentUser} onNotify={onNotify} />
 
       {/* App Install & Offline Queue */}
-      <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
+      <section className="card-surface rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
@@ -177,7 +177,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={onOpenOfflineQueue}
-              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
             >
               <RefreshCw className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
               Antrean Sinkronisasi ({outboxCount})
@@ -188,7 +188,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Company & Thresholds (Admin) */}
-      <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
+      <section className="card-surface rounded-2xl p-5 space-y-4">
         <div>
           <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
             Profil Perusahaan &amp; Ambang Kedaluwarsa
@@ -261,7 +261,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             type="button"
             disabled={savingSettings}
             onClick={() => void handleSaveSettings()}
-            className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-60 disabled:cursor-not-allowed"
+            className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
           >
             {savingSettings && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
             {savingSettings ? 'Menyimpan...' : 'Perbarui Profil & Ambang'}
@@ -270,7 +270,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Locations CRUD */}
-      <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
+      <section className="card-surface rounded-2xl p-5 space-y-4">
         <div className="flex items-center gap-2">
           <MapPin className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
           <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
@@ -409,7 +409,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Backup & Reset (Admin Only — contains full pricing data) */}
       {isAdmin && (
-        <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
+        <section className="card-surface rounded-2xl p-5 space-y-4">
           <div>
             <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
               {allowDemoReset

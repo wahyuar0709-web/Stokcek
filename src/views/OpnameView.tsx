@@ -183,7 +183,12 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
     activeSession?.status === 'completed' || activeSession?.status === 'cancelled';
 
   const inputCls =
-    'mt-1 w-full min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm';
+    'mt-1 w-full min-h-[44px] sm:min-h-[40px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm focus:border-[var(--color-primary)] focus:outline-none transition-colors';
+
+  const progressPct =
+    activeSession && activeSession.entries.length > 0
+      ? Math.round((countedCount / activeSession.entries.length) * 100)
+      : 0;
 
   return (
     <div className="space-y-5">
@@ -195,7 +200,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
           <button
             type="button"
             onClick={handleOpenCreate}
-            className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 whitespace-nowrap shrink-0"
+            className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" strokeWidth={2} />
             Buat Sesi Opname
@@ -212,18 +217,19 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Session List */}
-          <div className="lg:col-span-4 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] divide-y divide-[var(--color-border-default)] overflow-hidden">
+          <div className="lg:col-span-4 card-surface rounded-2xl divide-y divide-[var(--color-border-default)] overflow-hidden">
             {sessions.map((session) => {
               const selected = activeSession?.id === session.id;
               const done = session.entries.filter((e) => e.physicalQty !== null).length;
+              const pct = session.entries.length > 0 ? Math.round((done / session.entries.length) * 100) : 0;
               return (
                 <button
                   key={session.id}
                   type="button"
                   onClick={() => setSelectedId(session.id)}
-                  className={`w-full text-left p-4 transition-colors ${
+                  className={`w-full text-left p-4 transition-colors space-y-1.5 ${
                     selected
-                      ? 'bg-[var(--color-primary-soft)]/60'
+                      ? 'bg-[var(--color-primary-soft)]/70'
                       : 'hover:bg-[var(--color-bg-subtle)]/60'
                   }`}
                 >
@@ -233,11 +239,21 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                     </span>
                     <OpnameStatusText status={session.status} />
                   </div>
-                  <p className="mt-1 text-sm font-semibold text-[var(--color-text-primary)]">
+                  <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">
                     {session.title}
                   </p>
-                  <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                    <span className="font-mono tabular-nums">
+                  <div className="h-1.5 w-full rounded-full bg-[var(--color-bg-subtle)] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        session.status === 'completed'
+                          ? 'bg-[var(--color-success)]'
+                          : 'bg-[var(--color-primary)]'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <p className="text-xs text-[var(--color-text-muted)]">
+                    <span className="font-mono tabular-nums font-medium text-[var(--color-text-secondary)]">
                       {done}/{session.entries.length}
                     </span>{' '}
                     posisi dihitung · {session.createdByName}
@@ -249,9 +265,9 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
 
           {/* Active Session Detail */}
           {activeSession && (
-            <div className="lg:col-span-8 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
+            <div className="lg:col-span-8 card-surface rounded-2xl overflow-hidden">
               <div className="p-4 sm:p-5 border-b border-[var(--color-border-default)] flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--color-text-muted)]">
                     <span className="font-mono font-semibold text-[var(--color-text-primary)]">
                       {activeSession.code}
@@ -264,12 +280,28 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                   <h2 className="mt-1 text-base font-bold text-[var(--color-text-primary)]">
                     {activeSession.title}
                   </h2>
-                  <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
-                    Progres hitung: <strong className="font-mono tabular-nums">{countedCount}/{activeSession.entries.length}</strong> posisi
-                    {activeSession.postedAt && ` · Diposting ${formatDateTimeID(activeSession.postedAt)}`}
-                  </p>
-                  {canEdit && !isLocked && (
+                  <div className="mt-2 flex items-center gap-2.5 max-w-sm">
+                    <div className="h-2 flex-1 rounded-full bg-[var(--color-bg-subtle)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          activeSession.status === 'completed'
+                            ? 'bg-[var(--color-success)]'
+                            : 'bg-[var(--color-primary)]'
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <span className="font-mono text-xs font-semibold tabular-nums text-[var(--color-text-secondary)] shrink-0">
+                      {countedCount}/{activeSession.entries.length} ({progressPct}%)
+                    </span>
+                  </div>
+                  {activeSession.postedAt && (
                     <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                      Diposting {formatDateTimeID(activeSession.postedAt)}
+                    </p>
+                  )}
+                  {canEdit && !isLocked && (
+                    <p className="mt-1.5 text-xs text-[var(--color-text-muted)]">
                       Untuk hitung ulang posisi yang sudah diisi, kosongkan angka fisik lalu isi lagi agar acuan saldo diperbarui.
                     </p>
                   )}
@@ -281,7 +313,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                       disabled={busyAction !== null}
                       onClick={() => setConfirmCancel(true)}
                       aria-label="Batalkan sesi opname"
-                      className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] disabled:opacity-45"
+                      className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] px-3 text-xs font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] disabled:opacity-45 transition-colors"
                     >
                       {busyAction === 'cancel' ? (
                         <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
@@ -294,7 +326,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                       type="button"
                       disabled={countedCount < activeSession.entries.length || busyAction !== null}
                       onClick={() => setConfirmPost(true)}
-                      className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40 whitespace-nowrap"
+                      className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40 whitespace-nowrap transition-all"
                     >
                       {busyAction === 'post' ? (
                         <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
@@ -413,7 +445,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                   });
                                   void runEntryUpdate(activeSession.id, entry.id, next, entry.reason);
                                 }}
-                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
+                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-95 transition-all disabled:opacity-50"
                               >
                                 <Minus className="h-4 w-4" strokeWidth={2} />
                               </button>
@@ -460,7 +492,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                   }
                                 }}
                                 placeholder="Fisik"
-                                className="h-12 sm:h-10 w-24 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-center font-mono text-base sm:text-sm tabular-nums font-semibold disabled:opacity-60"
+                                className="h-12 sm:h-10 w-24 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-center font-mono text-base sm:text-sm tabular-nums font-semibold focus:border-[var(--color-primary)] focus:outline-none disabled:opacity-60"
                               />
                               <button
                                 type="button"
@@ -476,7 +508,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                   });
                                   void runEntryUpdate(activeSession.id, entry.id, next, entry.reason);
                                 }}
-                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
+                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-95 transition-all disabled:opacity-50"
                               >
                                 <Plus className="h-4 w-4" strokeWidth={2} />
                               </button>

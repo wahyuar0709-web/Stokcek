@@ -157,6 +157,9 @@ function StokCekApp() {
   const [txSearch, setTxSearch] = useState(() =>
     initialUrlRef.current.route === 'transactions' ? initialUrlRef.current.search ?? '' : ''
   );
+  const [txDateFrom, setTxDateFrom] = useState('');
+  const [txDateTo, setTxDateTo] = useState('');
+  const [txDept, setTxDept] = useState('');
   const [txLoading, setTxLoading] = useState(false);
 
   const [stockCardSummary, setStockCardSummary] = useState<StockCardSummary | null>(null);
@@ -171,9 +174,15 @@ function StokCekApp() {
   const txPageRef = useRef(1);
   const txFilterRef = useRef<'all' | TransactionType>('all');
   const txSearchRef = useRef('');
+  const txDateFromRef = useRef('');
+  const txDateToRef = useRef('');
+  const txDeptRef = useRef('');
   txPageRef.current = txPage;
   txFilterRef.current = txFilter;
   txSearchRef.current = txSearch;
+  txDateFromRef.current = txDateFrom;
+  txDateToRef.current = txDateTo;
+  txDeptRef.current = txDept;
 
   // Navigation & UI state (hydrated from URL for bookmarking & refresh)
   const [route, setRoute] = useState<AppRoute>(() => initialUrlRef.current.route);
@@ -273,13 +282,21 @@ function StokCekApp() {
         applyServerDb(res.db, user.id);
         const userMovedTxFilters =
           opts?.isBackgroundRevalidate &&
-          (txPageRef.current !== 1 || txFilterRef.current !== 'all' || txSearchRef.current !== '');
+          (txPageRef.current !== 1 ||
+            txFilterRef.current !== 'all' ||
+            txSearchRef.current !== '' ||
+            txDateFromRef.current !== '' ||
+            txDateToRef.current !== '' ||
+            txDeptRef.current !== '');
         if (!opts?.preserveFilters && !userMovedTxFilters) {
           setTxRows(res.db.transactions);
           setTxPage(1);
           setTxTotalCount(res.txTotalCount);
           setTxFilter('all');
           setTxSearch('');
+          setTxDateFrom('');
+          setTxDateTo('');
+          setTxDept('');
         }
         setDashboardSummary(res.dashboardSummary);
         setReadRpcMissing(res.readRpcMissing);
@@ -336,14 +353,26 @@ function StokCekApp() {
   );
 
   const loadTransactionsPage = useCallback(
-    async (page: number, typeFilter: 'all' | TransactionType, search: string) => {
+    async (
+      page: number,
+      typeFilter: 'all' | TransactionType,
+      search: string,
+      extra?: { dateFrom?: string; dateTo?: string; department?: string }
+    ) => {
+      const dateFrom = extra?.dateFrom ?? '';
+      const dateTo = extra?.dateTo ?? '';
+      const department = extra?.department ?? '';
+      if (dateFrom && dateTo && dateFrom > dateTo) {
+        return;
+      }
       if (qaDemoDbRef.current && qaDemoModRef.current) {
         const res = qaDemoModRef.current.filterQaDemoTransactions(
           qaDemoDbRef.current.transactions,
           page,
           TRANSACTIONS_PAGE_SIZE,
           typeFilter,
-          search
+          search,
+          { dateFrom, dateTo, department }
         );
         setTxRows(res.rows);
         setTxPage(res.page);
@@ -359,6 +388,9 @@ function StokCekApp() {
           pageSize: TRANSACTIONS_PAGE_SIZE,
           typeFilter,
           search,
+          dateFrom,
+          dateTo,
+          department,
         });
         if (seq !== txReqSeqRef.current) return;
         setTxRows(res.rows);
@@ -382,17 +414,35 @@ function StokCekApp() {
   const handleTxPageChange = useCallback(
     (nextPage: number) => {
       setTxPage(nextPage);
-      void loadTransactionsPage(nextPage, txFilter, txSearch);
+      void loadTransactionsPage(nextPage, txFilter, txSearch, {
+        dateFrom: txDateFrom,
+        dateTo: txDateTo,
+        department: txDept,
+      });
     },
-    [loadTransactionsPage, txFilter, txSearch]
+    [loadTransactionsPage, txFilter, txSearch, txDateFrom, txDateTo, txDept]
   );
 
   const handleTxFilterChange = useCallback(
-    (nextType: 'all' | TransactionType, nextSearch: string) => {
+    (
+      nextType: 'all' | TransactionType,
+      nextSearch: string,
+      extra?: { dateFrom?: string; dateTo?: string; department?: string }
+    ) => {
+      const nextFrom = extra?.dateFrom ?? txDateFromRef.current;
+      const nextTo = extra?.dateTo ?? txDateToRef.current;
+      const nextDept = extra?.department ?? txDeptRef.current;
       setTxFilter(nextType);
       setTxSearch(nextSearch);
+      setTxDateFrom(nextFrom);
+      setTxDateTo(nextTo);
+      setTxDept(nextDept);
       setTxPage(1);
-      void loadTransactionsPage(1, nextType, nextSearch);
+      void loadTransactionsPage(1, nextType, nextSearch, {
+        dateFrom: nextFrom,
+        dateTo: nextTo,
+        department: nextDept,
+      });
     },
     [loadTransactionsPage]
   );
@@ -762,6 +812,9 @@ function StokCekApp() {
     setTxTotalCount(0);
     setTxFilter('all');
     setTxSearch('');
+    setTxDateFrom('');
+    setTxDateTo('');
+    setTxDept('');
     setStockCardSummary(null);
     setStockCardError(null);
     setOutboxItems([]);
@@ -785,11 +838,25 @@ function StokCekApp() {
       const targetUser = userOverride ?? currentUserRef.current;
       if (!targetUser) return;
       const hasCustomTxView =
-        txPageRef.current !== 1 || txFilterRef.current !== 'all' || txSearchRef.current !== '';
+        txPageRef.current !== 1 ||
+        txFilterRef.current !== 'all' ||
+        txSearchRef.current !== '' ||
+        txDateFromRef.current !== '' ||
+        txDateToRef.current !== '' ||
+        txDeptRef.current !== '';
       await Promise.all([
         loadWarehouseData(targetUser, { quiet: true, preserveFilters: hasCustomTxView }),
         hasCustomTxView
-          ? loadTransactionsPage(txPageRef.current, txFilterRef.current, txSearchRef.current)
+          ? loadTransactionsPage(
+              txPageRef.current,
+              txFilterRef.current,
+              txSearchRef.current,
+              {
+                dateFrom: txDateFromRef.current,
+                dateTo: txDateToRef.current,
+                department: txDeptRef.current,
+              }
+            )
           : Promise.resolve(),
       ]);
     },
@@ -2132,6 +2199,10 @@ function StokCekApp() {
             canEdit={canEdit}
             onOpenTx={(mode) => setTxModal({ open: true, mode })}
             onSelectItem={setSelectedItemId}
+            departmentSuggestions={[
+              effectiveSettings.activeDepartment,
+              ...db.items.map((it) => it.supplierName),
+            ].filter(Boolean)}
             serverPagination={{
               page: txPage,
               pageSize: TRANSACTIONS_PAGE_SIZE,
@@ -2139,6 +2210,9 @@ function StokCekApp() {
               loading: txLoading,
               typeFilter: txFilter,
               search: txSearch,
+              dateFrom: txDateFrom,
+              dateTo: txDateTo,
+              department: txDept,
               onPageChange: handleTxPageChange,
               onFilterChange: handleTxFilterChange,
             }}

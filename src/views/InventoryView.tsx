@@ -8,6 +8,7 @@ import {
   Boxes,
   Calendar,
   Camera,
+  Download,
   Plus,
   Search,
   SlidersHorizontal,
@@ -336,16 +337,90 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           ))}
         </div>
 
-        {canEdit && (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={onAddItem}
-            className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 whitespace-nowrap shrink-0"
+            disabled={sortedItems.length === 0}
+            onClick={() => {
+              const headers = [
+                'SKU',
+                'Nama Barang',
+                'Spesifikasi',
+                'Kategori',
+                'Subkategori',
+                'Lokasi Default',
+                'Kritikalitas',
+                'Satuan',
+                'Stok Saat Ini',
+                'Stok Min',
+                'ROP',
+                'Stok Max',
+                'Tgl Kedatangan Terakhir',
+                'Supplier',
+                'Mesin / Area',
+                'Lead Time (Hari)',
+                'Status',
+                'Catatan',
+              ];
+              const escape = (val: string | number | undefined | null) => {
+                const raw = String(val ?? '');
+                const safe =
+                  typeof val === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+                return `"${safe.replace(/"/g, '""')}"`;
+              };
+              const rows = sortedItems.map((it) => {
+                const arrIso = latestArrivalByItem.get(it.id);
+                return [
+                  it.sku,
+                  it.name,
+                  it.specification ?? '',
+                  CATEGORY_LABELS[it.category],
+                  it.subCategory ?? '',
+                  it.defaultLocationCode,
+                  it.criticality,
+                  it.unit,
+                  it.currentStock,
+                  it.minStock,
+                  it.reorderPoint,
+                  it.maxStock,
+                  arrIso ? formatDateID(arrIso) : '',
+                  it.supplierName ?? '',
+                  it.machineRef ?? '',
+                  it.leadTimeDays ?? 0,
+                  it.isActive ? 'Aktif' : 'Nonaktif',
+                  it.notes ?? '',
+                ]
+                  .map(escape)
+                  .join(',');
+              });
+              const csv = '\uFEFF' + [headers.map(escape).join(','), ...rows].join('\n');
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `stokcek-inventaris-${today}.csv`;
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }}
+            data-testid="inventory-export-csv-button"
+            className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40 whitespace-nowrap transition-all"
           >
-            <Plus className="h-4 w-4" strokeWidth={2} />
-            Tambah Barang
+            <Download className="h-4 w-4" strokeWidth={1.75} />
+            Ekspor CSV
           </button>
-        )}
+          {canEdit && (
+            <button
+              type="button"
+              onClick={onAddItem}
+              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] whitespace-nowrap transition-all"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2} />
+              Tambah Barang
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Filters — collapsed secondary filters on mobile so items sit above the fold */}

@@ -145,7 +145,7 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
   return (
     <div className="space-y-6">
       {/* Own Password Change (All Users) */}
-      <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
+      <section className="card-surface rounded-2xl p-5 space-y-4">
         <div>
           <h2 className="text-base font-bold text-[var(--color-text-primary)] flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={2} />
@@ -213,7 +213,7 @@ export const UserManagementSection: React.FC<UserManagementSectionProps> = ({
 
       {/* Admin User Management */}
       {isAdmin && (
-        <section className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 space-y-4">
+        <section className="card-surface rounded-2xl p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[var(--color-text-primary)] flex items-center gap-2">

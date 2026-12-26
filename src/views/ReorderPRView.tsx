@@ -180,14 +180,14 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1 w-fit">
+        <div className="flex items-center gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1 w-fit border border-[var(--color-border-default)]">
           <button
             type="button"
             onClick={() => setTab('alerts')}
-            className={`min-h-[40px] sm:min-h-[34px] rounded-md px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap ${
+            className={`min-h-[40px] sm:min-h-[34px] rounded-lg px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-all ${
               tab === 'alerts'
                 ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-semibold shadow-xs'
-                : 'text-[var(--color-text-secondary)]'
+                : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
             }`}
           >
             Peringatan Reorder ({reorderItems.length})
@@ -195,10 +195,10 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
           <button
             type="button"
             onClick={() => setTab('prs')}
-            className={`min-h-[40px] sm:min-h-[34px] rounded-md px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap ${
+            className={`min-h-[40px] sm:min-h-[34px] rounded-lg px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-all ${
               tab === 'prs'
                 ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-semibold shadow-xs'
-                : 'text-[var(--color-text-secondary)]'
+                : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
             }`}
           >
             Daftar PR ({purchaseRequests.length})
@@ -209,7 +209,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
           <button
             type="button"
             onClick={() => onPrintPRs(activePRsForPrint)}
-            className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+            className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
           >
             <Printer className="h-4 w-4" strokeWidth={1.75} />
             Cetak Daftar PR
@@ -231,10 +231,14 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
               {reorderItems.map((item) => {
                 const existingPRs = activePrByItem.get(item.id) ?? [];
                 const suggested = Math.max(0, subQty(item.maxStock, item.currentStock));
+                const ropPct =
+                  item.reorderPoint > 0
+                    ? Math.min(100, Math.round((item.currentStock / item.reorderPoint) * 100))
+                    : 0;
                 return (
                   <div
                     key={item.id}
-                    className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 space-y-2.5"
+                    className="card-surface rounded-2xl p-4 space-y-2.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -247,11 +251,21 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                       </div>
                       <CriticalityLabel level={item.criticality} />
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <StockStatusLabel item={item} />
-                      <span className="font-mono tabular-nums text-[var(--color-text-secondary)]">
-                        Stok <strong className="text-[var(--color-text-primary)]">{formatQty(item.currentStock)}</strong> / ROP {formatQty(item.reorderPoint)} {item.unit}
-                      </span>
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <StockStatusLabel item={item} />
+                        <span className="font-mono tabular-nums text-[var(--color-text-secondary)]">
+                          Stok <strong className="text-[var(--color-text-primary)]">{formatQty(item.currentStock)}</strong> / ROP {formatQty(item.reorderPoint)} {item.unit}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-[var(--color-bg-subtle)] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            item.currentStock <= 0 ? 'bg-[var(--color-danger)]' : 'bg-[var(--color-warning)]'
+                          }`}
+                          style={{ width: `${Math.max(item.currentStock > 0 ? 4 : 0, ropPct)}%` }}
+                        />
+                      </div>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--color-border-default)]">
                       <div className="text-xs">
@@ -269,7 +283,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openPRModal(item)}
-                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-4 text-xs font-semibold text-[var(--color-on-primary)]"
+                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 text-xs font-semibold text-[var(--color-on-primary)]"
                         >
                           <Plus className="h-3.5 w-3.5" strokeWidth={2} />
                           Buat PR
@@ -282,10 +296,10 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
             </div>
 
             {/* Desktop Reorder Table */}
-            <div className="hidden md:block rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
-              <div className="overflow-x-auto">
+            <div className="hidden md:block card-surface rounded-2xl overflow-hidden">
+              <div className="overflow-x-auto max-h-[68vh] overflow-y-auto">
                 <table className="w-full text-sm">
-                  <thead className="bg-[var(--color-bg-subtle)] border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                  <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                     <tr>
                       <th className="py-3 pl-4 pr-3">Barang</th>
                       <th className="py-3 px-3">Kritikalitas</th>
@@ -377,7 +391,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
               return (
                 <div
                   key={pr.id}
-                  className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 space-y-2.5"
+                  className="card-surface rounded-2xl p-4 space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -398,15 +412,31 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                       <span className="font-mono">{pr.sku}</span> · {pr.supplierName || '—'}
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
-                    <span className="text-[var(--color-text-secondary)]">
-                      Diterima: <strong className="text-[var(--color-text-primary)]">{formatQty(pr.receivedQty)}</strong> / {formatQty(pr.requestedQty, pr.unit)}
-                    </span>
-                    {isAdmin && (
-                      <span className="font-semibold text-[var(--color-text-primary)]">
-                        {formatCurrencyIDR(pr.estimatedCost)}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+                      <span className="text-[var(--color-text-secondary)]">
+                        Diterima: <strong className="text-[var(--color-text-primary)]">{formatQty(pr.receivedQty)}</strong> / {formatQty(pr.requestedQty, pr.unit)}
                       </span>
-                    )}
+                      {isAdmin && (
+                        <span className="font-semibold text-[var(--color-text-primary)]">
+                          {formatCurrencyIDR(pr.estimatedCost)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[var(--color-bg-subtle)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          pr.status === 'received' ? 'bg-[var(--color-success)]' : 'bg-[var(--color-primary)]'
+                        }`}
+                        style={{
+                          width: `${
+                            pr.requestedQty > 0
+                              ? Math.min(100, Math.round((pr.receivedQty / pr.requestedQty) * 100))
+                              : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
                   </div>
                   {canEdit && (canReceive || nextStates.length > 0) && (
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--color-border-default)]">
@@ -414,7 +444,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onReceiveFromPR(pr)}
-                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-success)] px-3.5 text-xs font-semibold text-[var(--color-on-success)]"
+                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-success)] px-3.5 text-xs font-semibold text-[var(--color-on-success)]"
                         >
                           <ArrowDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
                           Terima IN
@@ -429,7 +459,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                             type="button"
                             disabled={isRowBusy}
                             onClick={() => void handlePRStatusClick(pr.id, st)}
-                            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 ${
+                            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 ${
                               st === 'cancelled'
                                 ? 'text-[var(--color-danger)]'
                                 : 'text-[var(--color-text-primary)]'
@@ -456,10 +486,10 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
           </div>
 
           {/* Desktop PR Table */}
-          <div className="hidden md:block rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
-            <div className="overflow-x-auto">
+          <div className="hidden md:block card-surface rounded-2xl overflow-hidden">
+            <div className="overflow-x-auto max-h-[68vh] overflow-y-auto">
               <table className="w-full text-sm">
-                <thead className="bg-[var(--color-bg-subtle)] border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                   <tr>
                     <th className="py-3 pl-4 pr-3">No. PR / Tanggal</th>
                     <th className="py-3 px-3">Barang</th>

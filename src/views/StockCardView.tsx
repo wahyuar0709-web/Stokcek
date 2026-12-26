@@ -81,12 +81,12 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
   }
 
   const inputCls =
-    'mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)]';
+    'mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none transition-colors';
 
   return (
     <div className="space-y-5">
       {/* Controls */}
-      <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 items-end">
+      <div className="card-surface rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 items-end">
         <div className="sm:col-span-2 lg:col-span-5">
           <label htmlFor="sc-item" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
             Pilih Barang
@@ -133,7 +133,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
             type="button"
             disabled={invalidRange}
             onClick={() => onPrint(selectedItem.id, startDate, endDate)}
-            className="w-full min-h-[48px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-45 whitespace-nowrap"
+            className="w-full min-h-[48px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-45 whitespace-nowrap"
           >
             <Printer className="h-4 w-4" strokeWidth={2} />
             Cetak / Simpan PDF (A4)
@@ -165,7 +165,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
       </div>
 
       {/* Preview Sheet */}
-      <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-5 sm:p-6 space-y-5">
+      <div className="card-surface rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-[var(--color-border-default)] pb-4">
           <div>
             <p className="text-xs font-semibold text-[var(--color-text-muted)]">
@@ -181,39 +181,39 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
               {selectedItem.unit}
             </p>
           </div>
-          <div className="w-40 rounded-lg border border-[var(--color-border-default)] bg-white p-2 shrink-0">
+          <div className="w-40 rounded-xl border border-[var(--color-border-default)] bg-white p-2 shrink-0">
             <BarcodeSvg value={selectedItem.sku} height={36} />
           </div>
         </div>
 
         {/* Summary KPI Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-sm">
-          <div className="rounded-lg bg-[var(--color-bg-subtle)] p-3">
+          <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-text-secondary)]">Saldo Awal</p>
             <p className="mt-1 font-mono text-lg font-bold tabular-nums">
               {formatQty(summary.openingBalance, selectedItem.unit)}
             </p>
           </div>
-          <div className="rounded-lg bg-[var(--color-success-soft)] p-3">
+          <div className="rounded-xl border border-[var(--color-success)]/20 bg-[var(--color-success-soft)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-success)]">Total Masuk</p>
             <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-success)]">
               +{formatQty(summary.totalIn)}
             </p>
           </div>
-          <div className="rounded-lg bg-[var(--color-danger-soft)] p-3">
+          <div className="rounded-xl border border-[var(--color-danger)]/20 bg-[var(--color-danger-soft)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-danger)]">Total Keluar</p>
             <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-danger)]">
               −{formatQty(summary.totalOut)}
             </p>
           </div>
-          <div className="rounded-lg bg-[var(--color-warning-soft)] p-3">
+          <div className="rounded-xl border border-[var(--color-warning)]/20 bg-[var(--color-warning-soft)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-warning)]">Penyesuaian</p>
             <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-warning)]">
               {summary.totalAdjustNet > 0 ? '+' : summary.totalAdjustNet < 0 ? '−' : ''}
               {formatQty(Math.abs(summary.totalAdjustNet))}
             </p>
           </div>
-          <div className="col-span-2 sm:col-span-1 rounded-lg bg-[var(--color-primary-soft)] p-3">
+          <div className="col-span-2 sm:col-span-1 rounded-xl border border-[var(--color-primary)]/20 bg-[var(--color-primary-soft)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-primary)]">Saldo Akhir</p>
             <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-primary)]">
               {formatQty(summary.closingBalance, selectedItem.unit)}
@@ -222,17 +222,17 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
         </div>
 
         {/* Ledger Table */}
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto rounded-xl border border-[var(--color-border-default)]">
           <table className="w-full text-sm">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm">
               <tr className="border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
-                <th className="py-2.5 pr-3">Tanggal</th>
+                <th className="py-2.5 pl-3.5 pr-3">Tanggal</th>
                 <th className="py-2.5 px-3">Jenis</th>
                 <th className="py-2.5 px-3">Lot / Lokasi</th>
                 <th className="py-2.5 px-3">Dokumen &amp; Keterangan</th>
                 <th className="py-2.5 px-3 text-right">Masuk</th>
                 <th className="py-2.5 px-3 text-right">Keluar</th>
-                <th className="py-2.5 pl-3 text-right">Saldo</th>
+                <th className="py-2.5 pl-3 pr-3.5 text-right">Saldo</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--color-border-default)]">

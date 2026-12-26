@@ -76,6 +76,9 @@ export interface TransactionsPageParams {
   pageSize?: number;
   typeFilter?: 'all' | TransactionType;
   search?: string;
+  dateFrom?: string; // YYYY-MM-DD (WIB)
+  dateTo?: string; // YYYY-MM-DD (WIB)
+  department?: string; // matches counterparty (supplier/dept/recipient)
 }
 
 export interface TransactionsPageResult {
@@ -232,6 +235,18 @@ export async function fetchTransactionsPage(
 
   if (params.typeFilter && params.typeFilter !== 'all') {
     query = query.eq('type', params.typeFilter);
+  }
+
+  if (params.dateFrom && /^\d{4}-\d{2}-\d{2}$/.test(params.dateFrom)) {
+    query = query.gte('created_at', `${params.dateFrom}T00:00:00+07:00`);
+  }
+  if (params.dateTo && /^\d{4}-\d{2}-\d{2}$/.test(params.dateTo)) {
+    query = query.lte('created_at', `${params.dateTo}T23:59:59.999+07:00`);
+  }
+
+  const safeDept = sanitizeSearchTerm(params.department ?? '');
+  if (safeDept) {
+    query = query.ilike('counterparty', `%${safeDept}%`);
   }
 
   const safeSearch = sanitizeSearchTerm(params.search ?? '');
