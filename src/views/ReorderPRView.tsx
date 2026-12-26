@@ -58,11 +58,15 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
   const [reqQty, setReqQty] = useState('');
   const [supplier, setSupplier] = useState('');
   const [notes, setNotes] = useState('');
+  const [confirmDuplicatePR, setConfirmDuplicatePR] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [qtyError, setQtyError] = useState<string | null>(null);
   const [creatingPR, setCreatingPR] = useState(false);
   const [busyPrKey, setBusyPrKey] = useState<string | null>(null);
   const creatingPRRef = useRef(false);
   const busyPrRef = useRef<Set<string>>(new Set());
+  const prQtyRef = useRef<HTMLInputElement>(null);
+  const prNotesRef = useRef<HTMLTextAreaElement>(null);
 
   const activePrByItem = useMemo(() => {
     const map = new Map<string, PurchaseRequest[]>();
@@ -97,21 +101,53 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
     setReqQty(String(suggested > 0 ? suggested : 1));
     setSupplier(item.supplierName);
     setNotes('');
+    setConfirmDuplicatePR(false);
+    setQtyError(null);
     setError(null);
   };
+
+  const modalActivePRs = prModalItem ? activePrByItem.get(prModalItem.id) ?? [] : [];
+  const hasDuplicatePR = modalActivePRs.length > 0;
+  const duplicateBlocked = hasDuplicatePR && (!confirmDuplicatePR || notes.trim().length < 5);
 
   const handleSubmitPR = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!prModalItem || creatingPRRef.current) return;
+
+    const parsedQty = Number(reqQty);
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      setQtyError('Jumlah diminta harus lebih dari 0.');
+      setError('Mohon isi jumlah permintaan beli yang valid.');
+      prQtyRef.current?.focus();
+      return;
+    }
+    if (!prModalItem.allowDecimal && !Number.isInteger(parsedQty)) {
+      setQtyError('Satuan ini tidak mengizinkan angka desimal.');
+      setError('Gunakan bilangan bulat untuk satuan ini.');
+      prQtyRef.current?.focus();
+      return;
+    }
+    setQtyError(null);
+
+    if (hasDuplicatePR && (!confirmDuplicatePR || notes.trim().length < 5)) {
+      setError(
+        'Item sudah memiliki PR aktif. Centang konfirmasi PR tambahan dan tulis alasan minimal 5 karakter.'
+      );
+      if (notes.trim().length < 5) prNotesRef.current?.focus();
+      return;
+    }
+
     creatingPRRef.current = true;
     setCreatingPR(true);
     setError(null);
     try {
       const err = await onCreatePR({
         itemId: prModalItem.id,
-        requestedQty: Number(reqQty),
+        requestedQty: parsedQty,
         supplierName: supplier,
-        notes,
+        notes: hasDuplicatePR
+          ? `[PR Tambahan dikonfirmasi] ${notes.trim()}`
+          : notes,
       });
       if (err) {
         setError(err);
@@ -537,43 +573,80 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
         subtitle={prModalItem?.name}
         size="sm"
         footer={
-          <>
-            <button
-              type="button"
-              disabled={creatingPR}
-              onClick={() => {
-                if (creatingPRRef.current) return;
-                setPrModalItem(null);
-              }}
-              className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium disabled:opacity-50"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              form="pr-form"
-              disabled={creatingPR}
-              className="min-h-[44px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed"
-            >
-              {creatingPR && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
-              {creatingPR ? 'Menyimpan...' : 'Simpan Draft PR'}
-            </button>
-          </>
+          <div className="w-full space-y-2">
+            {duplicateBlocked && (
+              <p id="pr-duplicate-hint" className="text-xs text-[var(--color-warning)] sm:text-right">
+                Centang konfirmasi PR tambahan dan isi alasan kebutuhan (min. 5 karakter) untuk melanjutkan.
+              </p>
+            )}
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                disabled={creatingPR}
+                onClick={() => {
+                  if (creatingPRRef.current) return;
+                  setPrModalItem(null);
+                }}
+                className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                form="pr-form"
+                disabled={creatingPR || duplicateBlocked}
+                aria-describedby={duplicateBlocked ? 'pr-duplicate-hint' : undefined}
+                className="min-h-[44px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed"
+              >
+                {creatingPR && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
+                {creatingPR
+                  ? 'Menyimpan...'
+                  : hasDuplicatePR
+                    ? 'Simpan PR Tambahan'
+                    : 'Simpan Draft PR'}
+              </button>
+            </div>
+          </div>
         }
       >
         {prModalItem && (
-          <form id="pr-form" onSubmit={handleSubmitPR} className="space-y-4">
+          <form id="pr-form" onSubmit={handleSubmitPR} noValidate className="space-y-4">
             {error && (
-              <p className="rounded-lg bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]">
+              <p
+                role="alert"
+                className="rounded-lg border border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]"
+              >
                 {error}
               </p>
             )}
-            {(activePrByItem.get(prModalItem.id)?.length ?? 0) > 0 && (
-              <div className="flex items-start gap-2 rounded-lg bg-[var(--color-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--color-warning)]">
-                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={2} />
-                <span>
-                  Perhatian: item ini sudah memiliki PR aktif. Pastikan tidak terjadi pemesanan ganda.
-                </span>
+            {hasDuplicatePR && (
+              <div className="rounded-lg border border-[var(--color-warning)]/60 bg-[var(--color-warning-soft)] p-3 space-y-2.5 text-xs text-[var(--color-warning)]">
+                <div className="flex items-start gap-2 font-semibold">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={2} />
+                  <span>
+                    Item ini sudah memiliki {modalActivePRs.length} PR aktif:
+                  </span>
+                </div>
+                <ul className="space-y-1 pl-6 list-disc font-mono text-[11px] text-[var(--color-text-primary)]">
+                  {modalActivePRs.map((ap) => (
+                    <li key={ap.id}>
+                      <strong>{ap.prNumber}</strong> · {PR_STATUS_LABELS[ap.status]} ·{' '}
+                      {formatQty(ap.receivedQty)}/{formatQty(ap.requestedQty, ap.unit)}
+                      {ap.supplierName ? ` · ${ap.supplierName}` : ''}
+                    </li>
+                  ))}
+                </ul>
+                <label className="flex items-start gap-2 pt-1 text-[var(--color-text-primary)] cursor-pointer font-medium">
+                  <input
+                    type="checkbox"
+                    checked={confirmDuplicatePR}
+                    onChange={(e) => setConfirmDuplicatePR(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded accent-[var(--color-primary)]"
+                  />
+                  <span>
+                    Saya sudah memeriksa PR aktif di atas dan tetap perlu membuat PR tambahan.
+                  </span>
+                </label>
               </div>
             )}
             <div>
@@ -581,15 +654,29 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                 Jumlah Diminta ({prModalItem.unit}) *
               </label>
               <input
+                ref={prQtyRef}
                 id="pr-qty"
                 type="number"
                 min={prModalItem.allowDecimal ? '0.001' : '1'}
                 step={prModalItem.allowDecimal ? '0.001' : '1'}
                 value={reqQty}
-                onChange={(e) => setReqQty(e.target.value)}
+                onChange={(e) => {
+                  setReqQty(e.target.value);
+                  if (qtyError) setQtyError(null);
+                }}
                 required
-                className="mt-1 w-full min-h-[44px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 font-mono text-base sm:text-sm tabular-nums"
+                aria-required="true"
+                aria-invalid={Boolean(qtyError)}
+                aria-describedby={qtyError ? 'pr-qty-error' : undefined}
+                className={`mt-1 w-full min-h-[44px] rounded-lg border bg-[var(--color-bg-surface)] px-3 font-mono text-base sm:text-sm tabular-nums ${
+                  qtyError ? 'border-[var(--color-danger)]' : 'border-[var(--color-border-strong)]'
+                }`}
               />
+              {qtyError && (
+                <p id="pr-qty-error" role="alert" className="mt-1 text-xs font-medium text-[var(--color-danger)]">
+                  {qtyError}
+                </p>
+              )}
             </div>
             <div>
               <label htmlFor="pr-supplier" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
@@ -605,14 +692,23 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
             </div>
             <div>
               <label htmlFor="pr-notes" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-                Catatan Prioritas / Kebutuhan
+                {hasDuplicatePR
+                  ? 'Alasan PR Tambahan / Kebutuhan * (min. 5 karakter)'
+                  : 'Catatan Prioritas / Kebutuhan'}
               </label>
               <textarea
+                ref={prNotesRef}
                 id="pr-notes"
                 rows={2}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Contoh: Diperlukan sebelum jadwal PM minggu depan."
+                required={hasDuplicatePR}
+                aria-required={hasDuplicatePR}
+                placeholder={
+                  hasDuplicatePR
+                    ? 'Jelaskan mengapa PR tambahan diperlukan meski sudah ada PR aktif.'
+                    : 'Contoh: Diperlukan sebelum jadwal PM minggu depan.'
+                }
                 className="mt-1 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 py-2 text-base sm:text-sm"
               />
             </div>

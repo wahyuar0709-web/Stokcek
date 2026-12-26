@@ -35,6 +35,41 @@ import { getSupabaseClient } from './supabase';
 
 export const TRANSACTIONS_PAGE_SIZE = 50;
 const CHUNK_SIZE = 500; // Always below Supabase's 1,000-row default cap
+const DATA_TIMEOUT_MS = 20_000;
+
+const SETTINGS_COLUMNS =
+  'id, company_name, expiry_warn_days, expiry_caution_days, active_department';
+const LOCATION_COLUMNS = 'code, zone, rack, bin, description, is_active';
+const ITEM_COLUMNS =
+  'id, sku, name, category, sub_category, unit, allow_decimal, current_stock, min_stock, reorder_point, max_stock, default_location_code, photo_id, track_batch, shelf_life_days, criticality, machine_ref, lead_time_days, supplier_name, is_active, created_at, updated_at';
+const BATCH_COLUMNS =
+  'id, item_id, lot_number, location_code, manufacture_date, expiry_date, quantity, status, supplier_ref, received_at, updated_at';
+const PR_COLUMNS =
+  'id, pr_number, item_id, sku, item_name, unit, criticality, current_stock_at_create, reorder_point, requested_qty, received_qty, supplier_name, status, notes, requested_by_name, created_at, updated_at';
+const STOCK_COUNT_COLUMNS =
+  'id, code, title, scope_type, scope_value, status, created_by_name, posted_at, created_at, updated_at';
+const STOCK_COUNT_ENTRY_COLUMNS =
+  'id, session_id, item_id, sku, item_name, unit, allow_decimal, pos_id, lot_number, location_code, expiry_date, snapshot_system_qty, system_qty_at_count, physical_qty, live_stock_at_post, variance_at_post, had_conflict, adjusted, adjustment_tx_id, reason';
+const TRANSACTION_COLUMNS =
+  'id, group_ref, type, item_id, sku, item_name, unit, pos_id, lot_number, expiry_date, qty, signed_delta, balance_before, balance_after, from_location, to_location, pr_id, reference_doc, counterparty, reason, notes, actor_name, actor_role, created_at';
+
+async function withQueryTimeout<T>(
+  promiseLike: PromiseLike<T>,
+  timeoutMessage: string,
+  timeoutMs = DATA_TIMEOUT_MS
+): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error(timeoutMessage));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([Promise.resolve(promiseLike), timeoutPromise]);
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
+  }
+}
 
 export interface TransactionsPageParams {
   page: number; // 1-indexed
@@ -55,6 +90,7 @@ export interface InitialWarehouseDataResult {
   txTotalCount: number;
   dashboardSummary: DashboardSummary | null;
   readRpcMissing: boolean;
+  syncedAt: string;
 }
 
 function isRpcMissingError(err: { code?: string; message?: string } | null | undefined): boolean {
@@ -94,7 +130,10 @@ async function fetchAllPaged<T>(
 
   while (from < maxRows) {
     const to = from + CHUNK_SIZE - 1;
-    const { data, error } = await fetchChunk(from, to);
+    const { data, error } = await withQueryTimeout(
+      fetchChunk(from, to),
+      `${fallbackError} Permintaan melewati batas waktu.`
+    );
     if (error) {
       throw toFriendlyDbError(error, fallbackError);
     }
@@ -187,7 +226,7 @@ export async function fetchTransactionsPage(
 
   let query = supabase
     .from('transactions')
-    .select('*', { count: 'exact' })
+    .select(TRANSACTION_COLUMNS, { count: 'exact' })
     .order('created_at', { ascending: false })
     .order('id', { ascending: false });
 
@@ -214,7 +253,10 @@ export async function fetchTransactionsPage(
     );
   }
 
-  const { data, count, error } = await query.range(from, to);
+  const { data, count, error } = await withQueryTimeout(
+    query.range(from, to),
+    'Riwayat transaksi melewati batas waktu. Periksa koneksi jaringan Anda.'
+  );
   if (error) {
     throw toFriendlyDbError(error, 'Gagal memuat riwayat transaksi.');
   }
@@ -235,10 +277,13 @@ export async function fetchDashboardSummary(
   cautionDays: number
 ): Promise<{ summary: DashboardSummary | null; rpcMissing: boolean }> {
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase.rpc('rpc_dashboard_summary', {
-    p_warn_days: warnDays,
-    p_caution_days: cautionDays,
-  });
+  const { data, error } = await withQueryTimeout(
+    supabase.rpc('rpc_dashboard_summary', {
+      p_warn_days: warnDays,
+      p_caution_days: cautionDays,
+    }),
+    'Ringkasan dasbor melewati batas waktu.'
+  );
 
   if (error) {
     if (isRpcMissingError(error)) {
@@ -326,12 +371,15 @@ export async function fetchInitialWarehouseData(
     itemPriceRows,
     prPriceRows,
   ] = await Promise.all([
-    supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
+    withQueryTimeout(
+      supabase.from('settings').select(SETTINGS_COLUMNS).eq('id', 1).maybeSingle(),
+      'Pengaturan gudang melewati batas waktu.'
+    ),
     fetchAllPaged<LocationRow>(
       (from, to) =>
         supabase
           .from('locations')
-          .select('*')
+          .select(LOCATION_COLUMNS)
           .order('code', { ascending: true })
           .range(from, to),
       'Gagal memuat daftar lokasi rak.'
@@ -340,7 +388,7 @@ export async function fetchInitialWarehouseData(
       (from, to) =>
         supabase
           .from('items')
-          .select('*')
+          .select(ITEM_COLUMNS)
           .order('sku', { ascending: true })
           .range(from, to),
       'Gagal memuat master barang.'
@@ -349,7 +397,7 @@ export async function fetchInitialWarehouseData(
       (from, to) =>
         supabase
           .from('batches')
-          .select('*')
+          .select(BATCH_COLUMNS)
           .neq('status', 'depleted')
           .gt('quantity', 0)
           .order('id', { ascending: true })
@@ -360,7 +408,7 @@ export async function fetchInitialWarehouseData(
       (from, to) =>
         supabase
           .from('purchase_requests')
-          .select('*')
+          .select(PR_COLUMNS)
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })
           .range(from, to),
@@ -370,7 +418,7 @@ export async function fetchInitialWarehouseData(
       (from, to) =>
         supabase
           .from('stock_counts')
-          .select('*')
+          .select(STOCK_COUNT_COLUMNS)
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })
           .range(from, to),
@@ -380,7 +428,7 @@ export async function fetchInitialWarehouseData(
       (from, to) =>
         supabase
           .from('stock_count_entries')
-          .select('*')
+          .select(STOCK_COUNT_ENTRY_COLUMNS)
           .order('id', { ascending: true })
           .range(from, to),
       'Gagal memuat rincian stock opname.'
@@ -466,6 +514,7 @@ export async function fetchInitialWarehouseData(
     txTotalCount: txPage.totalCount,
     dashboardSummary,
     readRpcMissing,
+    syncedAt: new Date().toISOString(),
   };
 }
 

@@ -8,15 +8,53 @@ import {
   validateUsername,
 } from './supabase';
 
+export type AuthErrorCode =
+  | 'invalid_credentials'
+  | 'rate_limited'
+  | 'disabled'
+  | 'network'
+  | 'timeout'
+  | 'server'
+  | 'validation'
+  | 'forbidden'
+  | 'unknown';
+
 export class AuthServiceError extends Error {
   status: number;
   isNetwork: boolean;
+  code: AuthErrorCode;
 
-  constructor(message: string, status = 400, isNetwork = false) {
+  constructor(
+    message: string,
+    status = 400,
+    isNetwork = false,
+    code: AuthErrorCode = isNetwork ? 'network' : status === 403 ? 'forbidden' : status >= 500 ? 'server' : 'unknown'
+  ) {
     super(message);
     this.name = 'AuthServiceError';
     this.status = status;
     this.isNetwork = isNetwork;
+    this.code = code;
+  }
+}
+
+const AUTH_REQUEST_TIMEOUT_MS = 15_000;
+
+async function withAuthTimeout<T>(
+  promise: Promise<T>,
+  timeoutMessage: string,
+  timeoutMs = AUTH_REQUEST_TIMEOUT_MS
+): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new AuthServiceError(timeoutMessage, 504, true, 'timeout'));
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
   }
 }
 
@@ -89,24 +127,31 @@ async function parseFunctionError(err: unknown, fallback: string): Promise<AuthS
 
 async function fetchProfileById(userId: string): Promise<AuthUser> {
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('id, username, display_name, role, is_active, created_at, updated_at')
-    .eq('id', userId)
-    .single();
+  const { data, error } = await withAuthTimeout(
+    Promise.resolve(
+      supabase
+        .from('profiles')
+        .select('id, username, display_name, role, is_active, created_at, updated_at')
+        .eq('id', userId)
+        .single()
+    ),
+    'Memuat profil akun melewati batas waktu. Periksa koneksi jaringan lalu coba lagi.'
+  );
 
   if (error) {
     if (isLikelyNetworkError(error)) {
       throw new AuthServiceError(
         'Tidak dapat terhubung ke server Supabase untuk memuat profil.',
         0,
-        true
+        true,
+        'network'
       );
     }
     throw new AuthServiceError(
       'Profil akun tidak ditemukan. Hubungi Admin untuk memastikan profil terdaftar.',
       403,
-      false
+      false,
+      'forbidden'
     );
   }
 
@@ -120,7 +165,8 @@ async function fetchProfileById(userId: string): Promise<AuthUser> {
     throw new AuthServiceError(
       'Akun Anda sedang dinonaktifkan. Hubungi Admin gudang.',
       403,
-      false
+      false,
+      'disabled'
     );
   }
   return profile;
@@ -132,13 +178,17 @@ export const authService = {
   async getSessionUser(): Promise<AuthUser | null> {
     if (!isSupabaseConfigured()) return null;
     const supabase = getSupabaseClient();
-    const { data, error } = await supabase.auth.getSession();
+    const { data, error } = await withAuthTimeout(
+      supabase.auth.getSession(),
+      'Pemeriksaan sesi lokal melewati batas waktu. Silakan coba lagi.'
+    );
     if (error) {
       if (isLikelyNetworkError(error)) {
         throw new AuthServiceError(
           'Tidak dapat memverifikasi sesi karena gangguan jaringan.',
           0,
-          true
+          true,
+          'network'
         );
       }
       return null;
@@ -147,13 +197,17 @@ export const authService = {
     if (!sessionUser) return null;
 
     // Validate live session against Supabase Auth server when online
-    const { data: verified, error: verifyErr } = await supabase.auth.getUser();
+    const { data: verified, error: verifyErr } = await withAuthTimeout(
+      supabase.auth.getUser(),
+      'Validasi sesi ke server melewati batas waktu. Periksa koneksi jaringan lalu coba lagi.'
+    );
     if (verifyErr) {
       if (isLikelyNetworkError(verifyErr)) {
         throw new AuthServiceError(
           'Tidak dapat terhubung ke server Supabase untuk memvalidasi sesi.',
           0,
-          true
+          true,
+          'network'
         );
       }
       try {
@@ -161,7 +215,12 @@ export const authService = {
       } catch {
         // Ignore cleanup failure
       }
-      throw new AuthServiceError('Sesi login telah berakhir. Silakan masuk kembali.', 401, false);
+      throw new AuthServiceError(
+        'Sesi login telah berakhir. Silakan masuk kembali.',
+        401,
+        false,
+        'invalid_credentials'
+      );
     }
     if (!verified.user) return null;
     return fetchProfileById(verified.user.id);
@@ -181,35 +240,18 @@ export const authService = {
     }
     const supabase = getSupabaseClient();
     const email = usernameToEmail(username);
-    const LOGIN_TIMEOUT_MS = 15_000;
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutId = setTimeout(() => {
-        reject(
-          new AuthServiceError(
-            'Permintaan login melewati batas waktu. Periksa koneksi jaringan lalu coba lagi.',
-            504,
-            true
-          )
-        );
-      }, LOGIN_TIMEOUT_MS);
-    });
-    let result: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>;
-    try {
-      result = await Promise.race([
-        supabase.auth.signInWithPassword({ email, password }),
-        timeoutPromise,
-      ]);
-    } finally {
-      if (timeoutId !== undefined) clearTimeout(timeoutId);
-    }
+    const result = await withAuthTimeout(
+      supabase.auth.signInWithPassword({ email, password }),
+      'Permintaan login melewati batas waktu. Periksa koneksi jaringan lalu coba lagi.'
+    );
     const { data, error } = result;
     if (error) {
       if (isLikelyNetworkError(error)) {
         throw new AuthServiceError(
           'Tidak dapat terhubung ke server Supabase. Periksa koneksi jaringan Anda.',
           0,
-          true
+          true,
+          'network'
         );
       }
       const rawMsg = error.message.toLowerCase();
@@ -217,20 +259,33 @@ export const authService = {
         throw new AuthServiceError(
           'Akun Anda sedang dinonaktifkan. Hubungi Admin gudang.',
           403,
-          false
+          false,
+          'disabled'
         );
       }
       if (rawMsg.includes('rate limit') || rawMsg.includes('too many')) {
         throw new AuthServiceError(
           'Terlalu banyak percobaan login. Tunggu beberapa saat lalu coba lagi.',
           429,
-          false
+          false,
+          'rate_limited'
         );
       }
-      throw new AuthServiceError('Username atau password tidak sesuai.', 401, false);
+      // Expected auth outcome: keep message generic without leaking account existence
+      throw new AuthServiceError(
+        'Email/username atau password tidak sesuai.',
+        401,
+        false,
+        'invalid_credentials'
+      );
     }
     if (!data.user) {
-      throw new AuthServiceError('Gagal masuk ke akun. Silakan coba lagi.', 401, false);
+      throw new AuthServiceError(
+        'Gagal masuk ke akun. Silakan coba lagi.',
+        401,
+        false,
+        'invalid_credentials'
+      );
     }
     return fetchProfileById(data.user.id);
   },

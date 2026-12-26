@@ -89,6 +89,23 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [lastSecondaryRoute, setLastSecondaryRoute] = useState<AppRoute | null>(() => {
+    try {
+      const saved = window.localStorage.getItem('stokcek_last_secondary_route');
+      if (
+        saved === 'transactions' ||
+        saved === 'reorder' ||
+        saved === 'stock-card' ||
+        saved === 'labels' ||
+        saved === 'settings'
+      ) {
+        return saved;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return null;
+  });
   const moreSheetRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
 
@@ -145,6 +162,14 @@ export const AppShell: React.FC<AppShellProps> = ({
   const moreAlertCount = mobileSecondary.reduce((acc, item) => acc + (item.count ?? 0), 0);
 
   const handleNav = (id: AppRoute) => {
+    if (mobileSecondaryIds.includes(id)) {
+      setLastSecondaryRoute(id);
+      try {
+        window.localStorage.setItem('stokcek_last_secondary_route', id);
+      } catch {
+        // Ignore storage errors
+      }
+    }
     onNavigate(id);
     setMoreOpen(false);
   };
@@ -630,6 +655,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                   >
                     <Icon className="h-5 w-5 shrink-0" strokeWidth={1.75} />
                     <span className="flex-1 text-left">{item.label}</span>
+                    {lastSecondaryRoute === item.id && !active && (
+                      <span className="text-[11px] font-medium text-[var(--color-text-muted)]">
+                        Terakhir
+                      </span>
+                    )}
                     {typeof item.count === 'number' && item.count > 0 && (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-muted)]">
                         {item.count}

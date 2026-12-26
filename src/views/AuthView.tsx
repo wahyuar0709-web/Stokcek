@@ -18,6 +18,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
   const [retryableError, setRetryableError] = useState(false);
   const [usernameError, setUsernameError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const errorAlertRef = useRef<HTMLDivElement>(null);
@@ -37,7 +38,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
     setError(null);
     setRetryableError(false);
     const trimmedUsername = username.trim();
-    const nextUsernameError = trimmedUsername ? null : 'Username wajib diisi.';
+    const nextUsernameError = trimmedUsername ? null : 'Email atau username wajib diisi.';
     const nextPasswordError = password ? null : 'Password wajib diisi.';
 
     setUsernameError(nextUsernameError);
@@ -133,7 +134,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
               Masuk ke Sistem Gudang
             </h2>
             <p className="mt-1 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-              Masukkan username dan password yang dibuat oleh Admin untuk mengakses katalog, transaksi, dan laporan stok.
+              Masukkan email atau username dan password yang dibuat oleh Admin untuk mengakses katalog, transaksi, dan laporan stok.
             </p>
           </div>
 
@@ -182,7 +183,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
           <form method="post" onSubmit={handleSubmit} noValidate className="space-y-4">
             <div>
               <label htmlFor="auth-username" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-                Username *
+                Email atau username *
               </label>
               <input
                 ref={usernameRef}
@@ -207,7 +208,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
                     setRetryableError(false);
                   }
                 }}
-                placeholder="Masukkan username"
+                placeholder="Masukkan email atau username"
                 className={`mt-1.5 ${inputBaseCls} ${inputBorderCls(Boolean(usernameError))} font-mono`}
               />
               {usernameError && (
@@ -285,6 +286,26 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
               {loading && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} aria-hidden="true" />}
               {loading ? 'Memeriksa...' : 'Masuk'}
             </button>
+
+            <div className="pt-1 text-center">
+              <button
+                type="button"
+                aria-expanded={helpOpen}
+                aria-controls="auth-help-panel"
+                onClick={() => setHelpOpen((v) => !v)}
+                className="text-xs font-medium text-[var(--color-primary)] hover:underline"
+              >
+                {helpOpen ? 'Sembunyikan bantuan login' : 'Lupa password atau butuh bantuan login?'}
+              </button>
+              {helpOpen && (
+                <div
+                  id="auth-help-panel"
+                  className="mt-2.5 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] px-3.5 py-2.5 text-left text-xs leading-relaxed text-[var(--color-text-secondary)]"
+                >
+                  Pendaftaran publik dan reset password mandiri dinonaktifkan demi keamanan gudang. Hubungi Admin gudang PT Rayard Deli Indonesia untuk reset password atau aktivasi akun.
+                </div>
+              )}
+            </div>
           </form>
         </section>
 

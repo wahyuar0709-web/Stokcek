@@ -13,9 +13,10 @@ function isQaDemoEnabled(): boolean {
 import { classifyExpiry, formatDateTimeID, getTodayWIB } from './domain/dates';
 import { isPositionExpired, sortPositionsFEFO, type StockCardSummary } from './domain/fefo';
 import { formatQty } from './domain/qty';
-import { canWrite, generateIdempotencyKey } from './domain/validation';
+import { canWrite, generateIdempotencyKey, isActivePRStatus } from './domain/validation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
+import { buildAppUrl, parseAppUrl } from './utils/urlRoute';
 import { authService, AuthServiceError } from './services/authService';
 import { backupService } from './services/backupService';
 import { dataService, TRANSACTIONS_PAGE_SIZE } from './services/dataService';
@@ -105,15 +106,27 @@ function StokCekApp() {
 
   // Auth & boot state
   const [bootLoading, setBootLoading] = useState(true);
+  const [bootSlow, setBootSlow] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
   const [allowDemoReset, setAllowDemoReset] = useState(false);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [db, setDb] = useState<WarehouseDatabase | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem('stokcek_last_synced_at');
+    } catch {
+      return null;
+    }
+  });
   const [qaDemoActive, setQaDemoActive] = useState(false);
   const qaDemoDbRef = useRef<WarehouseDatabase | null>(null);
   const qaDemoModRef = useRef<typeof QaDemoModule | null>(null);
+
+  // Initial URL parse (preserves deep link across auth redirect)
+  const initialUrlRef = useRef(parseAppUrl());
+  const isPopStateRef = useRef(false);
 
   // Fase 3 Supabase read state (paginated transactions & RPC summaries)
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
@@ -121,10 +134,14 @@ function StokCekApp() {
   const [rpcBannerDismissed, setRpcBannerDismissed] = useState(false);
 
   const [txRows, setTxRows] = useState<InventoryTransaction[]>([]);
-  const [txPage, setTxPage] = useState(1);
+  const [txPage, setTxPage] = useState(() => initialUrlRef.current.txPage ?? 1);
   const [txTotalCount, setTxTotalCount] = useState(0);
-  const [txFilter, setTxFilter] = useState<'all' | TransactionType>('all');
-  const [txSearch, setTxSearch] = useState('');
+  const [txFilter, setTxFilter] = useState<'all' | TransactionType>(
+    () => initialUrlRef.current.txType ?? 'all'
+  );
+  const [txSearch, setTxSearch] = useState(() =>
+    initialUrlRef.current.route === 'transactions' ? initialUrlRef.current.search ?? '' : ''
+  );
   const [txLoading, setTxLoading] = useState(false);
 
   const [stockCardSummary, setStockCardSummary] = useState<StockCardSummary | null>(null);
@@ -142,12 +159,20 @@ function StokCekApp() {
   txFilterRef.current = txFilter;
   txSearchRef.current = txSearch;
 
-  // Navigation & UI state
-  const [route, setRoute] = useState<AppRoute>('dashboard');
-  const [globalSearch, setGlobalSearch] = useState('');
-  const [inventoryStatusPreset, setInventoryStatusPreset] = useState<'all' | 'low' | 'out' | 'fefo'>('all');
-  const [stockCardItemId, setStockCardItemId] = useState<string | undefined>(undefined);
-  const [labelsItemId, setLabelsItemId] = useState<string | undefined>(undefined);
+  // Navigation & UI state (hydrated from URL for bookmarking & refresh)
+  const [route, setRoute] = useState<AppRoute>(() => initialUrlRef.current.route);
+  const [globalSearch, setGlobalSearch] = useState(() =>
+    initialUrlRef.current.route === 'inventory' ? initialUrlRef.current.search ?? '' : ''
+  );
+  const [inventoryStatusPreset, setInventoryStatusPreset] = useState<'all' | 'low' | 'out' | 'fefo'>(
+    () => initialUrlRef.current.inventoryStatus ?? 'all'
+  );
+  const [stockCardItemId, setStockCardItemId] = useState<string | undefined>(() =>
+    initialUrlRef.current.route === 'stock-card' ? initialUrlRef.current.itemId : undefined
+  );
+  const [labelsItemId, setLabelsItemId] = useState<string | undefined>(() =>
+    initialUrlRef.current.route === 'labels' ? initialUrlRef.current.itemId : undefined
+  );
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [itemFormOpen, setItemFormOpen] = useState(false);
@@ -236,6 +261,12 @@ function StokCekApp() {
         }
         setDashboardSummary(res.dashboardSummary);
         setReadRpcMissing(res.readRpcMissing);
+        setLastSyncedAt(res.syncedAt);
+        try {
+          window.localStorage.setItem('stokcek_last_synced_at', res.syncedAt);
+        } catch {
+          // Ignore storage errors
+        }
         if (!opts?.preserveFilters) {
           setStockCardSummary(null);
           setStockCardError(null);
@@ -533,6 +564,81 @@ function StokCekApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // F-01: Reveal recovery actions if bootstrap or initial data fetch takes > 5 seconds
+  useEffect(() => {
+    const waiting = bootLoading || Boolean(currentUser && !db && !dataError);
+    if (!waiting) {
+      setBootSlow(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setBootSlow(true), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [bootLoading, currentUser, db, dataError]);
+
+  // F-04: Sync active route and key filters to browser URL (bookmarkable + Back/Forward)
+  useEffect(() => {
+    if (!currentUser || typeof window === 'undefined') return;
+    if (isPopStateRef.current) {
+      isPopStateRef.current = false;
+      return;
+    }
+    const nextUrl = buildAppUrl({
+      route,
+      search: route === 'inventory' ? globalSearch : route === 'transactions' ? txSearch : undefined,
+      inventoryStatus: route === 'inventory' ? inventoryStatusPreset : undefined,
+      itemId:
+        route === 'stock-card'
+          ? stockCardItemId
+          : route === 'labels'
+            ? labelsItemId
+            : undefined,
+      txType: route === 'transactions' ? txFilter : undefined,
+      txPage: route === 'transactions' ? txPage : undefined,
+    });
+    const currentUrl = `${window.location.pathname}${window.location.search}`;
+    if (currentUrl !== nextUrl) {
+      const nextPath = nextUrl.split('?')[0];
+      if (nextPath !== window.location.pathname) {
+        window.history.pushState(null, '', nextUrl);
+      } else {
+        window.history.replaceState(null, '', nextUrl);
+      }
+    }
+  }, [
+    currentUser,
+    route,
+    globalSearch,
+    inventoryStatusPreset,
+    stockCardItemId,
+    labelsItemId,
+    txFilter,
+    txSearch,
+    txPage,
+  ]);
+
+  // F-04: Handle browser Back/Forward buttons
+  useEffect(() => {
+    const handlePopState = () => {
+      const parsed = parseAppUrl();
+      isPopStateRef.current = true;
+      setRoute(parsed.route);
+      if (parsed.route === 'inventory') {
+        setGlobalSearch(parsed.search ?? '');
+        setInventoryStatusPreset(parsed.inventoryStatus ?? 'all');
+      } else if (parsed.route === 'transactions') {
+        setTxSearch(parsed.search ?? '');
+        setTxFilter(parsed.txType ?? 'all');
+        setTxPage(parsed.txPage ?? 1);
+      } else if (parsed.route === 'stock-card') {
+        setStockCardItemId(parsed.itemId);
+      } else if (parsed.route === 'labels') {
+        setLabelsItemId(parsed.itemId);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
   const handleLogout = useCallback(async () => {
     if (qaDemoDbRef.current) {
       qaDemoDbRef.current = null;
@@ -577,6 +683,15 @@ function StokCekApp() {
     if (prevUid) {
       await clearUserCache(prevUid);
     }
+    try {
+      window.localStorage.removeItem('stokcek_last_synced_at');
+    } catch {
+      // Ignore storage errors
+    }
+    setLastSyncedAt(null);
+    setBootLoading(false);
+    setBootSlow(false);
+    setBootError(null);
     currentUserIdRef.current = null;
     setCurrentUser(null);
     setDb(null);
@@ -598,6 +713,9 @@ function StokCekApp() {
     setRoute('dashboard');
     setGlobalSearch('');
     setReadNotifIds(new Set());
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
   }, []);
 
   const currentUserRef = useRef<AuthUser | null>(null);
@@ -1536,6 +1654,14 @@ function StokCekApp() {
       pushToast('info', 'Draft PR sedang dibuat, mohon tunggu...');
       return 'Permintaan sedang diproses.';
     }
+    const hasActivePr = Boolean(
+      db?.purchaseRequests.some(
+        (pr) => pr.itemId === payload.itemId && isActivePRStatus(pr.status)
+      )
+    );
+    if (hasActivePr && !payload.notes.includes('[PR Tambahan dikonfirmasi]')) {
+      return 'Item sudah memiliki PR aktif. Gunakan konfirmasi PR tambahan beserta alasan kebutuhan.';
+    }
     inFlightOpsRef.current.add(opKey);
     try {
       const res = await writeService.createPR(payload);
@@ -1703,8 +1829,40 @@ function StokCekApp() {
   // --- Boot & Auth Screens ---
   if (bootLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] text-sm text-[var(--color-text-secondary)]">
-        Menghubungkan ke server StokCek...
+      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4">
+        <div className="max-w-md w-full rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 text-center space-y-4">
+          <h1 className="text-base font-bold text-[var(--color-text-primary)]">
+            Menghubungkan ke StokCek
+          </h1>
+          <p role="status" aria-live="polite" className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
+            {bootSlow
+              ? 'Koneksi membutuhkan waktu lebih lama dari biasanya. Anda dapat mencoba ulang atau masuk kembali.'
+              : 'Memverifikasi sesi dan menyiapkan data gudang...'}
+          </p>
+          {lastSyncedAt && (
+            <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+              Sinkron terakhir: {formatDateTimeID(lastSyncedAt)}
+            </p>
+          )}
+          {bootSlow && (
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void loadAuthStatus()}
+                className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
+              >
+                Coba Lagi
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-border-strong)] px-5 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+              >
+                Kembali ke Login
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -1716,16 +1874,30 @@ function StokCekApp() {
           <h1 className="text-lg font-bold text-[var(--color-text-primary)]">
             Tidak Dapat Terhubung ke Server
           </h1>
-          <p className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
+          <p role="alert" className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
             {bootError}
           </p>
-          <button
-            type="button"
-            onClick={() => void loadAuthStatus()}
-            className="min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
-          >
-            Coba Lagi
-          </button>
+          {lastSyncedAt && (
+            <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+              Sinkron terakhir: {formatDateTimeID(lastSyncedAt)}
+            </p>
+          )}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void loadAuthStatus()}
+              className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
+            >
+              Coba Lagi
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-danger)]/50 px-5 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+            >
+              Keluar
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1750,9 +1922,14 @@ function StokCekApp() {
           <h1 className="text-lg font-bold text-[var(--color-text-primary)]">
             Gagal Memuat Data Gudang
           </h1>
-          <p className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
+          <p role="alert" className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
             {dataError}
           </p>
+          {lastSyncedAt && (
+            <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+              Sinkron terakhir: {formatDateTimeID(lastSyncedAt)}
+            </p>
+          )}
           <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
             <button
               type="button"
@@ -1777,8 +1954,41 @@ function StokCekApp() {
 
   if (!db || !effectiveSettings) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] text-sm text-[var(--color-text-secondary)]">
-        Memuat data inventaris gudang dari Supabase...
+      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4">
+        <div className="max-w-md w-full rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 text-center space-y-4">
+          <h1 className="text-base font-bold text-[var(--color-text-primary)]">
+            Memuat Data Inventaris Gudang
+          </h1>
+          <p role="status" aria-live="polite" className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
+            {bootSlow
+              ? 'Server membutuhkan waktu lebih lama dari biasanya. Anda dapat mencoba ulang atau keluar.'
+              : 'Mengambil katalog, posisi batch, dan riwayat transaksi terbaru...'}
+          </p>
+          {lastSyncedAt && (
+            <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+              Sinkron terakhir: {formatDateTimeID(lastSyncedAt)}
+            </p>
+          )}
+          {bootSlow && (
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void loadWarehouseData(currentUser)}
+                className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
+              >
+                Coba Lagi
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-danger)]/50 px-5 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+              >
+                Keluar
+              </button>
+            </div>
+          )}
+        </div>
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </div>
     );
   }
@@ -1852,6 +2062,7 @@ function StokCekApp() {
           </div>
         )}
 
+        <ErrorBoundary key={route}>
         <Suspense
           fallback={
             <div className="py-12 text-center text-sm text-[var(--color-text-secondary)]">
@@ -2005,6 +2216,7 @@ function StokCekApp() {
           />
         )}
         </Suspense>
+        </ErrorBoundary>
       </AppShell>
 
       <ItemDetailDrawer

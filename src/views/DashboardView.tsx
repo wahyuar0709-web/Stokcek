@@ -497,47 +497,87 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Lihat Semua
             </button>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-muted)]">
-                  <th className="py-2 pr-3">Jenis</th>
-                  <th className="py-2 pr-3">Barang</th>
-                  <th className="py-2 pr-3">Lot / Ref</th>
-                  <th className="py-2 text-right">Jumlah</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--color-border-default)]">
+          {recentTxs.length === 0 ? (
+            <p className="text-sm text-[var(--color-text-secondary)] py-4">
+              Belum ada mutasi stok tercatat.
+            </p>
+          ) : (
+            <>
+              {/* Mobile Cards — prevents horizontal clipping of Jumlah */}
+              <div className="md:hidden divide-y divide-[var(--color-border-default)]">
                 {recentTxs.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-[var(--color-bg-subtle)]/50">
-                    <td className="py-2.5 pr-3">
-                      <TxTypeText type={tx.type} />
-                    </td>
-                    <td className="py-2.5 pr-3 max-w-[200px] truncate text-[var(--color-text-primary)]">
-                      {tx.itemName}
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
-                      {tx.lotNumber} · {tx.referenceDoc}
-                    </td>
-                    <td className="py-2.5 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
-                      <span
-                        className={
-                          tx.signedDelta > 0
-                            ? 'text-[var(--color-success)]'
-                            : tx.signedDelta < 0
-                              ? 'text-[var(--color-danger)]'
-                              : 'text-[var(--color-info)]'
-                        }
-                      >
-                        {tx.signedDelta > 0 ? '+' : tx.signedDelta < 0 ? '−' : ''}
-                        {formatQty(tx.qty, tx.unit)}
-                      </span>
-                    </td>
-                  </tr>
+                  <div key={tx.id} className="py-3 flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <TxTypeText type={tx.type} />
+                      </div>
+                      <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">
+                        {tx.itemName}
+                      </p>
+                      <p className="font-mono text-[11px] text-[var(--color-text-muted)] truncate">
+                        {tx.lotNumber} · {tx.referenceDoc || '—'}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 font-mono text-sm tabular-nums font-bold whitespace-nowrap ${
+                        tx.signedDelta > 0
+                          ? 'text-[var(--color-success)]'
+                          : tx.signedDelta < 0
+                            ? 'text-[var(--color-danger)]'
+                            : 'text-[var(--color-info)]'
+                      }`}
+                    >
+                      {tx.signedDelta > 0 ? '+' : tx.signedDelta < 0 ? '−' : ''}
+                      {formatQty(tx.qty, tx.unit)}
+                    </span>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-muted)]">
+                      <th className="py-2 pr-3">Jenis</th>
+                      <th className="py-2 pr-3">Barang</th>
+                      <th className="py-2 pr-3">Lot / Ref</th>
+                      <th className="py-2 text-right">Jumlah</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--color-border-default)]">
+                    {recentTxs.map((tx) => (
+                      <tr key={tx.id} className="hover:bg-[var(--color-bg-subtle)]/50">
+                        <td className="py-2.5 pr-3">
+                          <TxTypeText type={tx.type} />
+                        </td>
+                        <td className="py-2.5 pr-3 max-w-[200px] truncate text-[var(--color-text-primary)]">
+                          {tx.itemName}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
+                          {tx.lotNumber} · {tx.referenceDoc}
+                        </td>
+                        <td className="py-2.5 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
+                          <span
+                            className={
+                              tx.signedDelta > 0
+                                ? 'text-[var(--color-success)]'
+                                : tx.signedDelta < 0
+                                  ? 'text-[var(--color-danger)]'
+                                  : 'text-[var(--color-info)]'
+                            }
+                          >
+                            {tx.signedDelta > 0 ? '+' : tx.signedDelta < 0 ? '−' : ''}
+                            {formatQty(tx.qty, tx.unit)}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </section>
       </div>
     </div>

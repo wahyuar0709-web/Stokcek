@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Loader2, Trash2 } from 'lucide-react';
 import type { UpsertItemPayload } from '../../data/repository';
 import { isBulkUnit } from '../../domain/qty';
-import { normalizeSku } from '../../domain/validation';
+import { normalizeSku, validateSkuFormat } from '../../domain/validation';
 import type {
   CriticalityLevel,
   InventoryItem,
@@ -62,7 +62,16 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const [compressing, setCompressing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{
+    sku?: string;
+    name?: string;
+    defaultLocationCode?: string;
+    numbers?: string;
+  }>({});
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const skuInputRef = useRef<HTMLInputElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const locInputRef = useRef<HTMLSelectElement>(null);
   const savingRef = useRef(false);
 
   useEffect(() => {
@@ -76,6 +85,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
     savingRef.current = false;
     setSaving(false);
     setError(null);
+    setFieldErrors({});
     setPendingPhoto(null);
     setPhotoPreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -167,14 +177,52 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingRef.current || compressing) return;
+
+    const normalizedSku = normalizeSku(sku);
+    const trimmedName = name.trim();
+    const nextErrors: typeof fieldErrors = {};
+
+    const skuValidation = validateSkuFormat(normalizedSku);
+    if (skuValidation) nextErrors.sku = skuValidation;
+    if (!trimmedName) nextErrors.name = 'Nama barang wajib diisi.';
+    if (!defaultLocationCode) nextErrors.defaultLocationCode = 'Pilih lokasi rak default.';
+
+    const parsedMin = Number(minStock);
+    const parsedRop = Number(reorderPoint);
+    const parsedMax = Number(maxStock);
+    const parsedLt = Number(leadTimeDays);
+    if (
+      !Number.isFinite(parsedMin) ||
+      parsedMin < 0 ||
+      !Number.isFinite(parsedRop) ||
+      parsedRop < 0 ||
+      !Number.isFinite(parsedMax) ||
+      parsedMax < 0 ||
+      !Number.isFinite(parsedLt) ||
+      parsedLt < 0
+    ) {
+      nextErrors.numbers = 'Safety stock, reorder point, stok maksimum, dan lead time harus berupa angka ≥ 0.';
+    } else if (!allowDecimal && (!Number.isInteger(parsedMin) || !Number.isInteger(parsedRop) || !Number.isInteger(parsedMax))) {
+      nextErrors.numbers = 'Angka desimal tidak diizinkan untuk satuan ini. Aktifkan opsi desimal bila perlu.';
+    }
+
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      setError('Mohon periksa kembali kolom yang ditandai merah sebelum menyimpan.');
+      if (nextErrors.sku) skuInputRef.current?.focus();
+      else if (nextErrors.name) nameInputRef.current?.focus();
+      else if (nextErrors.defaultLocationCode) locInputRef.current?.focus();
+      return;
+    }
+
     savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
       const payload: UpsertItemPayload = {
         id: editingItem?.id,
-        sku: normalizeSku(sku),
-        name,
+        sku: normalizedSku,
+        name: trimmedName,
         category,
         subCategory,
         unit,
@@ -241,10 +289,11 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
         </>
       }
     >
-      <form id="item-form" onSubmit={handleSubmit} className="space-y-4">
+      <form id="item-form" onSubmit={handleSubmit} noValidate className="space-y-4">
         {error && (
           <div
             role="alert"
+            aria-live="assertive"
             className="rounded-lg border border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3.5 py-2.5 text-sm font-medium text-[var(--color-danger)]"
           >
             {error}
@@ -257,14 +306,26 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
               Kode SKU (Barcode-Safe) *
             </label>
             <input
+              ref={skuInputRef}
               id="item-sku"
               type="text"
               value={sku}
-              onChange={(e) => setSku(e.target.value.toUpperCase())}
+              onChange={(e) => {
+                setSku(e.target.value.toUpperCase());
+                if (fieldErrors.sku) setFieldErrors((p) => ({ ...p, sku: undefined }));
+              }}
               placeholder="Contoh: SP-BRG-6205"
               required
-              className={`${inputCls} font-mono`}
+              aria-required="true"
+              aria-invalid={Boolean(fieldErrors.sku)}
+              aria-describedby={fieldErrors.sku ? 'item-sku-error' : undefined}
+              className={`${inputCls} font-mono ${fieldErrors.sku ? 'border-[var(--color-danger)]' : ''}`}
             />
+            {fieldErrors.sku && (
+              <p id="item-sku-error" role="alert" className="mt-1 text-xs font-medium text-[var(--color-danger)]">
+                {fieldErrors.sku}
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="item-category" className={labelCls}>
@@ -288,14 +349,26 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
             Nama Barang *
           </label>
           <input
+            ref={nameInputRef}
             id="item-name"
             type="text"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (fieldErrors.name) setFieldErrors((p) => ({ ...p, name: undefined }));
+            }}
             placeholder="Contoh: Deep Groove Ball Bearing SKF 6205-2RS"
             required
-            className={inputCls}
+            aria-required="true"
+            aria-invalid={Boolean(fieldErrors.name)}
+            aria-describedby={fieldErrors.name ? 'item-name-error' : undefined}
+            className={`${inputCls} ${fieldErrors.name ? 'border-[var(--color-danger)]' : ''}`}
           />
+          {fieldErrors.name && (
+            <p id="item-name-error" role="alert" className="mt-1 text-xs font-medium text-[var(--color-danger)]">
+              {fieldErrors.name}
+            </p>
+          )}
         </div>
 
         {/* Optional Photo Upload */}
@@ -404,18 +477,33 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
               Lokasi Rak Default *
             </label>
             <select
+              ref={locInputRef}
               id="item-loc"
               value={defaultLocationCode}
-              onChange={(e) => setDefaultLocationCode(e.target.value)}
+              onChange={(e) => {
+                setDefaultLocationCode(e.target.value);
+                if (fieldErrors.defaultLocationCode) {
+                  setFieldErrors((p) => ({ ...p, defaultLocationCode: undefined }));
+                }
+              }}
               required
-              className={`${inputCls} font-mono`}
+              aria-required="true"
+              aria-invalid={Boolean(fieldErrors.defaultLocationCode)}
+              aria-describedby={fieldErrors.defaultLocationCode ? 'item-loc-error' : undefined}
+              className={`${inputCls} font-mono ${fieldErrors.defaultLocationCode ? 'border-[var(--color-danger)]' : ''}`}
             >
+              <option value="">— Pilih lokasi rak —</option>
               {locations.map((loc) => (
                 <option key={loc.code} value={loc.code}>
                   {loc.code}
                 </option>
               ))}
             </select>
+            {fieldErrors.defaultLocationCode && (
+              <p id="item-loc-error" role="alert" className="mt-1 text-xs font-medium text-[var(--color-danger)]">
+                {fieldErrors.defaultLocationCode}
+              </p>
+            )}
           </div>
         </div>
 
@@ -463,6 +551,11 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
             />
           </div>
         </div>
+        {fieldErrors.numbers && (
+          <p role="alert" className="-mt-2 text-xs font-medium text-[var(--color-danger)]">
+            {fieldErrors.numbers}
+          </p>
+        )}
 
         <div className={`grid grid-cols-1 ${isAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}>
           <div>

@@ -615,30 +615,43 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             )}
           </div>
         ) : (
-          <div className="w-full flex flex-col-reverse sm:flex-row items-stretch sm:items-center sm:justify-end gap-2">
-            <button
-              type="button"
-              disabled={submitting || compressing}
-              onClick={onClose}
-              className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              form="tx-form"
-              disabled={submitting || compressing || !selectedItem}
-              className={`min-h-[52px] sm:min-h-[40px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg px-5 text-sm font-semibold hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed ${
-                mode === 'IN'
-                  ? 'bg-[var(--color-success)] text-[var(--color-on-success)]'
-                  : mode === 'OUT'
-                    ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)]'
-                    : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-              }`}
-            >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
-              {submitLabel}
-            </button>
+          <div className="w-full space-y-2">
+            {(!selectedItem || !hasValidQty) && !submitting && (
+              <p
+                id="tx-submit-hint"
+                className="text-xs text-[var(--color-text-secondary)] sm:text-right"
+              >
+                {!selectedItem
+                  ? 'Pilih barang terlebih dahulu untuk mengaktifkan tombol simpan.'
+                  : 'Isi jumlah lebih dari 0 untuk menyimpan transaksi.'}
+              </p>
+            )}
+            <div className="w-full flex flex-col-reverse sm:flex-row items-stretch sm:items-center sm:justify-end gap-2">
+              <button
+                type="button"
+                disabled={submitting || compressing}
+                onClick={onClose}
+                className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                form="tx-form"
+                disabled={submitting || compressing || !selectedItem}
+                aria-describedby={!selectedItem || !hasValidQty ? 'tx-submit-hint' : undefined}
+                className={`min-h-[52px] sm:min-h-[40px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg px-5 text-sm font-semibold hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed ${
+                  mode === 'IN'
+                    ? 'bg-[var(--color-success)] text-[var(--color-on-success)]'
+                    : mode === 'OUT'
+                      ? 'bg-[var(--color-danger)] text-[var(--color-on-danger)]'
+                      : 'bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                }`}
+              >
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />}
+                {submitLabel}
+              </button>
+            </div>
           </div>
         )
       }
