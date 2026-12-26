@@ -178,7 +178,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
 
   return (
     <div
-      className="no-print fixed inset-0 z-40 flex justify-end bg-slate-950/45"
+      className="no-print fixed inset-0 z-40 flex justify-end bg-slate-950/45 backdrop-blur-[2px] anim-fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={`Detail ${item.name}`}
@@ -189,7 +189,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
       <div
         ref={drawerRef}
         tabIndex={-1}
-        className="w-full max-w-xl h-full flex flex-col border-l border-[var(--color-border-default)] bg-[var(--color-bg-surface)] shadow-2xl focus:outline-none"
+        className="w-full max-w-xl h-full flex flex-col border-l border-[var(--color-border-default)] bg-[var(--color-bg-surface)] shadow-2xl anim-drawer-in focus:outline-none"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border-default)] px-5 py-4">
@@ -230,8 +230,8 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
           {/* Item Photo Preview */}
           <div className="flex items-center gap-4 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 p-3">
-            <div className="h-20 w-20 shrink-0 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
-              <AuthImage mediaId={item.photoId} alt={item.name} />
+            <div className="h-20 w-20 shrink-0 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
+              <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
             </div>
             <div className="flex-1 min-w-0 space-y-2">
               <p className="text-xs font-semibold text-[var(--color-text-primary)]">
@@ -308,26 +308,63 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
           </div>
 
           {/* Primary Stock Summary */}
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--color-border-default)] pb-5">
-            <div>
-              <p className="text-xs font-medium text-[var(--color-text-secondary)]">
-                Total Saldo Saat Ini
-              </p>
-              <p className="mt-1 font-mono text-3xl font-bold tabular-nums text-[var(--color-text-primary)]">
-                {formatQty(item.currentStock)}{' '}
-                <span className="text-base font-medium text-[var(--color-text-secondary)]">
-                  {item.unit}
-                </span>
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-3">
-                <StockStatusLabel item={item} />
-                <span aria-hidden="true" className="text-[var(--color-border-strong)]">·</span>
-                <CriticalityLabel level={item.criticality} />
+          <div className="space-y-4 border-b border-[var(--color-border-default)] pb-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-medium text-[var(--color-text-secondary)]">
+                  Total Saldo Saat Ini
+                </p>
+                <p className="mt-1 font-mono text-3xl font-bold tracking-tight tabular-nums text-[var(--color-text-primary)]">
+                  {formatQty(item.currentStock)}{' '}
+                  <span className="text-base font-medium text-[var(--color-text-secondary)]">
+                    {item.unit}
+                  </span>
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <StockStatusLabel item={item} />
+                  <span aria-hidden="true" className="text-[var(--color-border-strong)]">·</span>
+                  <CriticalityLabel level={item.criticality} />
+                </div>
+              </div>
+              <div className="w-40 rounded-xl border border-[var(--color-border-default)] bg-white p-2 shadow-xs">
+                <BarcodeSvg value={item.sku} height={36} />
               </div>
             </div>
-            <div className="w-40 rounded-lg border border-[var(--color-border-default)] bg-white p-2">
-              <BarcodeSvg value={item.sku} height={36} />
-            </div>
+
+            {(() => {
+              const refMax = Math.max(item.maxStock, item.reorderPoint * 2, item.currentStock, 1);
+              const fillPct = Math.max(0, Math.min(100, Math.round((item.currentStock / refMax) * 100)));
+              const ropPct = item.reorderPoint > 0 ? Math.min(100, Math.round((item.reorderPoint / refMax) * 100)) : null;
+              const barColor =
+                item.currentStock <= 0
+                  ? 'bg-[var(--color-danger)]'
+                  : item.currentStock <= item.reorderPoint
+                    ? 'bg-[var(--color-warning)]'
+                    : 'bg-[var(--color-success)]';
+              return (
+                <div className="space-y-1.5">
+                  <div className="relative h-2 w-full rounded-full bg-[var(--color-bg-subtle)] overflow-visible">
+                    <div
+                      className={`h-full rounded-full transition-all duration-200 ${barColor}`}
+                      style={{ width: `${fillPct}%` }}
+                    />
+                    {ropPct !== null && (
+                      <div
+                        aria-hidden="true"
+                        title={`ROP: ${formatQty(item.reorderPoint)}`}
+                        className="absolute -top-0.5 h-3 w-0.5 rounded-full bg-[var(--color-text-primary)]/70"
+                        style={{ left: `${ropPct}%` }}
+                      />
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--color-text-muted)]">
+                    <span>Min {formatQty(item.minStock)}</span>
+                    <span>ROP {formatQty(item.reorderPoint)}</span>
+                    <span>Max {item.maxStock > 0 ? formatQty(item.maxStock) : '—'}</span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Quick Actions */}

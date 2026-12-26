@@ -10,6 +10,7 @@ import {
   Camera,
   Plus,
   Search,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { classifyExpiry, formatDateID, getTodayWIB } from '../domain/dates';
 import { sortPositionsFEFO } from '../domain/fefo';
@@ -94,9 +95,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [critFilter, setCritFilter] = useState<'all' | CriticalityLevel>('all');
   const [zoneFilter, setZoneFilter] = useState('all');
   const [showInactive, setShowInactive] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [sortKey, setSortKey] = useState<InventorySortKey>('sku');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [visibleCount, setVisibleCount] = useState(100);
+
+  const activeFilterCount =
+    (statusFilter !== 'all' ? 1 : 0) +
+    (critFilter !== 'all' ? 1 : 0) +
+    (zoneFilter !== 'all' ? 1 : 0) +
+    (showInactive ? 1 : 0);
 
   const today = getTodayWIB();
 
@@ -340,82 +348,108 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         )}
       </div>
 
-      {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
-        <div className="flex gap-2 lg:col-span-5">
-          <div className="relative flex-1">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
-              strokeWidth={1.75}
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Cari SKU, nama, spesifikasi, kode BC, invoice, atau rak..."
-              aria-label="Filter katalog barang"
-              data-testid="sku-search-input"
-              className={`${controlCls} w-full pl-9 placeholder:text-[var(--color-text-muted)]`}
-            />
+      {/* Filters — collapsed secondary filters on mobile so items sit above the fold */}
+      <div className="space-y-2.5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
+          <div className="flex gap-2 lg:col-span-5">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
+                strokeWidth={1.75}
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="Cari SKU, nama, spesifikasi, kode BC, invoice, atau rak..."
+                aria-label="Filter katalog barang"
+                data-testid="sku-search-input"
+                className={`${controlCls} w-full pl-9 placeholder:text-[var(--color-text-muted)]`}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              aria-label="Scan barcode SKU atau rak"
+              title="Scan Kamera"
+              data-testid="inventory-scan-button"
+              className="flex h-[48px] w-[48px] sm:h-[38px] sm:w-[40px] shrink-0 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-[0.97] transition-all"
+            >
+              <Camera className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              aria-expanded={mobileFiltersOpen}
+              aria-label="Buka atau tutup filter lanjutan"
+              className={`lg:hidden flex h-[48px] sm:h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all ${
+                mobileFiltersOpen || activeFilterCount > 0
+                  ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+                  : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)]'
+              }`}
+            >
+              <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
+              <span>Filter</span>
+              {activeFilterCount > 0 && (
+                <span className="font-mono tabular-nums">({activeFilterCount})</span>
+              )}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onOpenScanner}
-            aria-label="Scan barcode SKU atau rak"
-            title="Scan Kamera"
-            data-testid="inventory-scan-button"
-            className="flex h-[48px] w-[48px] sm:h-[38px] sm:w-[40px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
+
+          <div
+            className={`${
+              mobileFiltersOpen ? 'grid anim-fade-in' : 'hidden'
+            } lg:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 lg:col-span-7 gap-2.5`}
           >
-            <Camera className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
-          </button>
+            <select
+              aria-label="Filter status stok"
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as 'all' | 'low' | 'out' | 'safe' | 'fefo')
+              }
+              className={`${controlCls} lg:col-span-2`}
+            >
+              <option value="all">Semua Status</option>
+              <option value="low">Di Bawah ROP</option>
+              <option value="out">Stok Habis (0)</option>
+              <option value="fefo">Perhatian FEFO / Karantina</option>
+              <option value="safe">Stok Aman</option>
+            </select>
+            <select
+              aria-label="Filter kritikalitas"
+              value={critFilter}
+              onChange={(e) => setCritFilter(e.target.value as 'all' | CriticalityLevel)}
+              className={`${controlCls} lg:col-span-2`}
+            >
+              <option value="all">Semua Kritikalitas</option>
+              <option value="critical">Kritis</option>
+              <option value="essential">Esensial</option>
+              <option value="standard">Standar</option>
+            </select>
+            <select
+              aria-label="Filter zona rak"
+              value={zoneFilter}
+              onChange={(e) => setZoneFilter(e.target.value)}
+              className={`${controlCls} lg:col-span-2`}
+            >
+              <option value="all">Semua Zona</option>
+              {zones.map((z) => (
+                <option key={z} value={z}>
+                  Zona {z}
+                </option>
+              ))}
+            </select>
+            <label className="lg:col-span-1 inline-flex items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px] px-1">
+              <input
+                type="checkbox"
+                checked={showInactive}
+                onChange={(e) => setShowInactive(e.target.checked)}
+                className="h-4 w-4 rounded accent-[var(--color-primary)]"
+              />
+              Arsip
+            </label>
+          </div>
         </div>
-        <select
-          aria-label="Filter status stok"
-          value={statusFilter}
-          onChange={(e) =>
-            setStatusFilter(e.target.value as 'all' | 'low' | 'out' | 'safe' | 'fefo')
-          }
-          className={`${controlCls} lg:col-span-2`}
-        >
-          <option value="all">Semua Status</option>
-          <option value="low">Di Bawah ROP</option>
-          <option value="out">Stok Habis (0)</option>
-          <option value="fefo">Perhatian FEFO / Karantina</option>
-          <option value="safe">Stok Aman</option>
-        </select>
-        <select
-          aria-label="Filter kritikalitas"
-          value={critFilter}
-          onChange={(e) => setCritFilter(e.target.value as 'all' | CriticalityLevel)}
-          className={`${controlCls} lg:col-span-2`}
-        >
-          <option value="all">Semua Kritikalitas</option>
-          <option value="critical">Kritis</option>
-          <option value="essential">Esensial</option>
-          <option value="standard">Standar</option>
-        </select>
-        <select
-          aria-label="Filter zona rak"
-          value={zoneFilter}
-          onChange={(e) => setZoneFilter(e.target.value)}
-          className={`${controlCls} lg:col-span-2`}
-        >
-          <option value="all">Semua Zona</option>
-          {zones.map((z) => (
-            <option key={z} value={z}>
-              Zona {z}
-            </option>
-          ))}
-        </select>
-        <label className="lg:col-span-1 inline-flex items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px]">
-          <input
-            type="checkbox"
-            checked={showInactive}
-            onChange={(e) => setShowInactive(e.target.checked)}
-            className="h-4 w-4 rounded accent-[var(--color-primary)]"
-          />
-          Arsip
-        </label>
       </div>
 
       {/* Results Count & Mobile Sort */}
@@ -481,10 +515,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       ) : (
         <>
           {/* Desktop Table */}
-          <div className="hidden md:block rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
-            <div className="overflow-x-auto">
+          <div className="hidden md:block rounded-2xl card-surface overflow-hidden">
+            <div className="overflow-auto max-h-[calc(100vh-280px)] min-h-[360px]">
               <table className="w-full text-sm">
-                <thead className="bg-[var(--color-bg-subtle)] border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                   <tr>
                     <th className="py-2.5 pl-4 pr-3" aria-sort={getAriaSort('name')}>
                       <button
@@ -594,8 +628,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             onClick={() => onSelectItem(item.id)}
                             className="text-left group flex items-center gap-3"
                           >
-                            <div className="h-10 w-10 shrink-0 rounded-lg border border-[var(--color-border-default)] overflow-hidden bg-[var(--color-bg-subtle)]">
-                              <AuthImage mediaId={item.photoId} alt={item.name} />
+                            <div className="h-10 w-10 shrink-0 rounded-xl border border-[var(--color-border-default)] overflow-hidden">
+                              <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
                             </div>
                             <div className="min-w-0">
                               <p className="font-semibold text-[var(--color-text-primary)] group-hover:text-[var(--color-primary)]">
@@ -663,8 +697,29 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         <td className="py-3 px-3">
                           <CriticalityLabel level={item.criticality} />
                         </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-[var(--color-text-primary)] whitespace-nowrap">
-                          {formatQty(item.currentStock, item.unit)}
+                        <td className="py-3 px-3 text-right whitespace-nowrap">
+                          <p className="font-mono tabular-nums font-semibold text-[var(--color-text-primary)]">
+                            {formatQty(item.currentStock, item.unit)}
+                          </p>
+                          {item.reorderPoint > 0 && (
+                            <div className="mt-1 ml-auto h-1 w-14 rounded-full bg-[var(--color-bg-subtle)] overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  item.currentStock <= 0
+                                    ? 'bg-[var(--color-danger)]'
+                                    : item.currentStock <= item.reorderPoint
+                                      ? 'bg-[var(--color-warning)]'
+                                      : 'bg-[var(--color-success)]'
+                                }`}
+                                style={{
+                                  width: `${Math.max(
+                                    0,
+                                    Math.min(100, Math.round((item.currentStock / (item.reorderPoint * 1.5)) * 100))
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          )}
                         </td>
                         <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-[var(--color-text-muted)] whitespace-nowrap">
                           {formatQty(item.reorderPoint)}
@@ -713,7 +768,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               return (
               <div
                 key={item.id}
-                className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 space-y-3"
+                className="rounded-2xl card-surface p-4 space-y-3"
               >
                 <button
                   type="button"
@@ -722,8 +777,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-start gap-3 min-w-0">
-                      <div className="h-12 w-12 shrink-0 rounded-lg border border-[var(--color-border-default)] overflow-hidden bg-[var(--color-bg-subtle)]">
-                        <AuthImage mediaId={item.photoId} alt={item.name} />
+                      <div className="h-12 w-12 shrink-0 rounded-xl border border-[var(--color-border-default)] overflow-hidden">
+                        <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
                       </div>
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">

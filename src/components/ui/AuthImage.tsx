@@ -1,21 +1,42 @@
 import React, { useEffect, useState } from 'react';
-import { ImageOff } from 'lucide-react';
+import { Hammer, Layers, Package, Wrench } from 'lucide-react';
 import { mediaService } from '../../services/mediaService';
 import { cacheMediaBlob, getCachedMediaBlob } from '../../services/offlineStore';
+import type { ItemCategory } from '../../types/inventory';
 
 interface AuthImageProps {
   mediaId?: string | null;
   alt: string;
+  category?: ItemCategory;
   className?: string;
   fallbackClassName?: string;
   onClick?: () => void;
 }
 
+const CATEGORY_ICON_STYLE: Record<
+  ItemCategory,
+  { Icon: typeof Package; cls: string }
+> = {
+  raw_material: {
+    Icon: Layers,
+    cls: 'bg-[var(--color-info-soft)] text-[var(--color-info)]',
+  },
+  spare_part: {
+    Icon: Wrench,
+    cls: 'bg-[var(--color-primary-soft)] text-[var(--color-primary)]',
+  },
+  tools_indirect: {
+    Icon: Hammer,
+    cls: 'bg-[var(--color-bg-subtle)] text-[var(--color-text-secondary)]',
+  },
+};
+
 export const AuthImage: React.FC<AuthImageProps> = ({
   mediaId,
   alt,
+  category,
   className = 'w-full h-full object-cover',
-  fallbackClassName = 'w-full h-full flex items-center justify-center bg-[var(--color-bg-subtle)] text-[var(--color-text-muted)]',
+  fallbackClassName,
   onClick,
 }) => {
   const [src, setSrc] = useState<string | null>(null);
@@ -33,7 +54,6 @@ export const AuthImage: React.FC<AuthImageProps> = ({
 
     const load = async () => {
       setFailed(false);
-      // Try IndexedDB cache first for instant offline display
       const cached = await getCachedMediaBlob(mediaId);
       if (cached && !cancelled) {
         objectUrl = URL.createObjectURL(cached);
@@ -63,16 +83,24 @@ export const AuthImage: React.FC<AuthImageProps> = ({
     };
   }, [mediaId]);
 
+  const fallbackMeta = category ? CATEGORY_ICON_STYLE[category] : null;
+  const FallbackIcon = fallbackMeta?.Icon ?? Package;
+  const resolvedFallbackCls =
+    fallbackClassName ??
+    `w-full h-full flex items-center justify-center ${
+      fallbackMeta?.cls ?? 'bg-[var(--color-bg-subtle)] text-[var(--color-text-muted)]'
+    }`;
+
   if (!mediaId || failed) {
     return (
-      <div className={fallbackClassName} aria-label={alt}>
-        <ImageOff className="h-5 w-5" strokeWidth={1.5} />
+      <div className={resolvedFallbackCls} aria-label={alt}>
+        <FallbackIcon className="h-[46%] w-[46%] max-h-7 max-w-7 opacity-85" strokeWidth={1.65} />
       </div>
     );
   }
 
   if (!src) {
-    return <div className={fallbackClassName} aria-hidden="true" />;
+    return <div className={resolvedFallbackCls} aria-hidden="true" />;
   }
 
   return (

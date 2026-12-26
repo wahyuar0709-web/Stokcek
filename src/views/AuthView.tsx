@@ -1,5 +1,16 @@
 import React, { useRef, useState } from 'react';
-import { AlertCircle, Eye, EyeOff, Loader2, Lock, RotateCcw, Warehouse } from 'lucide-react';
+import {
+  AlertCircle,
+  ClipboardCheck,
+  Eye,
+  EyeOff,
+  Layers,
+  Loader2,
+  Lock,
+  Printer,
+  RotateCcw,
+} from 'lucide-react';
+import loginWarehouseHero from '../assets/images/login_warehouse_hero_1798299011884.jpg';
 import { authService, AuthServiceError } from '../services/authService';
 import { isSupabaseConfigured, USER_EMAIL_DOMAIN } from '../services/supabase';
 import type { AuthUser } from '../types/inventory';
@@ -19,6 +30,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
   const [usernameError, setUsernameError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [heroFailed, setHeroFailed] = useState(false);
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const errorAlertRef = useRef<HTMLDivElement>(null);
@@ -81,14 +93,14 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
   };
 
   const inputBaseCls =
-    'w-full min-h-[48px] sm:min-h-[44px] rounded-lg border bg-[var(--color-bg-surface)] px-3.5 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] disabled:opacity-60';
+    'w-full min-h-[48px] sm:min-h-[44px] rounded-xl border bg-[var(--color-bg-surface)] px-3.5 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] disabled:opacity-60 transition-colors';
   const inputBorderCls = (hasError: boolean) =>
     hasError
       ? 'border-[var(--color-danger)] focus:border-[var(--color-danger)]'
-      : 'border-[var(--color-border-strong)]';
+      : 'border-[var(--color-border-strong)] hover:border-[var(--color-text-muted)]/60';
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4 py-10">
+    <div className="min-h-screen bg-[var(--color-bg-canvas)] lg:grid lg:grid-cols-12 items-stretch">
       <a
         href="#main-content"
         className="skip-link"
@@ -100,43 +112,147 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
       >
         Lewati ke form masuk
       </a>
-      <main
-        ref={mainRef}
-        id="main-content"
-        tabIndex={-1}
-        aria-labelledby="auth-page-title"
-        className="w-full max-w-md rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 sm:p-8 shadow-sm focus:outline-none"
-      >
-        <header aria-label="Identitas aplikasi StokCek" className="flex items-center gap-3 mb-6">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary)] text-[var(--color-on-primary)]">
-            <Warehouse className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
-          </div>
-          <div>
-            <h1
-              id="auth-page-title"
-              className="text-xl font-bold tracking-tight text-[var(--color-text-primary)]"
-            >
-              StokCek
-            </h1>
-            <p className="text-xs text-[var(--color-text-secondary)]">
-              PT Rayard Deli Indonesia
-            </p>
-          </div>
-        </header>
 
-        <section aria-labelledby="auth-form-heading">
-          <div className="mb-5">
-            <h2
-              id="auth-form-heading"
-              className="text-base font-bold text-[var(--color-text-primary)] flex items-center gap-2"
-            >
-              <Lock className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={2} aria-hidden="true" />
-              Masuk ke Sistem Gudang
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[var(--color-text-secondary)]">
-              Masukkan email atau username dan password yang dibuat oleh Admin untuk mengakses katalog, transaksi, dan laporan stok.
-            </p>
+      {/* Desktop Architectural Visual Panel */}
+      <aside
+        aria-label="Gambaran fasilitas gudang StokCek"
+        className="hidden lg:flex lg:col-span-6 xl:col-span-7 relative overflow-hidden bg-slate-900 text-white"
+      >
+        {!heroFailed && (
+          <img
+            src={loginWarehouseHero}
+            alt="Lorong rak gudang spare part dan material industri yang tertata rapi"
+            referrerPolicy="no-referrer"
+            onError={() => setHeroFailed(true)}
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          />
+        )}
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 ${
+            heroFailed
+              ? 'bg-gradient-to-br from-[#0f4c81] via-slate-900 to-slate-950'
+              : 'bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-slate-950/20'
+          }`}
+        />
+
+        <div className="relative z-10 flex flex-col justify-between w-full p-10 xl:p-14">
+          <div className="flex items-center gap-3">
+            <img
+              src="/icon.svg"
+              alt="Logo StokCek"
+              className="h-9 w-9 rounded-lg ring-1 ring-white/25 bg-white/10"
+            />
+            <span className="text-lg font-bold tracking-tight text-white">StokCek</span>
           </div>
+
+          <div className="max-w-xl space-y-6">
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold tracking-wider text-sky-200">
+                PT Rayard Deli Indonesia
+              </p>
+              <h2 className="text-3xl xl:text-4xl font-bold leading-tight tracking-tight text-white text-balance">
+                Kendali stok gudang industri yang presisi dan siap audit.
+              </h2>
+              <p className="text-sm xl:text-base leading-relaxed text-slate-200 max-w-lg">
+                Satu ruang kerja terpadu untuk Raw Material, Spare Part/MRO, dan Tools/Indirect — dari penerimaan barang hingga cetak kartu stok.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-3 gap-4 border-t border-white/20 pt-5">
+              <div className="space-y-1">
+                <Layers className="h-4 w-4 text-sky-300" strokeWidth={1.75} aria-hidden="true" />
+                <p className="text-xs font-semibold text-white">FEFO Multi-Batch</p>
+                <p className="text-[11px] leading-snug text-slate-300">
+                  Prioritas kedaluwarsa otomatis dan pemisahan batch karantina.
+                </p>
+              </div>
+              <div className="space-y-1">
+                <ClipboardCheck className="h-4 w-4 text-sky-300" strokeWidth={1.75} aria-hidden="true" />
+                <p className="text-xs font-semibold text-white">Opname Dinamis</p>
+                <p className="text-[11px] leading-snug text-slate-300">
+                  Isolasi zona rak dengan penyesuaian stok tahan konflik.
+                </p>
+              </div>
+              <div className="space-y-1">
+                <Printer className="h-4 w-4 text-sky-300" strokeWidth={1.75} aria-hidden="true" />
+                <p className="text-xs font-semibold text-white">Barcode &amp; PDF</p>
+                <p className="text-[11px] leading-snug text-slate-300">
+                  Label rak Code-128B dan kartu stok A4 siap cetak.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Form Panel */}
+      <div className="lg:col-span-6 xl:col-span-5 flex flex-col justify-center min-h-screen lg:min-h-0 bg-[var(--color-bg-canvas)] lg:bg-[var(--color-bg-surface)]">
+        {/* Compact Mobile Visual Banner */}
+        <div className="lg:hidden relative h-40 overflow-hidden bg-slate-900">
+          {!heroFailed && (
+            <img
+              src={loginWarehouseHero}
+              alt="Lorong rak gudang industri"
+              referrerPolicy="no-referrer"
+              onError={() => setHeroFailed(true)}
+              className="absolute inset-0 h-full w-full object-cover object-center"
+            />
+          )}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/45 to-slate-950/20"
+          />
+          <div className="relative z-10 flex h-full flex-col justify-end px-5 pb-5">
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/icon.svg"
+                alt="Logo StokCek"
+                className="h-9 w-9 rounded-lg ring-1 ring-white/25"
+              />
+              <div>
+                <h1 className="text-lg font-bold leading-tight text-white">StokCek</h1>
+                <p className="text-xs text-slate-200">PT Rayard Deli Indonesia</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <main
+          ref={mainRef}
+          id="main-content"
+          tabIndex={-1}
+          aria-labelledby="auth-page-title"
+          className="flex-1 lg:flex-none flex flex-col justify-start lg:justify-center w-full max-w-md mx-auto px-5 py-7 sm:px-8 sm:py-10 -mt-3 lg:mt-0 rounded-t-2xl lg:rounded-none bg-[var(--color-bg-surface)] shadow-sm lg:shadow-none relative z-10 anim-fade-up focus:outline-none"
+        >
+          <header aria-label="Identitas aplikasi StokCek" className="hidden lg:flex items-center gap-3 mb-7">
+            <img src="/icon.svg" alt="Logo StokCek" className="h-10 w-10 shrink-0 rounded-xl" />
+            <div>
+              <h1
+                id="auth-page-title"
+                className="text-xl font-bold tracking-tight text-[var(--color-text-primary)]"
+              >
+                StokCek
+              </h1>
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                Inventaris Gudang · PT Rayard Deli Indonesia
+              </p>
+            </div>
+          </header>
+
+          <section aria-labelledby="auth-form-heading">
+            <div className="mb-6">
+              <h2
+                id="auth-form-heading"
+                className="text-lg font-bold tracking-tight text-[var(--color-text-primary)] flex items-center gap-2"
+              >
+                <Lock className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={2} aria-hidden="true" />
+                Masuk ke Sistem Gudang
+              </h2>
+              <p className="mt-1.5 text-sm leading-relaxed text-[var(--color-text-secondary)]">
+                Gunakan akun yang terdaftar oleh Admin untuk mengakses katalog, transaksi, dan laporan stok.
+              </p>
+            </div>
 
           {!configured && (
             <div
@@ -281,7 +397,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
               disabled={!configured || loading}
               aria-busy={loading}
               data-testid="login-submit-button"
-              className="w-full min-h-[48px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
+              className="w-full min-h-[48px] rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] shadow-sm hover:bg-[var(--color-primary-hover)] active:scale-[0.985] transition-all disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} aria-hidden="true" />}
               {loading ? 'Memeriksa...' : 'Masuk'}
@@ -300,7 +416,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
               {helpOpen && (
                 <div
                   id="auth-help-panel"
-                  className="mt-2.5 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] px-3.5 py-2.5 text-left text-xs leading-relaxed text-[var(--color-text-secondary)]"
+                  className="mt-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] px-3.5 py-2.5 text-left text-xs leading-relaxed text-[var(--color-text-secondary)] anim-fade-in"
                 >
                   Pendaftaran publik dan reset password mandiri dinonaktifkan demi keamanan gudang. Hubungi Admin gudang PT Rayard Deli Indonesia untuk reset password atau aktivasi akun.
                 </div>
@@ -320,7 +436,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
                 onClick={onEnterQaDemo}
                 disabled={loading}
                 data-testid="qa-demo-login-button"
-                className="w-full min-h-[44px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-canvas)] disabled:opacity-60 inline-flex items-center justify-center gap-2"
+                className="w-full min-h-[44px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-canvas)] active:scale-[0.985] transition-all disabled:opacity-60 inline-flex items-center justify-center gap-2"
               >
                 Masuk Mode Demo QA (Baca Saja)
               </button>
@@ -331,7 +447,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
             Autentikasi Supabase (@{USER_EMAIL_DOMAIN}) · Data harga khusus akun Admin
           </p>
         </footer>
-      </main>
+        </main>
+      </div>
     </div>
   );
 };

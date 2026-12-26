@@ -78,7 +78,7 @@ export const NotificationPopover: React.FC<NotificationPopoverProps> = ({
         <div
           role="dialog"
           aria-label="Daftar Notifikasi Gudang"
-          className="absolute right-0 mt-2 w-80 sm:w-96 max-h-[70vh] flex flex-col rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] shadow-xl z-50 overflow-hidden"
+          className="absolute right-0 mt-2 w-80 sm:w-96 max-h-[70vh] flex flex-col rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] shadow-xl anim-popover-in z-50 overflow-hidden"
         >
           <div className="flex items-center justify-between gap-2 border-b border-[var(--color-border-default)] px-4 py-3">
             <div>

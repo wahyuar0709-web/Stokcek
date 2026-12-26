@@ -129,16 +129,18 @@ export const AppShell: React.FC<AppShellProps> = ({
     id: AppRoute;
     label: string;
     shortLabel: string;
+    group: 'Operasional' | 'Pengadaan & Audit' | 'Dokumen & Sistem';
     icon: React.FC<{ className?: string; strokeWidth?: number }>;
     count?: number;
   }> = [
-    { id: 'dashboard', label: 'Ringkasan', shortLabel: 'Beranda', icon: LayoutDashboard },
-    { id: 'inventory', label: 'Master Inventaris', shortLabel: 'Stok', icon: Boxes },
-    { id: 'transactions', label: 'Transaksi', shortLabel: 'Transaksi', icon: ArrowLeftRight },
+    { id: 'dashboard', label: 'Ringkasan', shortLabel: 'Beranda', group: 'Operasional', icon: LayoutDashboard },
+    { id: 'inventory', label: 'Master Inventaris', shortLabel: 'Stok', group: 'Operasional', icon: Boxes },
+    { id: 'transactions', label: 'Transaksi', shortLabel: 'Transaksi', group: 'Operasional', icon: ArrowLeftRight },
     {
       id: 'opname',
       label: 'Stock Opname',
       shortLabel: 'Opname',
+      group: 'Pengadaan & Audit',
       icon: ClipboardCheck,
       count: activeOpnameCount,
     },
@@ -146,13 +148,27 @@ export const AppShell: React.FC<AppShellProps> = ({
       id: 'reorder',
       label: 'Reorder & PR',
       shortLabel: 'Reorder',
+      group: 'Pengadaan & Audit',
       icon: ShoppingCart,
       count: reorderAlertCount,
     },
-    { id: 'stock-card', label: 'Kartu Stok PDF', shortLabel: 'Kartu', icon: FileText },
-    { id: 'labels', label: 'Label Barcode', shortLabel: 'Barcode', icon: Printer },
-    { id: 'settings', label: 'Pengaturan', shortLabel: 'Atur', icon: Settings },
+    { id: 'stock-card', label: 'Kartu Stok PDF', shortLabel: 'Kartu', group: 'Dokumen & Sistem', icon: FileText },
+    { id: 'labels', label: 'Label Barcode', shortLabel: 'Barcode', group: 'Dokumen & Sistem', icon: Printer },
+    { id: 'settings', label: 'Pengaturan', shortLabel: 'Atur', group: 'Dokumen & Sistem', icon: Settings },
   ];
+
+  const navGroups: Array<'Operasional' | 'Pengadaan & Audit' | 'Dokumen & Sistem'> = [
+    'Operasional',
+    'Pengadaan & Audit',
+    'Dokumen & Sistem',
+  ];
+
+  const userInitials = currentUser.displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('') || 'SC';
 
   const mobileSecondaryIds: AppRoute[] = ['transactions', 'reorder', 'stock-card', 'labels', 'settings'];
   const mobileSecondary = mobileSecondaryIds
@@ -235,35 +251,47 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-3 space-y-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = route === item.id;
+        <nav className="flex-1 overflow-y-auto p-3 space-y-5">
+          {navGroups.map((group) => {
+            const groupItems = navItems.filter((item) => item.group === group);
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleNav(item.id)}
-                title={collapsed ? item.label : undefined}
-                aria-current={active ? 'page' : undefined}
-                className={`w-full flex items-center gap-3 rounded-lg px-3 min-h-[40px] text-sm font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)] font-semibold'
-                    : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]'
-                } ${collapsed ? 'justify-center px-0' : ''}`}
-              >
-                <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={1.75} />
+              <div key={group} className="space-y-1">
                 {!collapsed && (
-                  <>
-                    <span className="flex-1 text-left truncate">{item.label}</span>
-                    {typeof item.count === 'number' && item.count > 0 && (
-                      <span className="font-mono text-xs tabular-nums text-[var(--color-text-muted)]">
-                        {item.count}
-                      </span>
-                    )}
-                  </>
+                  <p className="px-3 pb-1 text-[11px] font-semibold tracking-wide text-[var(--color-text-muted)]">
+                    {group}
+                  </p>
                 )}
-              </button>
+                {groupItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = route === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleNav(item.id)}
+                      title={collapsed ? item.label : undefined}
+                      aria-current={active ? 'page' : undefined}
+                      className={`w-full flex items-center gap-3 rounded-xl px-3 min-h-[40px] text-sm transition-all duration-150 whitespace-nowrap active:scale-[0.985] ${
+                        active
+                          ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)] font-semibold'
+                          : 'text-[var(--color-text-secondary)] font-medium hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]'
+                      } ${collapsed ? 'justify-center px-0' : ''}`}
+                    >
+                      <Icon className="h-[18px] w-[18px] shrink-0" strokeWidth={active ? 2.1 : 1.75} />
+                      {!collapsed && (
+                        <>
+                          <span className="flex-1 text-left truncate">{item.label}</span>
+                          {typeof item.count === 'number' && item.count > 0 && (
+                            <span className="font-mono text-xs font-semibold tabular-nums text-[var(--color-primary)]">
+                              {item.count}
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
@@ -276,25 +304,33 @@ export const AppShell: React.FC<AppShellProps> = ({
               aria-label="Keluar dari akun"
               title={`Keluar (${currentUser.displayName})`}
               data-testid="logout-button-collapsed"
-              className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
+              className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
             >
               <LogOut className="h-4 w-4" strokeWidth={1.75} />
             </button>
           ) : (
-            <div className="rounded-lg bg-[var(--color-bg-subtle)] px-3 py-2.5 space-y-2">
-              <div>
-                <p className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
-                  {companyName}
-                </p>
-                <p className="mt-0.5 text-xs text-[var(--color-text-secondary)] truncate">
-                  {currentUser.displayName} · {ROLE_LABELS[currentUser.role]}
-                </p>
+            <div className="rounded-xl bg-[var(--color-bg-subtle)]/80 px-3 py-3 space-y-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  aria-hidden="true"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-xs font-bold text-[var(--color-on-primary)]"
+                >
+                  {userInitials}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
+                    {currentUser.displayName}
+                  </p>
+                  <p className="text-[11px] text-[var(--color-text-secondary)] truncate">
+                    {ROLE_LABELS[currentUser.role]} · {companyName}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={onLogout}
                 data-testid="logout-button"
-                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
+                className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 active:scale-[0.985] transition-all"
               >
                 <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
                 Keluar
@@ -307,7 +343,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Topbar */}
-        <header className="sticky top-0 z-30 h-14 flex items-center justify-between gap-3 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 lg:px-6">
+        <header className="sticky top-0 z-30 h-14 flex items-center justify-between gap-3 border-b border-[var(--color-border-default)] glass-surface px-4 lg:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -487,14 +523,16 @@ export const AppShell: React.FC<AppShellProps> = ({
           tabIndex={-1}
           className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-5 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8 focus:outline-none"
         >
-          {children}
+          <div key={route} className="anim-fade-up">
+            {children}
+          </div>
         </main>
       </div>
 
       {/* Mobile Bottom Navigation: Beranda | Stok | Scan (center, big) | Opname | Lainnya */}
       <nav
         aria-label="Navigasi bawah mobile"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] pb-[env(safe-area-inset-bottom)]"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--color-border-default)] glass-surface pb-[env(safe-area-inset-bottom)]"
       >
         <div className="h-16 max-w-lg mx-auto grid grid-cols-5 items-center">
           {(
@@ -611,7 +649,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Menu Lainnya"
-          className="lg:hidden fixed inset-0 z-50 bg-slate-950/50 flex items-end"
+          className="lg:hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-end anim-fade-in"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMoreOpen(false);
           }}
@@ -619,8 +657,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div
             ref={moreSheetRef}
             tabIndex={-1}
-            className="w-full max-h-[85vh] overflow-y-auto rounded-t-2xl border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-4 pb-[calc(2rem+env(safe-area-inset-bottom))] focus:outline-none"
+            className="w-full max-h-[85vh] overflow-y-auto rounded-t-3xl border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 pt-2 pb-[calc(2rem+env(safe-area-inset-bottom))] shadow-2xl anim-sheet-in focus:outline-none"
           >
+            <div
+              aria-hidden="true"
+              className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-[var(--color-border-strong)]"
+            />
             <div className="flex items-center justify-between pb-3 border-b border-[var(--color-border-default)]">
               <div className="min-w-0">
                 <span className="text-sm font-semibold">Menu Lainnya</span>
