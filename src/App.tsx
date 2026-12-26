@@ -10,6 +10,20 @@ function isQaDemoEnabled(): boolean {
   if (flag === 'false' || flag === '0') return false;
   return Boolean(import.meta.env.DEV);
 }
+
+function sanitizeSnapshotForRole(
+  snapshot: WarehouseDatabase,
+  role: AuthUser['role']
+): WarehouseDatabase {
+  if (role === 'admin') return snapshot;
+  return {
+    ...snapshot,
+    items: snapshot.items.map((item) => (item.unitCost ? { ...item, unitCost: 0 } : item)),
+    purchaseRequests: snapshot.purchaseRequests.map((pr) =>
+      pr.estimatedCost ? { ...pr, estimatedCost: 0 } : pr
+    ),
+  };
+}
 import { classifyExpiry, formatDateTimeID, getTodayWIB } from './domain/dates';
 import { isPositionExpired, sortPositionsFEFO, type StockCardSummary } from './domain/fefo';
 import { formatQty } from './domain/qty';
@@ -64,6 +78,7 @@ import {
   type TxModalMode,
 } from './components/modals/TransactionModal';
 import { PrintRoot } from './components/print/PrintRoot';
+import { AppLoadingSkeleton } from './components/ui/AppLoadingSkeleton';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ConfirmModal, Modal } from './components/ui/Modal';
 import { RackCode } from './components/ui/RackCode';
@@ -242,7 +257,10 @@ function StokCekApp() {
   }, []);
 
   const loadWarehouseData = useCallback(
-    async (user: AuthUser, opts?: { preserveFilters?: boolean; quiet?: boolean }) => {
+    async (
+      user: AuthUser,
+      opts?: { preserveFilters?: boolean; quiet?: boolean; isBackgroundRevalidate?: boolean }
+    ) => {
       if (qaDemoDbRef.current) return;
       const seq = ++refreshSeqRef.current;
       if (!opts?.quiet) {
@@ -253,7 +271,10 @@ function StokCekApp() {
         const res = await dataService.fetchInitialWarehouseData(user);
         if (seq !== refreshSeqRef.current) return;
         applyServerDb(res.db, user.id);
-        if (!opts?.preserveFilters) {
+        const userMovedTxFilters =
+          opts?.isBackgroundRevalidate &&
+          (txPageRef.current !== 1 || txFilterRef.current !== 'all' || txSearchRef.current !== '');
+        if (!opts?.preserveFilters && !userMovedTxFilters) {
           setTxRows(res.db.transactions);
           setTxPage(1);
           setTxTotalCount(res.txTotalCount);
@@ -268,7 +289,7 @@ function StokCekApp() {
         } catch {
           // Ignore storage errors
         }
-        if (!opts?.preserveFilters) {
+        if (!opts?.preserveFilters && !opts?.isBackgroundRevalidate) {
           setStockCardSummary(null);
           setStockCardError(null);
         }
@@ -281,12 +302,20 @@ function StokCekApp() {
           );
           return;
         }
+        if (opts?.isBackgroundRevalidate) {
+          pushToast(
+            'warning',
+            'Menampilkan data tersimpan terakhir. Belum dapat menyegarkan dari server.'
+          );
+          return;
+        }
         const cached = await loadCachedWarehouseSnapshot(user.id);
         if (seq !== refreshSeqRef.current) return;
         if (cached) {
-          setDb(cached);
-          setTxRows(cached.transactions);
-          setTxTotalCount(cached.transactions.length);
+          const safeCached = sanitizeSnapshotForRole(cached, user.role);
+          setDb(safeCached);
+          setTxRows(safeCached.transactions);
+          setTxTotalCount(safeCached.transactions.length);
           setTxPage(1);
           pushToast('warning', 'Memuat snapshot offline terakhir dari perangkat.');
         } else {
@@ -423,9 +452,25 @@ function StokCekApp() {
       needsOnlineRevalidateRef.current = false;
       currentUserIdRef.current = user.id;
       setCurrentUser(user);
+      setBootLoading(false);
       setRpcBannerDismissed(false);
-      await refreshOutbox(user.id);
-      await loadWarehouseData(user);
+
+      const [, cached] = await Promise.all([
+        refreshOutbox(user.id),
+        loadCachedWarehouseSnapshot(user.id),
+      ]);
+      if (currentUserIdRef.current !== user.id) return;
+
+      if (cached) {
+        const safeCached = sanitizeSnapshotForRole(cached, user.role);
+        setDb(safeCached);
+        setTxRows(safeCached.transactions);
+        setTxPage(1);
+        setTxTotalCount(safeCached.transactions.length);
+        setDataError(null);
+      }
+
+      void loadWarehouseData(user, { isBackgroundRevalidate: Boolean(cached) });
     },
     [loadWarehouseData, refreshOutbox]
   );
@@ -576,14 +621,14 @@ function StokCekApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // F-01: Soften helper copy if bootstrap or initial data fetch takes > 2 seconds
+  // F-01: Offer recovery actions only when bootstrap or initial data fetch takes > 6 seconds
   useEffect(() => {
     const waiting = bootLoading || Boolean(currentUser && !db && !dataError);
     if (!waiting) {
       setBootSlow(false);
       return;
     }
-    const timer = window.setTimeout(() => setBootSlow(true), 2_000);
+    const timer = window.setTimeout(() => setBootSlow(true), 6_000);
     return () => window.clearTimeout(timer);
   }, [bootLoading, currentUser, db, dataError]);
 
@@ -1843,39 +1888,13 @@ function StokCekApp() {
   // --- Boot & Auth Screens ---
   if (bootLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4">
-        <div className="max-w-md w-full rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 text-center space-y-4">
-          <h1 className="text-base font-bold text-[var(--color-text-primary)]">
-            Menghubungkan ke StokCek
-          </h1>
-          <p role="status" aria-live="polite" className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            {bootSlow
-              ? 'Koneksi membutuhkan waktu lebih lama dari biasanya. Anda dapat mencoba ulang atau masuk kembali.'
-              : 'Memverifikasi sesi dan menyiapkan data gudang...'}
-          </p>
-          {lastSyncedAt && (
-            <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
-              Sinkron terakhir: {formatDateTimeID(lastSyncedAt)}
-            </p>
-          )}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => void loadAuthStatus()}
-              className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
-            >
-              Coba Lagi
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-border-strong)] px-5 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
-            >
-              Kembali ke Login
-            </button>
-          </div>
-        </div>
-      </div>
+      <AppLoadingSkeleton
+        variant="boot"
+        slow={bootSlow}
+        lastSyncedAt={lastSyncedAt}
+        onRetry={() => void loadAuthStatus()}
+        onBackToLogin={() => void handleLogout()}
+      />
     );
   }
 
@@ -1966,45 +1985,29 @@ function StokCekApp() {
 
   if (!db || !effectiveSettings) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4">
-        <div className="max-w-md w-full rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 text-center space-y-4">
-          <h1 className="text-base font-bold text-[var(--color-text-primary)]">
-            Memuat Data Inventaris Gudang
-          </h1>
-          <p role="status" aria-live="polite" className="text-xs leading-relaxed text-[var(--color-text-secondary)]">
-            {bootSlow
-              ? 'Server membutuhkan waktu lebih lama dari biasanya. Anda dapat mencoba ulang atau keluar.'
-              : 'Mengambil katalog, posisi batch, dan riwayat transaksi terbaru...'}
-          </p>
-          {lastSyncedAt && (
-            <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
-              Sinkron terakhir: {formatDateTimeID(lastSyncedAt)}
-            </p>
-          )}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => void loadWarehouseData(currentUser)}
-              className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
-            >
-              Coba Lagi
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleLogout()}
-              className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-danger)]/50 px-5 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
-            >
-              Keluar
-            </button>
-          </div>
-        </div>
+      <>
+        <AppLoadingSkeleton
+          variant="workspace"
+          user={currentUser}
+          route={route}
+          slow={bootSlow}
+          lastSyncedAt={lastSyncedAt}
+          onRetry={() => void loadWarehouseData(currentUser)}
+          onBackToLogin={() => void handleLogout()}
+        />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
-      </div>
+      </>
     );
   }
 
   return (
     <>
+      {dataLoading && (
+        <div
+          aria-hidden="true"
+          className="fixed top-0 inset-x-0 z-50 h-[2px] progress-indeterminate pointer-events-none"
+        />
+      )}
       <AppShell
         route={route}
         onNavigate={(nextRoute) => {
@@ -2073,13 +2076,7 @@ function StokCekApp() {
         )}
 
         <ErrorBoundary key={route}>
-        <Suspense
-          fallback={
-            <div className="py-12 text-center text-sm text-[var(--color-text-secondary)]">
-              Memuat tampilan...
-            </div>
-          }
-        >
+        <Suspense fallback={<AppLoadingSkeleton variant="section" />}>
         {route === 'dashboard' && (
           <DashboardView
             items={db.items}
