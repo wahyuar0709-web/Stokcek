@@ -160,17 +160,31 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   const latestArrivalByItem = useMemo(() => {
     const map = new Map<string, string>();
+    const pickLater = (current: string | undefined, candidate: string | null | undefined) => {
+      if (!candidate) return current;
+      if (!current) return candidate;
+      const curMs = Date.parse(current);
+      const candMs = Date.parse(candidate);
+      if (Number.isFinite(curMs) && Number.isFinite(candMs)) {
+        return candMs > curMs ? candidate : current;
+      }
+      return candidate > current ? candidate : current;
+    };
+
+    for (const it of items) {
+      if (it.lastInAt) {
+        map.set(it.id, it.lastInAt);
+      }
+    }
     for (const [itemId, list] of batchesByItem.entries()) {
-      let latest = '';
+      let latest = map.get(itemId);
       for (const b of list) {
-        if (b.receivedAt && (!latest || b.receivedAt > latest)) {
-          latest = b.receivedAt;
-        }
+        latest = pickLater(latest, b.receivedAt);
       }
       if (latest) map.set(itemId, latest);
     }
     return map;
-  }, [batchesByItem]);
+  }, [items, batchesByItem]);
 
   const visibleItems = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
   const remainingCount = Math.max(0, filtered.length - visibleItems.length);

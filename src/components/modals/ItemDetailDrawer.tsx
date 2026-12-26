@@ -91,14 +91,23 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   }, [batches, item]);
 
   const latestReceivedAt = useMemo(() => {
-    let latest = '';
+    let latest: string | null = item?.lastInAt ?? null;
     for (const p of positions) {
-      if (p.receivedAt && (!latest || p.receivedAt > latest)) {
+      if (!p.receivedAt) continue;
+      if (!latest) {
+        latest = p.receivedAt;
+        continue;
+      }
+      const curMs = Date.parse(latest);
+      const candMs = Date.parse(p.receivedAt);
+      if (Number.isFinite(curMs) && Number.isFinite(candMs)) {
+        if (candMs > curMs) latest = p.receivedAt;
+      } else if (p.receivedAt > latest) {
         latest = p.receivedAt;
       }
     }
-    return latest || null;
-  }, [positions]);
+    return latest;
+  }, [item?.lastInAt, positions]);
 
   const drawerRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);

@@ -60,6 +60,7 @@ export interface InventoryItem {
   leadTimeDays: number;
   supplierName: string;
   isActive: boolean;
+  lastInAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

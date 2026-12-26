@@ -59,6 +59,7 @@ export interface ItemRow {
   lead_time_days: number;
   supplier_name: string;
   is_active: boolean;
+  last_in_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -299,6 +300,7 @@ export function mapItem(row: ItemRow, priceMap?: Map<string, number>): Inventory
     leadTimeDays: Number(row.lead_time_days ?? 0),
     supplierName: row.supplier_name ?? '',
     isActive: Boolean(row.is_active),
+    lastInAt: row.last_in_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

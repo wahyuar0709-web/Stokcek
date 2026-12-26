@@ -197,7 +197,11 @@ $$;
 revoke execute on function public.rpc_upsert_item(jsonb) from public, anon;
 grant execute on function public.rpc_upsert_item(jsonb) to authenticated;
 
--- 2. Update rpc_bootstrap_warehouse agar menyertakan specification & notes pada items
+create index if not exists idx_transactions_item_in_created
+  on public.transactions (item_id, created_at desc)
+  where type = 'IN';
+
+-- 2. Update rpc_bootstrap_warehouse agar menyertakan specification, notes, & last_in_at pada items
 create or replace function public.rpc_bootstrap_warehouse(
   p_tx_page_size int default 50
 ) returns jsonb
@@ -293,6 +297,7 @@ begin
         'lead_time_days', i.lead_time_days,
         'supplier_name', i.supplier_name,
         'is_active', i.is_active,
+        'last_in_at', li.last_in_at,
         'created_at', i.created_at,
         'updated_at', i.updated_at
       )
@@ -301,7 +306,13 @@ begin
     '[]'::jsonb
   )
   into v_items
-  from public.items i;
+  from public.items i
+  left join (
+    select t.item_id, max(t.created_at) as last_in_at
+    from public.transactions t
+    where t.type = 'IN'
+    group by t.item_id
+  ) li on li.item_id = i.id;
 
   select coalesce(
     jsonb_agg(
