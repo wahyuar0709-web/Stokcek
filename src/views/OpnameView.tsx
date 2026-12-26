@@ -307,7 +307,12 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                 )}
               </div>
 
-              <div className="divide-y divide-[var(--color-border-default)]">
+              <div
+                data-testid="stock-opname-table"
+                role="region"
+                aria-label="Daftar posisi stock opname"
+                className="divide-y divide-[var(--color-border-default)]"
+              >
                 {sortedEntries.map((entry) => {
                   const liveQty = livePosMap.get(entry.posId) ?? 0;
                   const hasCountRef =

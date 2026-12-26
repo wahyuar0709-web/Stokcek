@@ -208,6 +208,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Cari SKU, nama, lot, mesin, atau lokasi rak..."
               aria-label="Filter katalog barang"
+              data-testid="sku-search-input"
               className={`${controlCls} w-full pl-9 placeholder:text-[var(--color-text-muted)]`}
             />
           </div>
@@ -216,6 +217,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             onClick={onOpenScanner}
             aria-label="Scan barcode SKU atau rak"
             title="Scan Kamera"
+            data-testid="inventory-scan-button"
             className="flex h-[48px] w-[48px] sm:h-[38px] sm:w-[40px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
           >
             <Camera className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />

@@ -240,7 +240,8 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={onLogout}
               aria-label="Keluar dari akun"
               title={`Keluar (${currentUser.displayName})`}
-              className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
+              data-testid="logout-button-collapsed"
+              className="mx-auto flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
             >
               <LogOut className="h-4 w-4" strokeWidth={1.75} />
             </button>
@@ -257,7 +258,8 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 type="button"
                 onClick={onLogout}
-                className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
+                data-testid="logout-button"
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)] hover:border-[var(--color-danger)]/40 transition-colors"
               >
                 <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
                 Keluar
@@ -318,7 +320,8 @@ export const AppShell: React.FC<AppShellProps> = ({
               onClick={onOpenScanner}
               aria-label="Scan barcode lewat kamera"
               title="Scan Barcode"
-              className="hidden lg:flex h-9 px-2.5 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+              data-testid="barcode-scan-button"
+              className="hidden lg:flex h-11 min-w-[44px] px-3 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
             >
               <Camera className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
               <span className="hidden xl:inline text-xs font-semibold">Scan</span>
@@ -359,7 +362,8 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               onClick={onToggleTheme}
               aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-              className="hidden lg:flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+              data-testid="theme-toggle-button"
+              className="hidden lg:flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
             >
               {theme === 'dark' ? (
                 <Sun className="h-4 w-4" strokeWidth={1.75} />
@@ -493,6 +497,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               type="button"
               onClick={onOpenScanner}
               aria-label="Scan barcode barang atau rak"
+              data-testid="barcode-scan-button-mobile"
               className="flex flex-col items-center justify-center h-[60px] w-[60px] rounded-2xl bg-[var(--color-primary)] text-[var(--color-on-primary)] ring-4 ring-[var(--color-bg-surface)] border border-[var(--color-primary)]/20 shadow-md active:scale-[0.97] transition-transform"
             >
               <Camera className="h-6 w-6" strokeWidth={2} />
@@ -630,6 +635,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
               <button
                 type="button"
+                data-testid="theme-toggle-button-mobile"
                 onClick={() => {
                   onToggleTheme();
                   setMoreOpen(false);
@@ -648,6 +654,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
               <button
                 type="button"
+                data-testid="logout-button-mobile"
                 onClick={() => {
                   setMoreOpen(false);
                   onLogout();

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { AlertCircle, Eye, EyeOff, Lock, Warehouse } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { AlertCircle, Eye, EyeOff, Loader2, Lock, Warehouse } from 'lucide-react';
 import { authService } from '../services/authService';
 import { isSupabaseConfigured, USER_EMAIL_DOMAIN } from '../services/supabase';
 import type { AuthUser } from '../types/inventory';
@@ -14,29 +14,67 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [usernameError, setUsernameError] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const errorAlertRef = useRef<HTMLDivElement>(null);
+  const submittingRef = useRef(false);
   const configured = isSupabaseConfigured();
+
+  const focusErrorAlert = () => {
+    window.requestAnimationFrame(() => {
+      errorAlertRef.current?.focus();
+    });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingRef.current) return;
+
     setError(null);
-    if (!configured) {
-      setError('Konfigurasi Supabase belum diatur pada environment aplikasi.');
+    const trimmedUsername = username.trim();
+    const nextUsernameError = trimmedUsername ? null : 'Username wajib diisi.';
+    const nextPasswordError = password ? null : 'Password wajib diisi.';
+
+    setUsernameError(nextUsernameError);
+    setPasswordError(nextPasswordError);
+
+    if (nextUsernameError) {
+      usernameRef.current?.focus();
+      return;
+    }
+    if (nextPasswordError) {
+      passwordRef.current?.focus();
       return;
     }
 
+    if (!configured) {
+      setError('Konfigurasi Supabase belum diatur pada environment aplikasi.');
+      focusErrorAlert();
+      return;
+    }
+
+    submittingRef.current = true;
     setLoading(true);
     try {
-      const user = await authService.signInWithUsername(username, password);
+      const user = await authService.signInWithUsername(trimmedUsername, password);
       onAuthenticated(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal masuk ke sistem.');
+      focusErrorAlert();
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };
 
-  const inputCls =
-    'mt-1.5 w-full min-h-[48px] sm:min-h-[42px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] disabled:opacity-60';
+  const inputBaseCls =
+    'w-full min-h-[48px] sm:min-h-[44px] rounded-lg border bg-[var(--color-bg-surface)] px-3.5 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] disabled:opacity-60';
+  const inputBorderCls = (hasError: boolean) =>
+    hasError
+      ? 'border-[var(--color-danger)] focus:border-[var(--color-danger)]'
+      : 'border-[var(--color-border-strong)]';
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4 py-10">
@@ -81,68 +119,114 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated }) => {
 
         {error && (
           <div
+            ref={errorAlertRef}
+            tabIndex={-1}
             role="alert"
-            className="mb-4 rounded-lg border border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--color-danger)]"
+            aria-live="assertive"
+            data-testid="login-error-alert"
+            className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--color-danger)] bg-[var(--color-danger-soft)] px-3.5 py-2.5 text-xs font-medium text-[var(--color-danger)] focus:outline-none"
           >
-            {error}
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={2} aria-hidden="true" />
+            <span>{error}</span>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
           <div>
             <label htmlFor="auth-username" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
               Username *
             </label>
             <input
+              ref={usernameRef}
               id="auth-username"
               name="username"
               type="text"
               autoComplete="username"
               autoCapitalize="none"
               autoCorrect="off"
-              required
+              aria-required="true"
+              aria-invalid={Boolean(usernameError)}
+              aria-describedby={usernameError ? 'auth-username-error' : undefined}
+              data-testid="login-username-input"
               disabled={!configured || loading}
               value={username}
-              onChange={(e) => setUsername(e.target.value.toLowerCase())}
+              onChange={(e) => {
+                setUsername(e.target.value.toLowerCase());
+                if (usernameError) setUsernameError(null);
+                if (error) setError(null);
+              }}
               placeholder="Masukkan username"
-              className={`${inputCls} font-mono`}
+              className={`mt-1.5 ${inputBaseCls} ${inputBorderCls(Boolean(usernameError))} font-mono`}
             />
+            {usernameError && (
+              <p
+                id="auth-username-error"
+                role="alert"
+                className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[var(--color-danger)]"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+                <span>{usernameError}</span>
+              </p>
+            )}
           </div>
 
           <div>
             <label htmlFor="auth-password" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
               Password *
             </label>
-            <div className="relative">
+            <div className="relative mt-1.5">
               <input
+                ref={passwordRef}
                 id="auth-password"
                 name="password"
                 type={showPass ? 'text' : 'password'}
                 autoComplete="current-password"
-                required
-                minLength={1}
+                aria-required="true"
+                aria-invalid={Boolean(passwordError)}
+                aria-describedby={passwordError ? 'auth-password-error' : undefined}
+                data-testid="login-password-input"
                 disabled={!configured || loading}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (passwordError) setPasswordError(null);
+                  if (error) setError(null);
+                }}
                 placeholder="Masukkan password"
-                className={`${inputCls} pr-12`}
+                className={`${inputBaseCls} ${inputBorderCls(Boolean(passwordError))} pr-12`}
               />
               <button
                 type="button"
+                disabled={!configured}
                 onClick={() => setShowPass((v) => !v)}
                 aria-label={showPass ? 'Sembunyikan password' : 'Tampilkan password'}
-                className="absolute right-1.5 bottom-1 flex h-10 w-10 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+                aria-pressed={showPass}
+                data-testid="login-password-toggle"
+                className="absolute right-0.5 top-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)] disabled:opacity-50"
               >
-                {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {showPass ? <EyeOff className="h-4 w-4" aria-hidden="true" /> : <Eye className="h-4 w-4" aria-hidden="true" />}
               </button>
             </div>
+            {passwordError && (
+              <p
+                id="auth-password-error"
+                role="alert"
+                className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-[var(--color-danger)]"
+              >
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+                <span>{passwordError}</span>
+              </p>
+            )}
           </div>
 
           <button
             type="submit"
             disabled={!configured || loading}
-            className="w-full min-h-[48px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 inline-flex items-center justify-center gap-2"
+            aria-busy={loading}
+            data-testid="login-submit-button"
+            className="w-full min-h-[48px] rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
           >
+            {loading && <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} aria-hidden="true" />}
             {loading ? 'Memeriksa...' : 'Masuk'}
           </button>
         </form>

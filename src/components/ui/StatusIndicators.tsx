@@ -90,7 +90,10 @@ export const ExpiryLabel: React.FC<{
   }
   if (status === 'expired') {
     return (
-      <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[var(--color-danger)]">
+      <span
+        data-testid="fefo-warning-badge"
+        className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[var(--color-danger)]"
+      >
         <Ban className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
         Kedaluwarsa ({Math.abs(daysLeft ?? 0)} hr)
       </span>
@@ -98,7 +101,10 @@ export const ExpiryLabel: React.FC<{
   }
   if (status === 'critical') {
     return (
-      <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[var(--color-warning)]">
+      <span
+        data-testid="fefo-warning-badge"
+        className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[var(--color-warning)]"
+      >
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
         Sisa {daysLeft} hr
       </span>
@@ -106,7 +112,10 @@ export const ExpiryLabel: React.FC<{
   }
   if (status === 'warning') {
     return (
-      <span className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--color-warning)]">
+      <span
+        data-testid="fefo-warning-badge"
+        className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-[var(--color-warning)]"
+      >
         <Clock className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
         Sisa {daysLeft} hr
       </span>
