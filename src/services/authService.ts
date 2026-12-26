@@ -172,9 +172,38 @@ export const authService = {
     if (!username || !password) {
       throw new AuthServiceError('Username dan password wajib diisi.', 400, false);
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new AuthServiceError(
+        'Anda sedang offline. Hubungkan ke jaringan lalu coba lagi.',
+        0,
+        true
+      );
+    }
     const supabase = getSupabaseClient();
     const email = usernameToEmail(username);
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+    const LOGIN_TIMEOUT_MS = 15_000;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        reject(
+          new AuthServiceError(
+            'Permintaan login melewati batas waktu. Periksa koneksi jaringan lalu coba lagi.',
+            504,
+            true
+          )
+        );
+      }, LOGIN_TIMEOUT_MS);
+    });
+    let result: Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>;
+    try {
+      result = await Promise.race([
+        supabase.auth.signInWithPassword({ email, password }),
+        timeoutPromise,
+      ]);
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
+    }
+    const { data, error } = result;
     if (error) {
       if (isLikelyNetworkError(error)) {
         throw new AuthServiceError(

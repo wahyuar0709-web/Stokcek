@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UpsertItemPayload } from './data/repository';
+import {
+  calculateQaDemoStockCard,
+  createQaDemoDatabase,
+  createQaDemoUser,
+  filterQaDemoTransactions,
+  isQaDemoEnabled,
+} from './data/qaDemo';
 import { classifyExpiry, formatDateTimeID, getTodayWIB } from './domain/dates';
 import { isPositionExpired, sortPositionsFEFO, type StockCardSummary } from './domain/fefo';
 import { formatQty } from './domain/qty';
@@ -80,6 +87,8 @@ function StokCekApp() {
   const [db, setDb] = useState<WarehouseDatabase | null>(null);
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [qaDemoActive, setQaDemoActive] = useState(false);
+  const qaDemoDbRef = useRef<WarehouseDatabase | null>(null);
 
   // Fase 3 Supabase read state (paginated transactions & RPC summaries)
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
@@ -183,6 +192,7 @@ function StokCekApp() {
 
   const loadWarehouseData = useCallback(
     async (user: AuthUser, opts?: { preserveFilters?: boolean; quiet?: boolean }) => {
+      if (qaDemoDbRef.current) return;
       const seq = ++refreshSeqRef.current;
       if (!opts?.quiet) {
         setDataLoading(true);
@@ -240,6 +250,20 @@ function StokCekApp() {
 
   const loadTransactionsPage = useCallback(
     async (page: number, typeFilter: 'all' | TransactionType, search: string) => {
+      if (qaDemoDbRef.current) {
+        const res = filterQaDemoTransactions(
+          qaDemoDbRef.current.transactions,
+          page,
+          TRANSACTIONS_PAGE_SIZE,
+          typeFilter,
+          search
+        );
+        setTxRows(res.rows);
+        setTxPage(res.page);
+        setTxTotalCount(res.totalCount);
+        setTxLoading(false);
+        return;
+      }
       const seq = ++txReqSeqRef.current;
       setTxLoading(true);
       try {
@@ -288,6 +312,14 @@ function StokCekApp() {
 
   const handleStockCardQueryChange = useCallback(
     (itemId: string, startDate: string, endDate: string) => {
+      if (qaDemoDbRef.current) {
+        setStockCardError(null);
+        setStockCardLoading(false);
+        setStockCardSummary(
+          calculateQaDemoStockCard(qaDemoDbRef.current, itemId, startDate, endDate)
+        );
+        return;
+      }
       const seq = ++stockCardReqSeqRef.current;
       setStockCardLoading(true);
       setStockCardError(null);
@@ -321,6 +353,8 @@ function StokCekApp() {
 
   const handleAuthenticated = useCallback(
     async (user: AuthUser) => {
+      qaDemoDbRef.current = null;
+      setQaDemoActive(false);
       setLogoutPending(false);
       saveOfflineProfile(user);
       needsOnlineRevalidateRef.current = false;
@@ -332,6 +366,32 @@ function StokCekApp() {
     },
     [loadWarehouseData, refreshOutbox]
   );
+
+  const handleEnterQaDemo = useCallback(() => {
+    const demoDb = createQaDemoDatabase();
+    const demoUser = createQaDemoUser();
+    qaDemoDbRef.current = demoDb;
+    setQaDemoActive(true);
+    needsOnlineRevalidateRef.current = false;
+    currentUserIdRef.current = demoUser.id;
+    setCurrentUser(demoUser);
+    setDb(demoDb);
+    setDataError(null);
+    setDataLoading(false);
+    setDashboardSummary(null);
+    setReadRpcMissing(false);
+    setRpcBannerDismissed(true);
+    setTxRows(demoDb.transactions.slice(0, TRANSACTIONS_PAGE_SIZE));
+    setTxPage(1);
+    setTxTotalCount(demoDb.transactions.length);
+    setTxFilter('all');
+    setTxSearch('');
+    setStockCardSummary(null);
+    setStockCardError(null);
+    setOutboxItems([]);
+    setRoute('dashboard');
+    pushToast('info', 'Mode Demo QA aktif — data sintetis, baca saja, tanpa harga.');
+  }, [pushToast]);
 
   const tryOpenOfflineSession = useCallback(async (): Promise<boolean> => {
     if (isLogoutPending()) return false;
@@ -441,6 +501,33 @@ function StokCekApp() {
   }, []);
 
   const handleLogout = useCallback(async () => {
+    if (qaDemoDbRef.current) {
+      qaDemoDbRef.current = null;
+      setQaDemoActive(false);
+      currentUserIdRef.current = null;
+      setCurrentUser(null);
+      setDb(null);
+      setDataError(null);
+      setDashboardSummary(null);
+      setReadRpcMissing(false);
+      setTxRows([]);
+      setTxPage(1);
+      setTxTotalCount(0);
+      setTxFilter('all');
+      setTxSearch('');
+      setStockCardSummary(null);
+      setStockCardError(null);
+      setOutboxItems([]);
+      setSelectedItemId(null);
+      setItemFormOpen(false);
+      setTxModal({ open: false, mode: 'IN' });
+      setOutboxOpen(false);
+      setRoute('dashboard');
+      setGlobalSearch('');
+      setReadNotifIds(new Set());
+      return;
+    }
+
     const prevUid = currentUserIdRef.current;
     try {
       await authService.signOut();
@@ -502,6 +589,7 @@ function StokCekApp() {
   // Flush offline outbox FIFO against Supabase Fase 4 write RPCs (same idempotencyKey on retry)
   const syncOutbox = useCallback(
     async (silent = false) => {
+      if (qaDemoDbRef.current) return;
       const uid = currentUserIdRef.current;
       const activeUser = currentUserRef.current;
       if (!uid || !activeUser || syncingRef.current) return;
@@ -621,7 +709,7 @@ function StokCekApp() {
     const wasOnline = prevOnlineRef.current;
     prevOnlineRef.current = isOnline;
 
-    if (!currentUser) {
+    if (!currentUser || qaDemoActive) {
       autoSyncedUserRef.current = null;
       return;
     }
@@ -664,7 +752,7 @@ function StokCekApp() {
     if (db) {
       void syncOutbox(true);
     }
-  }, [currentUser, db, handleLogout, isOnline, loadWarehouseData, pushToast, syncOutbox]);
+  }, [currentUser, db, handleLogout, isOnline, loadWarehouseData, pushToast, qaDemoActive, syncOutbox]);
 
   // Trigger window.print cleanly once PrintRoot commits
   useEffect(() => {
@@ -1613,7 +1701,10 @@ function StokCekApp() {
   if (!currentUser) {
     return (
       <>
-        <AuthView onAuthenticated={(u) => void handleAuthenticated(u)} />
+        <AuthView
+          onAuthenticated={(u) => void handleAuthenticated(u)}
+          onEnterQaDemo={isQaDemoEnabled() ? handleEnterQaDemo : undefined}
+        />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
     );
@@ -1690,6 +1781,26 @@ function StokCekApp() {
         reorderAlertCount={reorderAlertCount}
         activeOpnameCount={activeOpnameCount}
       >
+        {qaDemoActive && (
+          <div
+            role="status"
+            data-testid="qa-demo-banner"
+            className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-[var(--color-info)]/40 bg-[var(--color-info-soft)] px-4 py-3 text-xs text-[var(--color-text-primary)]"
+          >
+            <span>
+              <strong>Mode Demo QA (Baca Saja · Data Sintetis)</strong> — Tidak terhubung ke database produksi dan tidak menampilkan harga.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              data-testid="qa-demo-exit-button"
+              className="self-start sm:self-auto shrink-0 min-h-[36px] rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold hover:bg-[var(--color-bg-subtle)]"
+            >
+              Keluar Demo
+            </button>
+          </div>
+        )}
+
         {readRpcMissing && !rpcBannerDismissed && (
           <div
             role="status"
