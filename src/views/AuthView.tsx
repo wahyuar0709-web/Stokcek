@@ -21,6 +21,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
   const usernameRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const errorAlertRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const submittingRef = useRef(false);
   const configured = isSupabaseConfigured();
 
@@ -87,13 +88,23 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[var(--color-bg-canvas)] px-4 py-10">
-      <a href="#main-content" className="skip-link">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(e) => {
+          e.preventDefault();
+          const target = mainRef.current ?? document.getElementById('main-content');
+          target?.focus();
+        }}
+      >
         Lewati ke form masuk
       </a>
       <main
+        ref={mainRef}
         id="main-content"
+        tabIndex={-1}
         aria-labelledby="auth-page-title"
-        className="w-full max-w-md rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 sm:p-8 shadow-sm"
+        className="w-full max-w-md rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-6 sm:p-8 shadow-sm focus:outline-none"
       >
         <header aria-label="Identitas aplikasi StokCek" className="flex items-center gap-3 mb-6">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary)] text-[var(--color-on-primary)]">

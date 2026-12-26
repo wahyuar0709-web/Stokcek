@@ -90,6 +90,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreSheetRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -150,7 +151,16 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   return (
     <div id="app-shell" className="min-h-screen flex bg-[var(--color-bg-canvas)] text-[var(--color-text-primary)]">
-      <a href="#main-content" className="skip-link">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(e) => {
+          e.preventDefault();
+          const target = mainRef.current ?? document.getElementById('main-content');
+          target?.focus();
+          target?.scrollIntoView({ block: 'start' });
+        }}
+      >
         Lewati ke konten utama
       </a>
 
@@ -447,8 +457,10 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* Main Viewport */}
         <main
+          ref={mainRef}
           id="main-content"
-          className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-5 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8"
+          tabIndex={-1}
+          className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 py-5 pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-8 focus:outline-none"
         >
           {children}
         </main>
