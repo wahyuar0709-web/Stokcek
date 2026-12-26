@@ -38,7 +38,7 @@ export class AuthServiceError extends Error {
   }
 }
 
-const AUTH_REQUEST_TIMEOUT_MS = 15_000;
+const AUTH_REQUEST_TIMEOUT_MS = 10_000;
 
 async function withAuthTimeout<T>(
   promise: Promise<T>,
@@ -53,6 +53,17 @@ async function withAuthTimeout<T>(
   });
   try {
     return await Promise.race([promise, timeoutPromise]);
+  } catch (err) {
+    if (err instanceof AuthServiceError) throw err;
+    if (isLikelyNetworkError(err)) {
+      throw new AuthServiceError(
+        'Tidak dapat terhubung ke server Supabase. Periksa koneksi jaringan Anda.',
+        0,
+        true,
+        'network'
+      );
+    }
+    throw err;
   } finally {
     if (timeoutId !== undefined) clearTimeout(timeoutId);
   }
@@ -92,7 +103,11 @@ function isLikelyNetworkError(err: unknown): boolean {
   const msg = String(e.message ?? '');
   return (
     e.name === 'AuthRetryableFetchError' ||
-    /failed to fetch|network|fetch failed|load failed|timeout/i.test(msg)
+    e.name === 'AbortError' ||
+    e.name === 'TimeoutError' ||
+    /failed to fetch|network|fetch failed|load failed|timeout|abort|err_failed|cancel(?:ed|led)|econnreset|etimedout|connection reset|offline/i.test(
+      msg
+    )
   );
 }
 

@@ -351,13 +351,100 @@ export async function fetchStockCard(
   };
 }
 
+interface RpcBootstrapWarehouseRow {
+  settings: SettingsRow | null;
+  locations: LocationRow[];
+  items: ItemRow[];
+  batches: BatchRow[];
+  purchase_requests: PurchaseRequestRow[];
+  stock_counts: StockCountRow[];
+  stock_count_entries: StockCountEntryRow[];
+  item_media: MediaRow[];
+  transactions: TransactionRow[];
+  tx_total_count: number;
+  receipt_media: Array<{ id: string; entity_id: string }>;
+  item_prices?: ItemPriceRow[];
+  pr_prices?: PrPriceRow[];
+  dashboard_summary: RpcDashboardSummaryRow | null;
+}
+
+function buildPriceMaps(
+  itemPriceRows: ItemPriceRow[],
+  prPriceRows: PrPriceRow[]
+): { itemPriceMap: Map<string, number>; prPriceMap: Map<string, number> } {
+  const itemPriceMap = new Map<string, number>();
+  for (const p of itemPriceRows) {
+    const num = Number(p.unit_cost ?? 0);
+    itemPriceMap.set(p.item_id, Number.isFinite(num) ? Math.round(num * 100) / 100 : 0);
+  }
+  const prPriceMap = new Map<string, number>();
+  for (const p of prPriceRows) {
+    const num = Number(p.estimated_cost ?? 0);
+    prPriceMap.set(p.pr_id, Number.isFinite(num) ? Math.round(num * 100) / 100 : 0);
+  }
+  return { itemPriceMap, prPriceMap };
+}
+
 export async function fetchInitialWarehouseData(
   user: AuthUser
 ): Promise<InitialWarehouseDataResult> {
   const supabase = getSupabaseClient();
   const isAdmin = user.role === 'admin';
 
-  // Fetch settings & master data in bounded chunks respecting Supabase 1,000-row cap
+  // F-02: Prefer single consolidated bootstrap RPC (cuts ~15 requests down to ~3)
+  const bootRes = await withQueryTimeout(
+    supabase.rpc('rpc_bootstrap_warehouse', { p_tx_page_size: TRANSACTIONS_PAGE_SIZE }),
+    'Memuat data awal gudang melewati batas waktu. Periksa koneksi jaringan lalu coba lagi.'
+  );
+
+  if (!bootRes.error && bootRes.data) {
+    const raw = bootRes.data as RpcBootstrapWarehouseRow;
+    const settings = mapSettings(raw.settings ?? null, user);
+    const { itemPriceMap, prPriceMap } = buildPriceMaps(
+      isAdmin ? (raw.item_prices ?? []) : [],
+      isAdmin ? (raw.pr_prices ?? []) : []
+    );
+
+    const receiptMap = new Map<string, string[]>();
+    for (const row of raw.receipt_media ?? []) {
+      const list = receiptMap.get(row.entity_id);
+      if (list) list.push(row.id);
+      else receiptMap.set(row.entity_id, [row.id]);
+    }
+
+    const txRows = raw.transactions ?? [];
+    const db: WarehouseDatabase = {
+      schemaVersion: 1,
+      settings,
+      locations: (raw.locations ?? []).map(mapLocation),
+      items: (raw.items ?? []).map((row) => mapItem(row, isAdmin ? itemPriceMap : undefined)),
+      batches: (raw.batches ?? []).map(mapBatch),
+      transactions: txRows.map((row) => mapTransaction(row, receiptMap)),
+      stockCounts: mapStockCounts(raw.stock_counts ?? [], raw.stock_count_entries ?? []),
+      purchaseRequests: (raw.purchase_requests ?? []).map((row) =>
+        mapPurchaseRequest(row, isAdmin ? prPriceMap : undefined)
+      ),
+      media: (raw.item_media ?? []).map(mapMedia),
+    };
+
+    const dashboardSummary = raw.dashboard_summary
+      ? mapDashboardSummary(raw.dashboard_summary)
+      : null;
+
+    return {
+      db,
+      txTotalCount: Number(raw.tx_total_count ?? txRows.length),
+      dashboardSummary,
+      readRpcMissing: dashboardSummary === null,
+      syncedAt: new Date().toISOString(),
+    };
+  }
+
+  if (bootRes.error && !isRpcMissingError(bootRes.error)) {
+    throw toFriendlyDbError(bootRes.error, 'Gagal memuat data awal gudang.');
+  }
+
+  // Fallback for environments where migration 006_bootstrap_rpc.sql has not been applied yet
   const [
     settingsRes,
     locationRows,
@@ -474,17 +561,7 @@ export async function fetchInitialWarehouseData(
 
   const settings = mapSettings((settingsRes.data ?? null) as SettingsRow | null, user);
 
-  const itemPriceMap = new Map<string, number>();
-  for (const p of itemPriceRows) {
-    const num = Number(p.unit_cost ?? 0);
-    itemPriceMap.set(p.item_id, Number.isFinite(num) ? Math.round(num * 100) / 100 : 0);
-  }
-
-  const prPriceMap = new Map<string, number>();
-  for (const p of prPriceRows) {
-    const num = Number(p.estimated_cost ?? 0);
-    prPriceMap.set(p.pr_id, Number.isFinite(num) ? Math.round(num * 100) / 100 : 0);
-  }
+  const { itemPriceMap, prPriceMap } = buildPriceMaps(itemPriceRows, prPriceRows);
 
   const db: WarehouseDatabase = {
     schemaVersion: 1,

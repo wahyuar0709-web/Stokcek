@@ -150,6 +150,7 @@ function StokCekApp() {
   const stockCardReqSeqRef = useRef(0);
   const txReqSeqRef = useRef(0);
   const refreshSeqRef = useRef(0);
+  const bootSeqRef = useRef(0);
   const inFlightKeysRef = useRef<Set<string>>(new Set());
   const inFlightOpsRef = useRef<Set<string>>(new Set());
   const txPageRef = useRef(1);
@@ -281,6 +282,7 @@ function StokCekApp() {
           return;
         }
         const cached = await loadCachedWarehouseSnapshot(user.id);
+        if (seq !== refreshSeqRef.current) return;
         if (cached) {
           setDb(cached);
           setTxRows(cached.transactions);
@@ -494,6 +496,7 @@ function StokCekApp() {
   }, [pushToast, refreshOutbox]);
 
   const loadAuthStatus = useCallback(async () => {
+    const seq = ++bootSeqRef.current;
     setBootLoading(true);
     setBootError(null);
     setAllowDemoReset(false);
@@ -509,6 +512,7 @@ function StokCekApp() {
             setLogoutPending(false);
           }
         }
+        if (seq !== bootSeqRef.current) return;
         currentUserIdRef.current = null;
         setCurrentUser(null);
         setDb(null);
@@ -518,6 +522,7 @@ function StokCekApp() {
       }
 
       if (!authService.isConfigured()) {
+        if (seq !== bootSeqRef.current) return;
         currentUserIdRef.current = null;
         setCurrentUser(null);
         setDb(null);
@@ -527,14 +532,17 @@ function StokCekApp() {
 
       try {
         const user = await authService.getSessionUser();
+        if (seq !== bootSeqRef.current) return;
         if (user) {
           await handleAuthenticated(user);
         } else {
           clearOfflineProfile();
         }
       } catch (err) {
+        if (seq !== bootSeqRef.current) return;
         if (err instanceof AuthServiceError && err.isNetwork) {
           const opened = await tryOpenOfflineSession();
+          if (seq !== bootSeqRef.current) return;
           if (!opened) {
             setBootError(err.message);
           }
@@ -544,8 +552,10 @@ function StokCekApp() {
         }
       }
     } catch (err) {
+      if (seq !== bootSeqRef.current) return;
       if (err instanceof AuthServiceError && err.isNetwork) {
         const opened = await tryOpenOfflineSession();
+        if (seq !== bootSeqRef.current) return;
         if (opened) return;
       }
       setBootError(
@@ -554,7 +564,9 @@ function StokCekApp() {
           : 'Gagal terhubung ke layanan autentikasi Supabase.'
       );
     } finally {
-      setBootLoading(false);
+      if (seq === bootSeqRef.current) {
+        setBootLoading(false);
+      }
     }
   }, [handleAuthenticated, tryOpenOfflineSession]);
 
@@ -564,14 +576,14 @@ function StokCekApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // F-01: Reveal recovery actions if bootstrap or initial data fetch takes > 5 seconds
+  // F-01: Soften helper copy if bootstrap or initial data fetch takes > 2 seconds
   useEffect(() => {
     const waiting = bootLoading || Boolean(currentUser && !db && !dataError);
     if (!waiting) {
       setBootSlow(false);
       return;
     }
-    const timer = window.setTimeout(() => setBootSlow(true), 5_000);
+    const timer = window.setTimeout(() => setBootSlow(true), 2_000);
     return () => window.clearTimeout(timer);
   }, [bootLoading, currentUser, db, dataError]);
 
@@ -667,6 +679,8 @@ function StokCekApp() {
       return;
     }
 
+    bootSeqRef.current++;
+    refreshSeqRef.current++;
     const prevUid = currentUserIdRef.current;
     try {
       await authService.signOut();
@@ -1844,24 +1858,22 @@ function StokCekApp() {
               Sinkron terakhir: {formatDateTimeID(lastSyncedAt)}
             </p>
           )}
-          {bootSlow && (
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => void loadAuthStatus()}
-                className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
-              >
-                Coba Lagi
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-border-strong)] px-5 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
-              >
-                Kembali ke Login
-              </button>
-            </div>
-          )}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => void loadAuthStatus()}
+              className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
+            >
+              Coba Lagi
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-border-strong)] px-5 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+            >
+              Kembali ke Login
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1969,24 +1981,22 @@ function StokCekApp() {
               Sinkron terakhir: {formatDateTimeID(lastSyncedAt)}
             </p>
           )}
-          {bootSlow && (
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => void loadWarehouseData(currentUser)}
-                className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
-              >
-                Coba Lagi
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleLogout()}
-                className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-danger)]/50 px-5 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
-              >
-                Keluar
-              </button>
-            </div>
-          )}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => void loadWarehouseData(currentUser)}
+              className="w-full sm:w-auto min-h-[44px] rounded-lg bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)]"
+            >
+              Coba Lagi
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="w-full sm:w-auto min-h-[44px] rounded-lg border border-[var(--color-danger)]/50 px-5 text-sm font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
+            >
+              Keluar
+            </button>
+          </div>
         </div>
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </div>

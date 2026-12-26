@@ -418,6 +418,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setError('Pilih barang terlebih dahulu.');
       return;
     }
+    if (!Number.isFinite(Number(qty)) || Number(qty) <= 0) {
+      setError('Isi jumlah lebih dari 0 untuk menyimpan transaksi.');
+      return;
+    }
 
     submittingRef.current = true;
     setSubmitting(true);
@@ -638,7 +642,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <button
                 type="submit"
                 form="tx-form"
-                disabled={submitting || compressing || !selectedItem}
+                disabled={submitting || compressing || !selectedItem || !hasValidQty}
                 aria-describedby={!selectedItem || !hasValidQty ? 'tx-submit-hint' : undefined}
                 className={`min-h-[52px] sm:min-h-[40px] flex-1 sm:flex-none inline-flex items-center justify-center gap-2 rounded-lg px-5 text-sm font-semibold hover:opacity-95 disabled:opacity-60 disabled:cursor-not-allowed ${
                   mode === 'IN'
