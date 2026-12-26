@@ -179,7 +179,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
             </div>
           )}
 
-          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <form method="post" onSubmit={handleSubmit} noValidate className="space-y-4">
             <div>
               <label htmlFor="auth-username" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
                 Username *
@@ -192,6 +192,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
                 autoComplete="username"
                 autoCapitalize="none"
                 autoCorrect="off"
+                required
                 aria-required="true"
                 aria-invalid={Boolean(usernameError)}
                 aria-describedby={usernameError ? 'auth-username-error' : undefined}
@@ -232,6 +233,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onAuthenticated, onEnterQaDe
                   name="password"
                   type={showPass ? 'text' : 'password'}
                   autoComplete="current-password"
+                  required
                   aria-required="true"
                   aria-invalid={Boolean(passwordError)}
                   aria-describedby={passwordError ? 'auth-password-error' : undefined}

@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { UpsertItemPayload } from './data/repository';
-import {
-  calculateQaDemoStockCard,
-  createQaDemoDatabase,
-  createQaDemoUser,
-  filterQaDemoTransactions,
-  isQaDemoEnabled,
-} from './data/qaDemo';
+import type * as QaDemoModule from './data/qaDemo';
+
+function isQaDemoEnabled(): boolean {
+  const flag = (import.meta.env.VITE_ENABLE_QA_DEMO as string | undefined)
+    ?.trim()
+    .toLowerCase();
+  if (flag === 'true' || flag === '1') return true;
+  if (flag === 'false' || flag === '0') return false;
+  return Boolean(import.meta.env.DEV);
+}
 import { classifyExpiry, formatDateTimeID, getTodayWIB } from './domain/dates';
 import { isPositionExpired, sortPositionsFEFO, type StockCardSummary } from './domain/fefo';
 import { formatQty } from './domain/qty';
@@ -48,7 +51,6 @@ import type {
   WarehouseSettings,
 } from './types/inventory';
 import { AppShell } from './components/layout/AppShell';
-import { CameraScannerModal } from './components/modals/CameraScannerModal';
 import { ItemDetailDrawer } from './components/modals/ItemDetailDrawer';
 import {
   ItemFormModal,
@@ -66,14 +68,36 @@ import { ConfirmModal, Modal } from './components/ui/Modal';
 import { RackCode } from './components/ui/RackCode';
 import { ToastContainer, type ToastMessage } from './components/ui/Toast';
 import { AuthView } from './views/AuthView';
-import { DashboardView } from './views/DashboardView';
-import { InventoryView } from './views/InventoryView';
-import { LabelsPrintView } from './views/LabelsPrintView';
-import { OpnameView } from './views/OpnameView';
-import { ReorderPRView } from './views/ReorderPRView';
-import { SettingsView } from './views/SettingsView';
-import { StockCardView } from './views/StockCardView';
-import { TransactionsView } from './views/TransactionsView';
+
+const CameraScannerModal = lazy(() =>
+  import('./components/modals/CameraScannerModal').then((m) => ({
+    default: m.CameraScannerModal,
+  }))
+);
+const DashboardView = lazy(() =>
+  import('./views/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const InventoryView = lazy(() =>
+  import('./views/InventoryView').then((m) => ({ default: m.InventoryView }))
+);
+const LabelsPrintView = lazy(() =>
+  import('./views/LabelsPrintView').then((m) => ({ default: m.LabelsPrintView }))
+);
+const OpnameView = lazy(() =>
+  import('./views/OpnameView').then((m) => ({ default: m.OpnameView }))
+);
+const ReorderPRView = lazy(() =>
+  import('./views/ReorderPRView').then((m) => ({ default: m.ReorderPRView }))
+);
+const SettingsView = lazy(() =>
+  import('./views/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const StockCardView = lazy(() =>
+  import('./views/StockCardView').then((m) => ({ default: m.StockCardView }))
+);
+const TransactionsView = lazy(() =>
+  import('./views/TransactionsView').then((m) => ({ default: m.TransactionsView }))
+);
 
 function StokCekApp() {
   const isOnline = useOnlineStatus();
@@ -89,6 +113,7 @@ function StokCekApp() {
   const [dataError, setDataError] = useState<string | null>(null);
   const [qaDemoActive, setQaDemoActive] = useState(false);
   const qaDemoDbRef = useRef<WarehouseDatabase | null>(null);
+  const qaDemoModRef = useRef<typeof QaDemoModule | null>(null);
 
   // Fase 3 Supabase read state (paginated transactions & RPC summaries)
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
@@ -250,8 +275,8 @@ function StokCekApp() {
 
   const loadTransactionsPage = useCallback(
     async (page: number, typeFilter: 'all' | TransactionType, search: string) => {
-      if (qaDemoDbRef.current) {
-        const res = filterQaDemoTransactions(
+      if (qaDemoDbRef.current && qaDemoModRef.current) {
+        const res = qaDemoModRef.current.filterQaDemoTransactions(
           qaDemoDbRef.current.transactions,
           page,
           TRANSACTIONS_PAGE_SIZE,
@@ -312,11 +337,16 @@ function StokCekApp() {
 
   const handleStockCardQueryChange = useCallback(
     (itemId: string, startDate: string, endDate: string) => {
-      if (qaDemoDbRef.current) {
+      if (qaDemoDbRef.current && qaDemoModRef.current) {
         setStockCardError(null);
         setStockCardLoading(false);
         setStockCardSummary(
-          calculateQaDemoStockCard(qaDemoDbRef.current, itemId, startDate, endDate)
+          qaDemoModRef.current.calculateQaDemoStockCard(
+            qaDemoDbRef.current,
+            itemId,
+            startDate,
+            endDate
+          )
         );
         return;
       }
@@ -368,29 +398,32 @@ function StokCekApp() {
   );
 
   const handleEnterQaDemo = useCallback(() => {
-    const demoDb = createQaDemoDatabase();
-    const demoUser = createQaDemoUser();
-    qaDemoDbRef.current = demoDb;
-    setQaDemoActive(true);
-    needsOnlineRevalidateRef.current = false;
-    currentUserIdRef.current = demoUser.id;
-    setCurrentUser(demoUser);
-    setDb(demoDb);
-    setDataError(null);
-    setDataLoading(false);
-    setDashboardSummary(null);
-    setReadRpcMissing(false);
-    setRpcBannerDismissed(true);
-    setTxRows(demoDb.transactions.slice(0, TRANSACTIONS_PAGE_SIZE));
-    setTxPage(1);
-    setTxTotalCount(demoDb.transactions.length);
-    setTxFilter('all');
-    setTxSearch('');
-    setStockCardSummary(null);
-    setStockCardError(null);
-    setOutboxItems([]);
-    setRoute('dashboard');
-    pushToast('info', 'Mode Demo QA aktif — data sintetis, baca saja, tanpa harga.');
+    void import('./data/qaDemo').then((mod) => {
+      qaDemoModRef.current = mod;
+      const demoDb = mod.createQaDemoDatabase();
+      const demoUser = mod.createQaDemoUser();
+      qaDemoDbRef.current = demoDb;
+      setQaDemoActive(true);
+      needsOnlineRevalidateRef.current = false;
+      currentUserIdRef.current = demoUser.id;
+      setCurrentUser(demoUser);
+      setDb(demoDb);
+      setDataError(null);
+      setDataLoading(false);
+      setDashboardSummary(null);
+      setReadRpcMissing(false);
+      setRpcBannerDismissed(true);
+      setTxRows(demoDb.transactions.slice(0, TRANSACTIONS_PAGE_SIZE));
+      setTxPage(1);
+      setTxTotalCount(demoDb.transactions.length);
+      setTxFilter('all');
+      setTxSearch('');
+      setStockCardSummary(null);
+      setStockCardError(null);
+      setOutboxItems([]);
+      setRoute('dashboard');
+      pushToast('info', 'Mode Demo QA aktif — data sintetis, baca saja, tanpa harga.');
+    });
   }, [pushToast]);
 
   const tryOpenOfflineSession = useCallback(async (): Promise<boolean> => {
@@ -1819,6 +1852,13 @@ function StokCekApp() {
           </div>
         )}
 
+        <Suspense
+          fallback={
+            <div className="py-12 text-center text-sm text-[var(--color-text-secondary)]">
+              Memuat tampilan...
+            </div>
+          }
+        >
         {route === 'dashboard' && (
           <DashboardView
             items={db.items}
@@ -1964,6 +2004,7 @@ function StokCekApp() {
             allowDemoReset={allowDemoReset}
           />
         )}
+        </Suspense>
       </AppShell>
 
       <ItemDetailDrawer
@@ -2036,11 +2077,15 @@ function StokCekApp() {
         onTransfer={handleTransfer}
       />
 
-      <CameraScannerModal
-        open={scannerOpen}
-        onClose={() => setScannerOpen(false)}
-        onDetected={handleBarcodeDetected}
-      />
+      {scannerOpen && (
+        <Suspense fallback={null}>
+          <CameraScannerModal
+            open={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            onDetected={handleBarcodeDetected}
+          />
+        </Suspense>
+      )}
 
       {/* Scan Result Bottom Sheet: Item / Rack / Unknown */}
       {scanResult && scanResult.kind === 'item' && (() => {

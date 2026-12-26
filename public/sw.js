@@ -1,8 +1,9 @@
-const CACHE_NAME = 'stokcek-static-v6';
+const CACHE_NAME = 'stokcek-static-v7';
 const FONT_CACHE = 'stokcek-fonts-v1';
 const APP_SHELL = [
   '/',
   '/index.html',
+  '/theme-init.js',
   '/manifest.webmanifest',
   '/icon.svg',
   '/pwa-192x192.png',
@@ -55,6 +56,8 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (
+    url.pathname === '/robots.txt' ||
+    url.pathname === '/sitemap.xml' ||
     url.pathname.startsWith('/api/') ||
     url.hostname.endsWith('.supabase.co') ||
     url.hostname.endsWith('.supabase.in') ||

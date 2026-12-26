@@ -14,6 +14,7 @@
       content="Sistem manajemen stok gudang industri dengan FEFO multi-batch, kritikalitas spare part, opname dinamis, cetak kartu stok PDF, dan label rak barcode."
     />
     <meta property="og:type" content="website" />
+    <meta name="robots" content="noindex, nofollow" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#0F4C81" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#0B1120" media="(prefers-color-scheme: dark)" />
@@ -30,21 +31,7 @@
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
-    <script>
-      (function () {
-        try {
-          var saved = localStorage.getItem('stokcek_theme');
-          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var theme = saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light');
-          document.documentElement.setAttribute('data-theme', theme);
-          if (theme === 'dark') {
-            document.documentElement.classList.add('dark');
-          } else {
-            document.documentElement.classList.remove('dark');
-          }
-        } catch (e) {}
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>
