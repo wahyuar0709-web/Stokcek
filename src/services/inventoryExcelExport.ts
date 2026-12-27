@@ -201,7 +201,6 @@ interface ItemLedgerAgg {
   qtyIn: number;
   adjNet: number;
   totalOut: number;
-  inByDate: Map<string, number>;
   outByDate: Map<string, number>;
   lastInDate: string | null;
   latestInTime: string;
@@ -219,7 +218,6 @@ function getOrCreateAgg(map: Map<string, ItemLedgerAgg>, itemId: string): ItemLe
       qtyIn: 0,
       adjNet: 0,
       totalOut: 0,
-      inByDate: new Map<string, number>(),
       outByDate: new Map<string, number>(),
       lastInDate: null,
       latestInTime: '',
@@ -251,8 +249,9 @@ function getLeftHeaders(tab: InventoryExcelTab): string[] {
       'BC/Non BC',
       'Vendor',
       'Invoice No.',
-      'Indate (IN Terakhir)',
+      'Indate',
       'RAK',
+      'QTY In',
       'UNIT',
     ];
   }
@@ -268,8 +267,9 @@ function getLeftHeaders(tab: InventoryExcelTab): string[] {
       'BC/Non BC',
       'Vendor',
       'No. invoice',
-      'Received Date (IN Terakhir)',
+      'Received Date',
       'RAK',
+      'Qty In',
       'Unit',
     ];
   }
@@ -284,8 +284,9 @@ function getLeftHeaders(tab: InventoryExcelTab): string[] {
       'BC/Non BC',
       'Vendor',
       'Nomor PO / packing List',
-      'Received Date (IN Terakhir)',
+      'Received Date',
       'Rak',
+      'Qty In',
       'Unit',
     ];
   }
@@ -299,26 +300,22 @@ function getLeftHeaders(tab: InventoryExcelTab): string[] {
     'BC/Non BC',
     'Vendor',
     'Nomor PO / packing List',
-    'Received Date (IN Terakhir)',
+    'Received Date',
     'RAK',
+    'Qty In',
     'Unit',
   ];
 }
 
-function buildTabWidths(
-  tab: InventoryExcelTab,
-  inDatesCount: number,
-  outDatesCount: number
-): number[] {
+function buildTabWidths(tab: InventoryExcelTab, outDatesCount: number): number[] {
   const withBc = hasBcColumns(tab);
   const left = withBc
-    ? [6, 18, 16, 14, 34, 28, 16, 10, 28, 22, 16, 13, 8]
-    : [6, 18, 14, 34, 28, 16, 10, 28, 22, 16, 13, 8];
-  // Total In, Total Out, Penyesuaian, Stok Akhir
-  const saldoSummary = [12, 12, 12.5, 13];
-  const inDates = Array.from({ length: inDatesCount }, () => 11.5);
+    ? [6, 18, 16, 14, 34, 28, 16, 10, 28, 22, 13, 13, 11.5, 8]
+    : [6, 18, 14, 34, 28, 16, 10, 28, 22, 13, 13, 11.5, 8];
   const outDates = Array.from({ length: outDatesCount }, () => 11.5);
-  return [...left, ...saldoSummary, ...inDates, ...outDates];
+  // Total Out, Penyesuaian, Stok Akhir
+  const trailing = [12, 12.5, 13];
+  return [...left, ...outDates, ...trailing];
 }
 
 function estimateRowHeight(header: string): number {
@@ -391,7 +388,6 @@ export function buildInventoryRecordWorkbook(
       const mag = Math.abs(roundQty(tx.signedDelta || tx.qty));
       if (mag > 0) {
         agg.qtyIn = addQty(agg.qtyIn, mag);
-        agg.inByDate.set(txDateISO, addQty(agg.inByDate.get(txDateISO) ?? 0, mag));
         inDatesByTab[tab].add(txDateISO);
         inHistoryTxs.push({ tx, tab, qty: mag });
       }
@@ -421,10 +417,11 @@ export function buildInventoryRecordWorkbook(
   interface TabSummaryMeta {
     tab: InventoryExcelTab;
     skuCount: number;
+    inTxCount: number;
     inDatesCount: number;
     outDatesCount: number;
     totalRowNum: number;
-    totalInColIdx: number;
+    qtyInColIdx: number;
     totalOutColIdx: number;
     adjColIdx: number;
     endColIdx: number;
@@ -435,30 +432,38 @@ export function buildInventoryRecordWorkbook(
     totalSystemStock: number;
   }
 
+  const inTxCountByTab: Record<InventoryExcelTab, number> = {
+    'Spare Part': 0,
+    Tools: 0,
+    Indirect: 0,
+    Consumable: 0,
+  };
+  for (const entry of inHistoryTxs) {
+    inTxCountByTab[entry.tab] += 1;
+  }
+
+  const inHistLastDataRow = inHistoryTxs.length + 2;
   const dataSheets: XlsxSheet[] = [];
   const summaryMetas: TabSummaryMeta[] = [];
 
   for (const tab of INVENTORY_EXCEL_TABS) {
     const tabItems = itemsByTab[tab];
-    const sortedInDates = Array.from(inDatesByTab[tab]).sort();
     const sortedOutDates = Array.from(outDatesByTab[tab]).sort();
     const withBc = hasBcColumns(tab);
     const leftHeaders = getLeftHeaders(tab);
 
-    // Tata letak: INFORMASI BARANG | RINGKASAN SALDO (Total In, Total Out, Penyesuaian, Stok Akhir) | RINCIAN MASUK (IN) | RINCIAN KELUAR (OUT)
-    const totalInColIdx = leftHeaders.length;
-    const totalOutColIdx = totalInColIdx + 1;
+    // Tata letak: INFORMASI BARANG (termasuk Indate terakhir & QTY In SUMIFS dari Riwayat IN) | KELUAR (OUT) memanjang ke kanan | SALDO AKHIR di paling kanan
+    const qtyInColIdx = withBc ? 12 : 11;
+    const firstOutColIdx = leftHeaders.length;
+    const lastOutColIdx = firstOutColIdx + sortedOutDates.length - 1;
+    const totalOutColIdx = firstOutColIdx + sortedOutDates.length;
     const adjColIdx = totalOutColIdx + 1;
     const endColIdx = adjColIdx + 1;
-    const firstInColIdx = endColIdx + 1;
-    const lastInColIdx = firstInColIdx + sortedInDates.length - 1;
-    const firstOutColIdx = firstInColIdx + sortedInDates.length;
-    const lastOutColIdx = firstOutColIdx + sortedOutDates.length - 1;
-    const totalColCount = firstOutColIdx + sortedOutDates.length;
+    const totalColCount = endColIdx + 1;
 
     const endingHeader = tab === 'Indirect' ? 'STOK AKHIR' : 'Stok Akhir';
 
-    // Baris 1: Banner grup berwarna agar IN (hijau) & OUT (biru) langsung terlihat
+    // Baris 1: Banner grup berwarna agar bagian barang, OUT ke kanan, & saldo akhir jelas
     const groupRow: XlsxCell[] = Array.from({ length: totalColCount }, () => null);
     const merges: string[] = [];
     const pushGroup = (startCol: number, endCol: number, label: string, style: number) => {
@@ -472,27 +477,21 @@ export function buildInventoryRecordWorkbook(
     };
 
     pushGroup(0, leftHeaders.length - 1, 'INFORMASI BARANG', 1);
-    pushGroup(totalInColIdx, endColIdx, 'RINGKASAN SALDO', 29);
-    if (sortedInDates.length > 0) {
-      pushGroup(firstInColIdx, lastInColIdx, 'RINCIAN MASUK (IN) — PER TANGGAL', 27);
-    }
     if (sortedOutDates.length > 0) {
-      pushGroup(firstOutColIdx, lastOutColIdx, 'RINCIAN KELUAR (OUT) — PER TANGGAL', 28);
+      pushGroup(firstOutColIdx, lastOutColIdx, 'KELUAR (OUT) — PER TANGGAL', 28);
     }
+    pushGroup(totalOutColIdx, endColIdx, 'SALDO AKHIR', 29);
 
-    // Baris 2: Header kolom asli + tanggal IN (hijau) & OUT (biru)
+    // Baris 2: Header kolom asli (QTY In hijau) + tanggal OUT (biru) + Total Out / Penyesuaian / Stok Akhir
     const headerRow: XlsxCell[] = [
-      ...leftHeaders.map((h) => ({ v: h, s: 1 })),
-      { v: 'Total In', s: 27 },
+      ...leftHeaders.map((h, idx) => ({ v: h, s: idx === qtyInColIdx ? 27 : 1 })),
+      ...sortedOutDates.map((iso) => ({ v: formatDateDDMMYYYY(iso), s: 2 })),
       { v: 'Total Out', s: 28 },
       { v: 'Penyesuaian', s: 29 },
       { v: endingHeader, s: 29 },
-      ...sortedInDates.map((iso) => ({ v: formatDateDDMMYYYY(iso), s: 26 })),
-      ...sortedOutDates.map((iso) => ({ v: formatDateDDMMYYYY(iso), s: 2 })),
     ];
 
     const rows: XlsxCell[][] = [groupRow, headerRow];
-    const inColTotals = new Array<number>(sortedInDates.length).fill(0);
     const outColTotals = new Array<number>(sortedOutDates.length).fill(0);
     let tabTotalIn = 0;
     let tabTotalOut = 0;
@@ -547,17 +546,28 @@ export function buildInventoryRecordWorkbook(
         { v: item.supplierName ?? '', s: textStyle },
         { v: invoiceCol, s: textStyle },
         { v: receivedDateStr, s: centerStyle },
-        { v: item.defaultLocationCode, s: centerStyle },
-        { v: item.unit, s: centerStyle }
+        { v: item.defaultLocationCode, s: centerStyle }
       );
 
-      // Total In otomatis mengikuti tab Riwayat IN melalui SUMIFS berdasarkan Material code
+      // QTY In otomatis mengikuti tab Riwayat IN melalui SUMIFS berdasarkan Material code
       if (inHistoryTxs.length > 0) {
-        const inHistLastRow = inHistoryTxs.length + 2;
-        const inSumifsFormula = `SUMIFS('Riwayat IN'!$J$3:$J$${inHistLastRow},'Riwayat IN'!$E$3:$E$${inHistLastRow},B${rowNum})`;
+        const inSumifsFormula = `SUMIFS('Riwayat IN'!$J$3:$J$${inHistLastDataRow},'Riwayat IN'!$E$3:$E$${inHistLastDataRow},B${rowNum})`;
         row.push({ f: inSumifsFormula, v: qtyIn, s: qtyStyleIndex(qtyIn, 'inTotal') });
       } else {
         row.push({ v: 0, s: qtyStyleIndex(0, 'inTotal') });
+      }
+
+      row.push({ v: item.unit, s: centerStyle });
+
+      // Matriks tanggal OUT memanjang ke kanan (biru, sparse)
+      for (let d = 0; d < sortedOutDates.length; d += 1) {
+        const q = agg?.outByDate.get(sortedOutDates[d]) ?? 0;
+        if (q > 0) {
+          outColTotals[d] = addQty(outColTotals[d], q);
+          row.push({ v: q, s: qtyStyleIndex(q, 'outCell') });
+        } else {
+          row.push(null);
+        }
       }
 
       // Total Out (rumus hidup dari matriks OUT biru)
@@ -571,35 +581,13 @@ export function buildInventoryRecordWorkbook(
       // Penyesuaian
       row.push({ v: adjNet !== 0 ? adjNet : 0, s: qtyStyleIndex(adjNet, numVariant) });
 
-      // Stok Akhir = Total In - Total Out + Penyesuaian
-      const inRef = cellRef(rowNum, totalInColIdx);
+      // Stok Akhir = QTY In - Total Out + Penyesuaian
+      const inRef = cellRef(rowNum, qtyInColIdx);
       const outRef = cellRef(rowNum, totalOutColIdx);
       const adjRef = cellRef(rowNum, adjColIdx);
       const endFormula = `${inRef}-${outRef}+${adjRef}`;
       const endStyle = qtyStyleIndex(endFormulaVal, endFormulaVal < 0 ? 'danger' : 'highlight');
       row.push({ f: endFormula, v: endFormulaVal, s: endStyle });
-
-      // Matriks tanggal IN (hijau, sparse)
-      for (let d = 0; d < sortedInDates.length; d += 1) {
-        const q = agg?.inByDate.get(sortedInDates[d]) ?? 0;
-        if (q > 0) {
-          inColTotals[d] = addQty(inColTotals[d], q);
-          row.push({ v: q, s: qtyStyleIndex(q, 'inCell') });
-        } else {
-          row.push(null);
-        }
-      }
-
-      // Matriks tanggal OUT (biru, sparse)
-      for (let d = 0; d < sortedOutDates.length; d += 1) {
-        const q = agg?.outByDate.get(sortedOutDates[d]) ?? 0;
-        if (q > 0) {
-          outColTotals[d] = addQty(outColTotals[d], q);
-          row.push({ v: q, s: qtyStyleIndex(q, 'outCell') });
-        } else {
-          row.push(null);
-        }
-      }
 
       rows.push(row);
     }
@@ -619,11 +607,19 @@ export function buildInventoryRecordWorkbook(
         return `SUM(${L}${firstDataRow}:${L}${lastDataRow})`;
       };
 
-      totalRow[totalInColIdx] = {
-        f: sumFormula(totalInColIdx),
+      totalRow[qtyInColIdx] = {
+        f: sumFormula(qtyInColIdx),
         v: tabTotalIn,
         s: qtyStyleIndex(tabTotalIn, 'total'),
       };
+      for (let d = 0; d < sortedOutDates.length; d += 1) {
+        const colIdx = firstOutColIdx + d;
+        totalRow[colIdx] = {
+          f: sumFormula(colIdx),
+          v: outColTotals[d],
+          s: qtyStyleIndex(outColTotals[d], 'total'),
+        };
+      }
       totalRow[totalOutColIdx] = {
         f: sumFormula(totalOutColIdx),
         v: tabTotalOut,
@@ -639,24 +635,8 @@ export function buildInventoryRecordWorkbook(
         v: tabTotalEndFormula,
         s: qtyStyleIndex(tabTotalEndFormula, 'total'),
       };
-      for (let d = 0; d < sortedInDates.length; d += 1) {
-        const colIdx = firstInColIdx + d;
-        totalRow[colIdx] = {
-          f: sumFormula(colIdx),
-          v: inColTotals[d],
-          s: qtyStyleIndex(inColTotals[d], 'total'),
-        };
-      }
-      for (let d = 0; d < sortedOutDates.length; d += 1) {
-        const colIdx = firstOutColIdx + d;
-        totalRow[colIdx] = {
-          f: sumFormula(colIdx),
-          v: outColTotals[d],
-          s: qtyStyleIndex(outColTotals[d], 'total'),
-        };
-      }
     } else {
-      totalRow[totalInColIdx] = { v: 0, s: 7 };
+      totalRow[qtyInColIdx] = { v: 0, s: 7 };
       totalRow[totalOutColIdx] = { v: 0, s: 7 };
       totalRow[adjColIdx] = { v: 0, s: 7 };
       totalRow[endColIdx] = { v: 0, s: 7 };
@@ -671,7 +651,7 @@ export function buildInventoryRecordWorkbook(
     dataSheets.push({
       name: tab,
       rows,
-      colWidths: buildTabWidths(tab, sortedInDates.length, sortedOutDates.length),
+      colWidths: buildTabWidths(tab, sortedOutDates.length),
       rowHeights: { 1: 24, 2: maxHeaderHeight },
       freezeRows: 2,
       freezeCols: withBc ? 5 : 4,
@@ -683,10 +663,11 @@ export function buildInventoryRecordWorkbook(
     summaryMetas.push({
       tab,
       skuCount: tabItems.length,
-      inDatesCount: sortedInDates.length,
+      inTxCount: inTxCountByTab[tab],
+      inDatesCount: inDatesByTab[tab].size,
       outDatesCount: sortedOutDates.length,
       totalRowNum,
-      totalInColIdx,
+      qtyInColIdx,
       totalOutColIdx,
       adjColIdx,
       endColIdx,
@@ -754,7 +735,7 @@ export function buildInventoryRecordWorkbook(
       { v: 'Stok Akhir (Rumus)', s: 1 },
       { v: 'Stok Sistem', s: 1 },
       { v: 'Selisih Rekonsiliasi', s: 1 },
-      { v: 'Kolom Tgl IN', s: 27 },
+      { v: 'Jumlah Tx IN', s: 27 },
       { v: 'Kolom Tgl OUT', s: 28 },
     ],
   ];
@@ -765,7 +746,7 @@ export function buildInventoryRecordWorkbook(
     const zebra = i % 2 === 1;
     const nv = zebra ? 'zebra' : 'normal';
     const qs = quoteSheetName(m.tab);
-    const inRef = `${qs}!${cellRef(m.totalRowNum, m.totalInColIdx)}`;
+    const inRef = `${qs}!${cellRef(m.totalRowNum, m.qtyInColIdx)}`;
     const outRef = `${qs}!${cellRef(m.totalRowNum, m.totalOutColIdx)}`;
     const adjRef = `${qs}!${cellRef(m.totalRowNum, m.adjColIdx)}`;
     const endRef = `${qs}!${cellRef(m.totalRowNum, m.endColIdx)}`;
@@ -784,7 +765,7 @@ export function buildInventoryRecordWorkbook(
         v: diff,
         s: qtyStyleIndex(diff, Math.abs(diff) > 0.0005 ? 'danger' : nv),
       },
-      { v: m.inDatesCount, s: qtyStyleIndex(m.inDatesCount, 'inCell') },
+      { v: m.inTxCount, s: qtyStyleIndex(m.inTxCount, 'inCell') },
       { v: m.outDatesCount, s: qtyStyleIndex(m.outDatesCount, 'outCell') },
     ]);
   }
@@ -804,7 +785,7 @@ export function buildInventoryRecordWorkbook(
     },
     {
       f: 'SUM(I5:I8)',
-      v: summaryMetas.reduce((s, m) => s + m.inDatesCount, 0),
+      v: inHistoryTxs.length,
       s: 7,
     },
     {
@@ -931,11 +912,11 @@ export function buildInventoryRecordWorkbook(
   summaryRows.push(
     [],
     [{ v: 'Catatan Format Standar', s: 13 }],
-    [{ v: '1. Kolom No Daftar BC ditempatkan di bagian depan bersama kode material dan identitas barang agar mudah dicocokkan.', s: 0 }],
-    [{ v: '2. Ringkasan Saldo (Total In hijau, Total Out biru, Penyesuaian, dan Stok Akhir) langsung tampil tepat setelah kolom Unit tanpa perlu menggeser jauh.', s: 0 }],
-    [{ v: '3. Rincian tanggal Masuk (IN, hijau) dan Keluar (OUT, biru) berformat DD/MM/YYYY (WIB), dikelompokkan terpisah dan diurutkan kronologis.', s: 0 }],
-    [{ v: '4. Total In terhubung otomatis via =SUMIFS(...) ke tab Riwayat IN berdasarkan Material code; Total Out memakai =SUM(...) matriks OUT; Stok Akhir = Total In - Total Out + Penyesuaian.', s: 0 }],
-    [{ v: '5. Kolom Indate / Received Date menampilkan tanggal IN terakhir (WIB). Bilangan bulat memakai format Excel standar tanpa koma di belakang angka (#,##0).', s: 0 }],
+    [{ v: '1. Setiap tab inventori memuat 1 baris per barang (SKU), dengan kolom No Daftar BC di depan dan Indate / Received Date menampilkan tanggal IN terakhir (WIB).', s: 0 }],
+    [{ v: '2. Kolom QTY In (hijau) terhubung otomatis via =SUMIFS(...) ke tab Riwayat IN berdasarkan Material code; seluruh histori penerimaan barang masuk memanjang ke bawah di tab Riwayat IN.', s: 0 }],
+    [{ v: '3. Kolom tanggal pengeluaran OUT (biru, DD/MM/YYYY WIB) memanjang ke kanan secara kronologis tanpa mencampur kolom tanggal IN.', s: 0 }],
+    [{ v: '4. Total Out, Penyesuaian, dan Stok Akhir diletakkan di paling kanan setelah seluruh tanggal OUT: Total Out = SUM(tanggal OUT), Stok Akhir = QTY In - Total Out + Penyesuaian.', s: 0 }],
+    [{ v: '5. Bilangan bulat memakai format standar Excel tanpa koma di belakang angka (#,##0); desimal hanya tampil bila kuantitas pecahan.', s: 0 }],
     [{ v: '6. Tab Riwayat IN memuat seluruh transaksi barang masuk per baris (tanggal, jam WIB, invoice/PO, supplier, lot/expired, lokasi rak, saldo sebelum/sesudah).', s: 0 }],
     [{ v: '7. Mutasi TRANSFER antar rak dan QUARANTINE tidak mengubah total saldo barang. Kolom Status BC, Tgl Lama, Catatan Audit, dan harga tidak disertakan.', s: 0 }],
     [],
