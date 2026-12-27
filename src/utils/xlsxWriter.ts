@@ -73,7 +73,16 @@ export function sanitizeSheetName(raw: string, used: Set<string>): string {
   return base;
 }
 
-export type NumericStyleVariant = 'normal' | 'zebra' | 'total' | 'highlight' | 'danger';
+export type NumericStyleVariant =
+  | 'normal'
+  | 'zebra'
+  | 'total'
+  | 'highlight'
+  | 'danger'
+  | 'inCell'
+  | 'inTotal'
+  | 'outCell'
+  | 'outTotal';
 
 /**
  * Pilih indeks style angka Excel agar bilangan bulat tidak pernah menampilkan
@@ -94,6 +103,14 @@ export function qtyStyleIndex(value: number, variant: NumericStyleVariant): numb
         return 12;
       case 'danger':
         return 15;
+      case 'inCell':
+        return 30;
+      case 'inTotal':
+        return 31;
+      case 'outCell':
+        return 32;
+      case 'outTotal':
+        return 33;
     }
   }
   const isTwoDec = scaled1000 % 10 === 0;
@@ -109,6 +126,14 @@ export function qtyStyleIndex(value: number, variant: NumericStyleVariant): numb
         return 19;
       case 'danger':
         return 20;
+      case 'inCell':
+        return 34;
+      case 'inTotal':
+        return 35;
+      case 'outCell':
+        return 36;
+      case 'outTotal':
+        return 37;
     }
   }
   switch (variant) {
@@ -122,6 +147,14 @@ export function qtyStyleIndex(value: number, variant: NumericStyleVariant): numb
       return 24;
     case 'danger':
       return 25;
+    case 'inCell':
+      return 38;
+    case 'inTotal':
+      return 39;
+    case 'outCell':
+      return 40;
+    case 'outTotal':
+      return 41;
   }
 }
 
@@ -132,15 +165,17 @@ function buildStylesXml(): string {
     '<numFmts count="1">',
     '<numFmt numFmtId="164" formatCode="#,##0.000"/>',
     '</numFmts>',
-    '<fonts count="6">',
+    '<fonts count="8">',
     '<font><sz val="10"/><color rgb="FF182230"/><name val="Calibri"/></font>',
     '<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>',
     '<font><b/><sz val="10"/><color rgb="FF0F2744"/><name val="Calibri"/></font>',
     '<font><b/><sz val="14"/><color rgb="FF0F2744"/><name val="Calibri"/></font>',
     '<font><i/><sz val="9"/><color rgb="FF5A6779"/><name val="Calibri"/></font>',
     '<font><b/><sz val="10"/><color rgb="FFB91C1C"/><name val="Calibri"/></font>',
+    '<font><b/><sz val="10"/><color rgb="FF166534"/><name val="Calibri"/></font>',
+    '<font><b/><sz val="10"/><color rgb="FF1E40AF"/><name val="Calibri"/></font>',
     '</fonts>',
-    '<fills count="8">',
+    '<fills count="16">',
     '<fill><patternFill patternType="none"/></fill>',
     '<fill><patternFill patternType="gray125"/></fill>',
     '<fill><patternFill patternType="solid"><fgColor rgb="FF0F4C81"/></patternFill></fill>',
@@ -149,6 +184,14 @@ function buildStylesXml(): string {
     '<fill><patternFill patternType="solid"><fgColor rgb="FFEBF2F8"/></patternFill></fill>',
     '<fill><patternFill patternType="solid"><fgColor rgb="FFEEF5FB"/></patternFill></fill>',
     '<fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/></patternFill></fill>',
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF15803D"/></patternFill></fill>',
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF166534"/></patternFill></fill>',
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF1E40AF"/></patternFill></fill>',
+    '<fill><patternFill patternType="solid"><fgColor rgb="FF0F2744"/></patternFill></fill>',
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFF0FDF4"/></patternFill></fill>',
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>',
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFF0F7FF"/></patternFill></fill>',
+    '<fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/></patternFill></fill>',
     '</fills>',
     '<borders count="3">',
     '<border><left/><right/><top/><bottom/><diagonal/></border>',
@@ -168,7 +211,7 @@ function buildStylesXml(): string {
     '</border>',
     '</borders>',
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>',
-    '<cellXfs count="26">',
+    '<cellXfs count="42">',
     // 0: default text
     '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>',
     // 1: header utama (#0F4C81)
@@ -213,6 +256,29 @@ function buildStylesXml(): string {
     '<xf numFmtId="164" fontId="2" fillId="5" borderId="2" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
     '<xf numFmtId="164" fontId="2" fillId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
     '<xf numFmtId="164" fontId="5" fillId="7" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 26: header tanggal IN (#15803D)
+    '<xf numFmtId="0" fontId="1" fillId="8" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>',
+    // 27: header grup IN / Total In (#166534)
+    '<xf numFmtId="0" fontId="1" fillId="9" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>',
+    // 28: header grup OUT / Total Out (#1E40AF)
+    '<xf numFmtId="0" fontId="1" fillId="10" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>',
+    // 29: header grup SALDO (#0F2744)
+    '<xf numFmtId="0" fontId="1" fillId="11" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>',
+    // 30..33: IN/OUT bulat (#,##0 — built-in numFmtId=3)
+    '<xf numFmtId="3" fontId="0" fillId="12" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="3" fontId="6" fillId="13" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="3" fontId="0" fillId="14" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="3" fontId="7" fillId="15" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 34..37: IN/OUT 2 desimal (#,##0.00 — built-in numFmtId=4)
+    '<xf numFmtId="4" fontId="0" fillId="12" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="4" fontId="6" fillId="13" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="4" fontId="0" fillId="14" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="4" fontId="7" fillId="15" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 38..41: IN/OUT 3 desimal (#,##0.000 — custom numFmtId=164)
+    '<xf numFmtId="164" fontId="0" fillId="12" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="164" fontId="6" fillId="13" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="164" fontId="0" fillId="14" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="164" fontId="7" fillId="15" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
     '</cellXfs>',
     '</styleSheet>',
   ].join('');
