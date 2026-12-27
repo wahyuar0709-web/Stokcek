@@ -83,6 +83,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const nameInputRef = useRef<HTMLInputElement>(null);
   const locInputRef = useRef<HTMLSelectElement>(null);
   const savingRef = useRef(false);
+  const prevOpenRef = useRef(false);
   const initialSnapshotRef = useRef('');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
@@ -93,7 +94,9 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   }, [photoPreviewUrl]);
 
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
     savingRef.current = false;
     setSaving(false);
     setError(null);

@@ -95,7 +95,7 @@ export const ExpiryLabel: React.FC<{
         className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[var(--color-danger)]"
       >
         <Ban className="h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-        Kedaluwarsa ({Math.abs(daysLeft ?? 0)} hr)
+        {daysLeft === null ? 'Kedaluwarsa' : `Kedaluwarsa (${Math.abs(daysLeft)} hr)`}
       </span>
     );
   }

@@ -528,7 +528,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         tabIndex={0}
                         role="button"
                         aria-label={`${day.label}: Masuk ${day.inCount}, Keluar ${day.outCount}`}
-                        className="cursor-pointer outline-none"
+                        className="cursor-pointer"
                         onMouseEnter={() => setActiveChartIdx(idx)}
                         onFocus={() => setActiveChartIdx(idx)}
                         onBlur={() => setActiveChartIdx(null)}

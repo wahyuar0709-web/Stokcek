@@ -878,9 +878,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             {visibleItems.map((item) => {
               const latestArrival = latestArrivalByItem.get(item.id);
               const itemPos = sortPositionsFEFO(batchesByItem.get(item.id) ?? []);
-              const hasExpiredActive = itemPos.some(
+              const earliestExpiredBatch = itemPos.find(
                 (b) => b.status === 'active' && b.expiryDate !== null && b.expiryDate < today
               );
+              const hasExpiredActive = Boolean(earliestExpiredBatch);
+              const expiredExp = earliestExpiredBatch?.expiryDate
+                ? classifyExpiry(earliestExpiredBatch.expiryDate, warnDays, cautionDays, today)
+                : null;
               const hasQuarantine = itemPos.some((b) => b.status === 'quarantine');
               const nextPickableBatch = itemPos.find(
                 (b) => b.status === 'active' && (b.expiryDate === null || b.expiryDate >= today)
@@ -941,17 +945,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <p className="text-[11px] text-[var(--color-text-muted)]">{item.unit}</p>
                     </div>
                   </div>
-                  {(item.trackBatch && (hasExpiredActive || hasQuarantine || exp)) && (
+                  {(hasExpiredActive || hasQuarantine || (item.trackBatch && exp)) && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-[var(--color-bg-subtle)]/70 px-3 py-1.5 text-xs">
                       {hasExpiredActive && (
-                        <ExpiryLabel status="expired" daysLeft={null} />
+                        <ExpiryLabel status="expired" daysLeft={expiredExp?.daysLeft ?? null} />
                       )}
                       {hasQuarantine && (
                         <span className="font-semibold text-[var(--color-warning)]">
                           Ada batch karantina
                         </span>
                       )}
-                      {!hasExpiredActive && exp && nextPickableBatch?.expiryDate && (
+                      {!hasExpiredActive && item.trackBatch && exp && nextPickableBatch?.expiryDate && (
                         <div className="flex items-center gap-1.5">
                           <span className="text-[var(--color-text-secondary)]">FEFO:</span>
                           <ExpiryLabel status={exp.status} daysLeft={exp.daysLeft} />
