@@ -203,7 +203,8 @@ interface ItemLedgerAgg {
   totalOut: number;
   inByDate: Map<string, number>;
   outByDate: Map<string, number>;
-  firstInDate: string | null;
+  lastInDate: string | null;
+  latestInTime: string;
   latestInRef: string;
   latestOutUser: string;
   latestOutTime: string;
@@ -220,7 +221,8 @@ function getOrCreateAgg(map: Map<string, ItemLedgerAgg>, itemId: string): ItemLe
       totalOut: 0,
       inByDate: new Map<string, number>(),
       outByDate: new Map<string, number>(),
-      firstInDate: null,
+      lastInDate: null,
+      latestInTime: '',
       latestInRef: '',
       latestOutUser: '',
       latestOutTime: '',
@@ -249,7 +251,7 @@ function getLeftHeaders(tab: InventoryExcelTab): string[] {
       'BC/Non BC',
       'Vendor',
       'Invoice No.',
-      'Indate',
+      'Indate (IN Terakhir)',
       'RAK',
       'UNIT',
     ];
@@ -266,7 +268,7 @@ function getLeftHeaders(tab: InventoryExcelTab): string[] {
       'BC/Non BC',
       'Vendor',
       'No. invoice',
-      'Received Date',
+      'Received Date (IN Terakhir)',
       'RAK',
       'Unit',
     ];
@@ -282,7 +284,7 @@ function getLeftHeaders(tab: InventoryExcelTab): string[] {
       'BC/Non BC',
       'Vendor',
       'Nomor PO / packing List',
-      'Received Date',
+      'Received Date (IN Terakhir)',
       'Rak',
       'Unit',
     ];
@@ -297,7 +299,7 @@ function getLeftHeaders(tab: InventoryExcelTab): string[] {
     'BC/Non BC',
     'Vendor',
     'Nomor PO / packing List',
-    'Received Date',
+    'Received Date (IN Terakhir)',
     'RAK',
     'Unit',
   ];
@@ -310,8 +312,8 @@ function buildTabWidths(
 ): number[] {
   const withBc = hasBcColumns(tab);
   const left = withBc
-    ? [6, 18, 16, 14, 34, 28, 16, 10, 28, 22, 13, 13, 8]
-    : [6, 18, 14, 34, 28, 16, 10, 28, 22, 13, 13, 8];
+    ? [6, 18, 16, 14, 34, 28, 16, 10, 28, 22, 16, 13, 8]
+    : [6, 18, 14, 34, 28, 16, 10, 28, 22, 16, 13, 8];
   // Total In, Total Out, Penyesuaian, Stok Akhir
   const saldoSummary = [12, 12, 12.5, 13];
   const inDates = Array.from({ length: inDatesCount }, () => 11.5);
@@ -393,10 +395,11 @@ export function buildInventoryRecordWorkbook(
         inDatesByTab[tab].add(txDateISO);
         inHistoryTxs.push({ tx, tab, qty: mag });
       }
-      if (!agg.firstInDate || txDateISO < agg.firstInDate) {
-        agg.firstInDate = txDateISO;
+      if (!agg.lastInDate || txDateISO > agg.lastInDate) {
+        agg.lastInDate = txDateISO;
       }
-      if (tx.referenceDoc && tx.referenceDoc.trim()) {
+      if (tx.referenceDoc && tx.referenceDoc.trim() && tx.createdAt >= agg.latestInTime) {
+        agg.latestInTime = tx.createdAt;
         agg.latestInRef = tx.referenceDoc.trim();
       }
     } else if (tx.type === 'OUT') {
@@ -518,8 +521,8 @@ export function buildInventoryRecordWorkbook(
       tabTotalEndFormula = addQty(tabTotalEndFormula, endFormulaVal);
       tabTotalSystem = addQty(tabTotalSystem, roundQty(item.currentStock));
 
-      const receivedDateStr = agg?.firstInDate
-        ? formatDateDDMMYYYY(agg.firstInDate)
+      const receivedDateStr = agg?.lastInDate
+        ? formatDateDDMMYYYY(agg.lastInDate)
         : item.lastInAt
           ? formatDateDDMMYYYY(getDateKeyWIB(item.lastInAt))
           : '';
@@ -548,10 +551,11 @@ export function buildInventoryRecordWorkbook(
         { v: item.unit, s: centerStyle }
       );
 
-      // Total In (rumus hidup dari matriks IN hijau)
-      if (sortedInDates.length > 0) {
-        const inSumFormula = `SUM(${cellRef(rowNum, firstInColIdx)}:${cellRef(rowNum, lastInColIdx)})`;
-        row.push({ f: inSumFormula, v: qtyIn, s: qtyStyleIndex(qtyIn, 'inTotal') });
+      // Total In otomatis mengikuti tab Riwayat IN melalui SUMIFS berdasarkan Material code
+      if (inHistoryTxs.length > 0) {
+        const inHistLastRow = inHistoryTxs.length + 2;
+        const inSumifsFormula = `SUMIFS('Riwayat IN'!$J$3:$J$${inHistLastRow},'Riwayat IN'!$E$3:$E$${inHistLastRow},B${rowNum})`;
+        row.push({ f: inSumifsFormula, v: qtyIn, s: qtyStyleIndex(qtyIn, 'inTotal') });
       } else {
         row.push({ v: 0, s: qtyStyleIndex(0, 'inTotal') });
       }
@@ -930,8 +934,8 @@ export function buildInventoryRecordWorkbook(
     [{ v: '1. Kolom No Daftar BC ditempatkan di bagian depan bersama kode material dan identitas barang agar mudah dicocokkan.', s: 0 }],
     [{ v: '2. Ringkasan Saldo (Total In hijau, Total Out biru, Penyesuaian, dan Stok Akhir) langsung tampil tepat setelah kolom Unit tanpa perlu menggeser jauh.', s: 0 }],
     [{ v: '3. Rincian tanggal Masuk (IN, hijau) dan Keluar (OUT, biru) berformat DD/MM/YYYY (WIB), dikelompokkan terpisah dan diurutkan kronologis.', s: 0 }],
-    [{ v: '4. Total In dan Total Out memakai rumus hidup =SUM(...) dari matriks tanggal masing-masing; Stok Akhir memakai =Total In - Total Out + Penyesuaian.', s: 0 }],
-    [{ v: '5. Bilangan bulat memakai format standar Excel tanpa koma di belakang angka (#,##0); desimal hanya tampil bila kuantitas pecahan.', s: 0 }],
+    [{ v: '4. Total In terhubung otomatis via =SUMIFS(...) ke tab Riwayat IN berdasarkan Material code; Total Out memakai =SUM(...) matriks OUT; Stok Akhir = Total In - Total Out + Penyesuaian.', s: 0 }],
+    [{ v: '5. Kolom Indate / Received Date menampilkan tanggal IN terakhir (WIB). Bilangan bulat memakai format Excel standar tanpa koma di belakang angka (#,##0).', s: 0 }],
     [{ v: '6. Tab Riwayat IN memuat seluruh transaksi barang masuk per baris (tanggal, jam WIB, invoice/PO, supplier, lot/expired, lokasi rak, saldo sebelum/sesudah).', s: 0 }],
     [{ v: '7. Mutasi TRANSFER antar rak dan QUARANTINE tidak mengubah total saldo barang. Kolom Status BC, Tgl Lama, Catatan Audit, dan harga tidak disertakan.', s: 0 }],
     [],
