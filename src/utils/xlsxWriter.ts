@@ -73,12 +73,64 @@ export function sanitizeSheetName(raw: string, used: Set<string>): string {
   return base;
 }
 
+export type NumericStyleVariant = 'normal' | 'zebra' | 'total' | 'highlight' | 'danger';
+
+/**
+ * Pilih indeks style angka Excel agar bilangan bulat tidak pernah menampilkan
+ * koma/titik desimal di belakang angka (#,##0), sementara nilai desimal tetap presisi.
+ */
+export function qtyStyleIndex(value: number, variant: NumericStyleVariant): number {
+  const scaled1000 = Math.round(value * 1000);
+  const isInt = scaled1000 % 1000 === 0;
+  if (isInt) {
+    switch (variant) {
+      case 'normal':
+        return 3;
+      case 'zebra':
+        return 5;
+      case 'total':
+        return 7;
+      case 'highlight':
+        return 12;
+      case 'danger':
+        return 15;
+    }
+  }
+  const isTwoDec = scaled1000 % 10 === 0;
+  if (isTwoDec) {
+    switch (variant) {
+      case 'normal':
+        return 16;
+      case 'zebra':
+        return 17;
+      case 'total':
+        return 18;
+      case 'highlight':
+        return 19;
+      case 'danger':
+        return 20;
+    }
+  }
+  switch (variant) {
+    case 'normal':
+      return 21;
+    case 'zebra':
+      return 22;
+    case 'total':
+      return 23;
+    case 'highlight':
+      return 24;
+    case 'danger':
+      return 25;
+  }
+}
+
 function buildStylesXml(): string {
   return [
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
     '<numFmts count="1">',
-    '<numFmt numFmtId="164" formatCode="#,##0.###"/>',
+    '<numFmt numFmtId="164" formatCode="#,##0.000"/>',
     '</numFmts>',
     '<fonts count="6">',
     '<font><sz val="10"/><color rgb="FF182230"/><name val="Calibri"/></font>',
@@ -116,23 +168,23 @@ function buildStylesXml(): string {
     '</border>',
     '</borders>',
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>',
-    '<cellXfs count="16">',
+    '<cellXfs count="26">',
     // 0: default text
     '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>',
     // 1: header utama (#0F4C81)
     '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>',
     // 2: header tanggal OUT (#1A5E99)
     '<xf numFmtId="0" fontId="1" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>',
-    // 3: angka normal
-    '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 3: angka normal bulat (#,##0 — built-in numFmtId=3)
+    '<xf numFmtId="3" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
     // 4: teks zebra
     '<xf numFmtId="0" fontId="0" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>',
-    // 5: angka zebra
-    '<xf numFmtId="164" fontId="0" fillId="4" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 5: angka zebra bulat (#,##0)
+    '<xf numFmtId="3" fontId="0" fillId="4" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
     // 6: label total
     '<xf numFmtId="0" fontId="2" fillId="5" borderId="2" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>',
-    // 7: angka total
-    '<xf numFmtId="164" fontId="2" fillId="5" borderId="2" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 7: angka total bulat (#,##0)
+    '<xf numFmtId="3" fontId="2" fillId="5" borderId="2" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
     // 8: judul lembar
     '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>',
     // 9: subjudul / keterangan miring
@@ -141,13 +193,25 @@ function buildStylesXml(): string {
     '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>',
     // 11: teks tengah zebra
     '<xf numFmtId="0" fontId="0" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>',
-    // 12: stok akhir formula sorot
-    '<xf numFmtId="164" fontId="2" fillId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 12: stok akhir formula sorot bulat (#,##0)
+    '<xf numFmtId="3" fontId="2" fillId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
     // 13: label KPI / ringkasan
     '<xf numFmtId="0" fontId="2" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>',
-    // 14: angka KPI / ringkasan
-    '<xf numFmtId="164" fontId="2" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
-    // 15: stok negatif / selisih peringatan
+    // 14: angka KPI / ringkasan bulat (#,##0)
+    '<xf numFmtId="3" fontId="2" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 15: stok negatif / selisih peringatan bulat (#,##0)
+    '<xf numFmtId="3" fontId="5" fillId="7" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 16..20: 2 desimal (#,##0.00 — built-in numFmtId=4)
+    '<xf numFmtId="4" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="4" fontId="0" fillId="4" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="4" fontId="2" fillId="5" borderId="2" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="4" fontId="2" fillId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="4" fontId="5" fillId="7" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    // 21..25: 3 desimal (#,##0.000 — custom numFmtId=164)
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="164" fontId="0" fillId="4" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="164" fontId="2" fillId="5" borderId="2" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
+    '<xf numFmtId="164" fontId="2" fillId="6" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
     '<xf numFmtId="164" fontId="5" fillId="7" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>',
     '</cellXfs>',
     '</styleSheet>',
