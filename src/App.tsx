@@ -33,6 +33,7 @@ import { useTheme } from './hooks/useTheme';
 import { buildAppUrl, parseAppUrl } from './utils/urlRoute';
 import { authService, AuthServiceError } from './services/authService';
 import { backupService } from './services/backupService';
+import { exportInventoryRecordExcel } from './services/inventoryExcelExport';
 import { dataService, TRANSACTIONS_PAGE_SIZE } from './services/dataService';
 import type { DashboardSummary } from './services/mappers';
 import { mediaService } from './services/mediaService';
@@ -1952,6 +1953,36 @@ function StokCekApp() {
     setRoute('labels');
   };
 
+  const handleExportInventoryExcel = async (itemsToExport: InventoryItem[]) => {
+    if (itemsToExport.length === 0) {
+      pushToast('warning', 'Tidak ada barang yang sesuai filter untuk diekspor.');
+      return;
+    }
+    try {
+      const { filename, stats } = await exportInventoryRecordExcel({
+        items: itemsToExport,
+        companyName: db?.settings.companyName || 'PT Rayard Deli Indonesia',
+        overrideTransactions: qaDemoDbRef.current?.transactions,
+      });
+      pushToast(
+        'success',
+        `Berhasil mengekspor ${filename} (${stats.totalItems} SKU, ${stats.totalTransactions} transaksi — Spare Part: ${stats.counts['Spare Part']}, Tools: ${stats.counts.Tools}, Indirect: ${stats.counts.Indirect}, Consumable: ${stats.counts.Consumable}).`
+      );
+      if (Math.abs(stats.reconciliationDiff) > 0.0005) {
+        pushToast(
+          'warning',
+          `Perhatian rekonsiliasi: selisih saldo sistem vs buku besar sebesar ${formatQty(stats.reconciliationDiff)}. Lihat tab Ringkasan pada file Excel.`
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengekspor Excel Inventory Record.';
+      pushToast('error', msg);
+    }
+  };
+
   // --- Boot & Auth Screens ---
   if (bootLoading) {
     return (
@@ -2192,6 +2223,7 @@ function StokCekApp() {
               setScannerTarget('global');
               setScannerOpen(true);
             }}
+            onExportExcel={handleExportInventoryExcel}
           />
         )}
 

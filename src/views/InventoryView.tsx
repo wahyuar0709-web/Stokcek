@@ -9,6 +9,8 @@ import {
   Calendar,
   Camera,
   Download,
+  FileSpreadsheet,
+  Loader2,
   Plus,
   Search,
   SlidersHorizontal,
@@ -74,6 +76,7 @@ interface InventoryViewProps {
   onSelectItem: (itemId: string) => void;
   onOpenTx: (mode: TxModalMode, itemId: string) => void;
   onOpenScanner: () => void;
+  onExportExcel?: (itemsToExport: InventoryItem[]) => Promise<void>;
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -90,6 +93,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onSelectItem,
   onOpenTx,
   onOpenScanner,
+  onExportExcel,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | ItemCategory>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'safe' | 'fefo'>(
@@ -102,6 +106,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [sortKey, setSortKey] = useState<InventorySortKey>('sku');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [visibleCount, setVisibleCount] = useState(100);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) +
@@ -429,6 +434,30 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <Download className="h-4 w-4" strokeWidth={1.75} />
             Ekspor CSV
           </button>
+          {onExportExcel && (
+            <button
+              type="button"
+              disabled={sortedItems.length === 0 || exportingExcel}
+              onClick={async () => {
+                if (exportingExcel) return;
+                setExportingExcel(true);
+                try {
+                  await onExportExcel(sortedItems);
+                } finally {
+                  setExportingExcel(false);
+                }
+              }}
+              data-testid="inventory-export-excel-button"
+              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-primary)]/40 bg-[var(--color-bg-surface)] px-3.5 text-sm font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary)]/8 disabled:opacity-40 whitespace-nowrap transition-all"
+            >
+              {exportingExcel ? (
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+              ) : (
+                <FileSpreadsheet className="h-4 w-4" strokeWidth={1.75} />
+              )}
+              {exportingExcel ? 'Menyiapkan Excel...' : 'Ekspor Excel'}
+            </button>
+          )}
           {canEdit && (
             <button
               type="button"
