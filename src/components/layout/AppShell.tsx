@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDownLeft,
   ArrowLeftRight,
+  ArrowUpRight,
   Boxes,
   Camera,
   ClipboardCheck,
@@ -49,6 +51,8 @@ interface AppShellProps {
   onSelectNotification: (notif: AppNotification) => void;
   reorderAlertCount: number;
   activeOpnameCount: number;
+  canEdit?: boolean;
+  onQuickTx?: (mode: 'IN' | 'OUT') => void;
   children: React.ReactNode;
 }
 
@@ -85,6 +89,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSelectNotification,
   reorderAlertCount,
   activeOpnameCount,
+  canEdit = false,
+  onQuickTx,
   children,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -108,6 +114,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   });
   const moreSheetRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    document.title = `${ROUTE_TITLES[route]} — StokCek`;
+  }, [route]);
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -363,27 +373,29 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onSubmitGlobalSearch();
-            }}
-            className="hidden md:flex items-center flex-1 max-w-sm relative"
-            role="search"
-          >
-            <Search
-              className="pointer-events-none absolute left-3 h-4 w-4 text-[var(--color-text-muted)]"
-              strokeWidth={1.75}
-            />
-            <input
-              type="search"
-              value={globalSearch}
-              onChange={(e) => onGlobalSearchChange(e.target.value)}
-              placeholder="Cari SKU, nama barang, atau rak..."
-              aria-label="Pencarian cepat inventaris"
-              className="h-9 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-canvas)] pl-9 pr-3 text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
-            />
-          </form>
+          {route !== 'inventory' && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSubmitGlobalSearch();
+              }}
+              className="hidden md:flex items-center flex-1 max-w-sm relative"
+              role="search"
+            >
+              <Search
+                className="pointer-events-none absolute left-3 h-4 w-4 text-[var(--color-text-muted)]"
+                strokeWidth={1.75}
+              />
+              <input
+                type="search"
+                value={globalSearch}
+                onChange={(e) => onGlobalSearchChange(e.target.value)}
+                placeholder="Cari SKU, nama barang, atau rak..."
+                aria-label="Pencarian cepat inventaris"
+                className="h-9 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-canvas)] pl-9 pr-3 text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]"
+              />
+            </form>
+          )}
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
@@ -482,6 +494,34 @@ export const AppShell: React.FC<AppShellProps> = ({
               )}
             </div>
           </form>
+        )}
+
+        {/* Mobile Quick Masuk / Keluar Bar (always reachable for editors outside Beranda which already shows these actions) */}
+        {canEdit && onQuickTx && route !== 'dashboard' && (
+          <div
+            role="group"
+            aria-label="Aksi cepat transaksi mobile"
+            className="lg:hidden grid grid-cols-2 gap-2 px-4 py-2 border-b border-[var(--color-border-default)] bg-[var(--color-bg-surface)]"
+          >
+            <button
+              type="button"
+              onClick={() => onQuickTx('IN')}
+              data-testid="mobile-quick-in-button"
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--color-success)] px-3 text-sm font-semibold text-[var(--color-on-success)] active:scale-[0.98] transition-transform"
+            >
+              <ArrowDownLeft className="h-4 w-4" strokeWidth={2.25} />
+              Masuk
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickTx('OUT')}
+              data-testid="mobile-quick-out-button"
+              className="min-h-[48px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--color-danger)] px-3 text-sm font-semibold text-[var(--color-on-danger)] active:scale-[0.98] transition-transform"
+            >
+              <ArrowUpRight className="h-4 w-4" strokeWidth={2.25} />
+              Keluar
+            </button>
+          </div>
         )}
 
         {/* Connectivity & Role Notice */}

@@ -180,11 +180,16 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1 w-fit border border-[var(--color-border-default)]">
+        <div
+          role="group"
+          aria-label="Pilih tampilan Reorder atau Daftar PR"
+          className="flex items-center gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1 w-fit border border-[var(--color-border-default)]"
+        >
           <button
             type="button"
+            aria-pressed={tab === 'alerts'}
             onClick={() => setTab('alerts')}
-            className={`min-h-[40px] sm:min-h-[34px] rounded-lg px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-all ${
+            className={`min-h-[48px] sm:min-h-[40px] rounded-lg px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-all ${
               tab === 'alerts'
                 ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-semibold shadow-xs'
                 : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -194,8 +199,9 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
           </button>
           <button
             type="button"
+            aria-pressed={tab === 'prs'}
             onClick={() => setTab('prs')}
-            className={`min-h-[40px] sm:min-h-[34px] rounded-lg px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-all ${
+            className={`min-h-[48px] sm:min-h-[40px] rounded-lg px-3.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-all ${
               tab === 'prs'
                 ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-semibold shadow-xs'
                 : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'

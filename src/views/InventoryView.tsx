@@ -26,8 +26,10 @@ import type {
 import { CATEGORY_LABELS } from '../types/inventory';
 import { AuthImage } from '../components/ui/AuthImage';
 import { EmptyState } from '../components/ui/EmptyState';
+import { RackCode } from '../components/ui/RackCode';
 import {
   CriticalityLabel,
+  ExpiryLabel,
   getItemStockState,
   StockStatusLabel,
 } from '../components/ui/StatusIndicators';
@@ -106,6 +108,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     (critFilter !== 'all' ? 1 : 0) +
     (zoneFilter !== 'all' ? 1 : 0) +
     (showInactive ? 1 : 0);
+
+  const hasActiveFilters =
+    Boolean(searchQuery.trim()) || categoryFilter !== 'all' || activeFilterCount > 0;
+
+  const handleResetFilters = () => {
+    onSearchChange('');
+    setCategoryFilter('all');
+    setStatusFilter('all');
+    setCritFilter('all');
+    setZoneFilter('all');
+    setShowInactive(false);
+  };
 
   const today = getTodayWIB();
 
@@ -307,13 +321,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     sortKey === key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none';
 
   const controlCls =
-    'min-h-[44px] sm:min-h-[38px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)]';
+    'min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)]';
 
   return (
     <div className="space-y-4">
       {/* Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1 w-fit max-w-full overflow-x-auto">
+        <div
+          role="group"
+          aria-label="Filter kategori barang"
+          className="flex flex-wrap items-center gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1 w-fit max-w-full overflow-x-auto"
+        >
           {(
             [
               ['all', 'Semua'],
@@ -325,8 +343,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             <button
               key={id}
               type="button"
+              aria-pressed={categoryFilter === id}
               onClick={() => setCategoryFilter(id)}
-              className={`min-h-[40px] sm:min-h-[34px] rounded-md px-3 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[48px] sm:min-h-[40px] rounded-md px-3 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
                 categoryFilter === id
                   ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-semibold shadow-xs'
                   : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -448,7 +467,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               aria-label="Scan barcode SKU atau rak"
               title="Scan Kamera"
               data-testid="inventory-scan-button"
-              className="flex h-[48px] w-[48px] sm:h-[38px] sm:w-[40px] shrink-0 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-[0.97] transition-all"
+              className="flex h-[48px] w-[48px] sm:h-[40px] sm:w-[40px] shrink-0 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-[0.97] transition-all"
             >
               <Camera className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
             </button>
@@ -457,7 +476,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               onClick={() => setMobileFiltersOpen((v) => !v)}
               aria-expanded={mobileFiltersOpen}
               aria-label="Buka atau tutup filter lanjutan"
-              className={`lg:hidden flex h-[48px] sm:h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all ${
+              className={`lg:hidden flex h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all ${
                 mobileFiltersOpen || activeFilterCount > 0
                   ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
                   : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)]'
@@ -473,8 +492,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
           <div
             className={`${
-              mobileFiltersOpen ? 'grid anim-fade-in' : 'hidden'
-            } lg:grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 lg:col-span-7 gap-2.5`}
+              mobileFiltersOpen ? 'flex flex-col sm:grid sm:grid-cols-2 anim-fade-in' : 'hidden'
+            } lg:flex lg:flex-wrap lg:items-center lg:col-span-7 gap-2.5`}
           >
             <select
               aria-label="Filter status stok"
@@ -482,7 +501,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               onChange={(e) =>
                 setStatusFilter(e.target.value as 'all' | 'low' | 'out' | 'safe' | 'fefo')
               }
-              className={`${controlCls} lg:col-span-2`}
+              className={`${controlCls} lg:flex-1 lg:min-w-[140px]`}
             >
               <option value="all">Semua Status</option>
               <option value="low">Di Bawah ROP</option>
@@ -494,7 +513,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               aria-label="Filter kritikalitas"
               value={critFilter}
               onChange={(e) => setCritFilter(e.target.value as 'all' | CriticalityLevel)}
-              className={`${controlCls} lg:col-span-2`}
+              className={`${controlCls} lg:flex-1 lg:min-w-[130px]`}
             >
               <option value="all">Semua Kritikalitas</option>
               <option value="critical">Kritis</option>
@@ -505,7 +524,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               aria-label="Filter zona rak"
               value={zoneFilter}
               onChange={(e) => setZoneFilter(e.target.value)}
-              className={`${controlCls} lg:col-span-2`}
+              className={`${controlCls} lg:flex-1 lg:min-w-[120px]`}
             >
               <option value="all">Semua Zona</option>
               {zones.map((z) => (
@@ -514,14 +533,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 </option>
               ))}
             </select>
-            <label className="lg:col-span-1 inline-flex items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap cursor-pointer min-h-[44px] sm:min-h-[38px] px-1">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap cursor-pointer min-h-[48px] sm:min-h-[40px] px-1 shrink-0">
               <input
                 type="checkbox"
                 checked={showInactive}
                 onChange={(e) => setShowInactive(e.target.checked)}
                 className="h-4 w-4 rounded accent-[var(--color-primary)]"
               />
-              Arsip
+              Tampilkan nonaktif
             </label>
           </div>
         </div>
@@ -541,7 +560,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               setSortKey(next);
               setSortDir(next === 'arrival' || next === 'stock' || next === 'rop' ? 'desc' : 'asc');
             }}
-            className="min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            className="min-h-[48px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
           >
             <option value="sku">Urut: SKU</option>
             <option value="name">Urut: Nama</option>
@@ -558,7 +577,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             onClick={() => setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
             aria-label={sortDir === 'asc' ? 'Urutan naik (ketuk untuk balik)' : 'Urutan turun (ketuk untuk balik)'}
             title={sortDir === 'asc' ? 'Urutan naik' : 'Urutan turun'}
-            className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)]"
+            className="flex h-[48px] w-[48px] shrink-0 items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)]"
           >
             {sortDir === 'asc' ? (
               <ArrowUp className="h-4 w-4" strokeWidth={2.25} />
@@ -572,18 +591,32 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       {filtered.length === 0 ? (
         <EmptyState
           icon={Boxes}
-          title="Tidak ada barang yang cocok"
-          description="Coba ubah kata kunci pencarian atau filter kategori dan status stok."
+          title={hasActiveFilters ? 'Tidak ada barang yang cocok' : 'Belum ada barang di inventaris'}
+          description={
+            hasActiveFilters
+              ? 'Coba ubah kata kunci pencarian atau reset filter yang aktif.'
+              : 'Tambahkan master barang pertama untuk mulai mencatat stok gudang.'
+          }
           action={
-            canEdit && (
+            hasActiveFilters ? (
               <button
                 type="button"
-                onClick={onAddItem}
-                className="min-h-[44px] inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)]"
+                onClick={handleResetFilters}
+                className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
               >
-                <Plus className="h-4 w-4" strokeWidth={2} />
-                Tambah Barang Pertama
+                Reset filter
               </button>
+            ) : (
+              canEdit && (
+                <button
+                  type="button"
+                  onClick={onAddItem}
+                  className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)]"
+                >
+                  <Plus className="h-4 w-4" strokeWidth={2} />
+                  Tambah Barang Pertama
+                </button>
+              )
             )
           }
         />
@@ -605,7 +638,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {renderSortIcon('name')}
                       </button>
                     </th>
-                    <th className="py-2.5 px-3" aria-sort={getAriaSort('category')}>
+                    <th className="hidden xl:table-cell py-2.5 px-3" aria-sort={getAriaSort('category')}>
                       <button
                         type="button"
                         onClick={() => handleSort('category')}
@@ -625,7 +658,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {renderSortIcon('location')}
                       </button>
                     </th>
-                    <th className="py-2.5 px-3" aria-sort={getAriaSort('arrival')}>
+                    <th className="hidden xl:table-cell py-2.5 px-3" aria-sort={getAriaSort('arrival')}>
                       <button
                         type="button"
                         onClick={() => handleSort('arrival')}
@@ -655,7 +688,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {renderSortIcon('stock')}
                       </button>
                     </th>
-                    <th className="py-2.5 px-3 text-right" aria-sort={getAriaSort('rop')}>
+                    <th className="hidden lg:table-cell py-2.5 px-3 text-right" aria-sort={getAriaSort('rop')}>
                       <button
                         type="button"
                         onClick={() => handleSort('rop')}
@@ -675,7 +708,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {renderSortIcon('status')}
                       </button>
                     </th>
-                    {canEdit && <th className="py-2.5 pl-3 pr-4 text-right">Aksi Cepat</th>}
+                    {canEdit && (
+                      <th className="sticky right-0 z-20 bg-[var(--color-bg-subtle)] border-l border-[var(--color-border-default)] py-2.5 pl-3 pr-4 text-right whitespace-nowrap">
+                        Aksi Cepat
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-border-default)]">
@@ -695,19 +732,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     return (
                       <tr
                         key={item.id}
-                        className="hover:bg-[var(--color-bg-subtle)]/55 transition-colors"
+                        className="group hover:bg-[var(--color-bg-subtle)]/55 transition-colors"
                       >
                         <td className="py-3 pl-4 pr-3">
                           <button
                             type="button"
                             onClick={() => onSelectItem(item.id)}
-                            className="text-left group flex items-center gap-3"
+                            className="text-left group/item flex items-center gap-3"
                           >
                             <div className="h-10 w-10 shrink-0 rounded-xl border border-[var(--color-border-default)] overflow-hidden">
                               <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
                             </div>
                             <div className="min-w-0">
-                              <p className="font-semibold text-[var(--color-text-primary)] group-hover:text-[var(--color-primary)]">
+                              <p className="font-semibold text-[var(--color-text-primary)] group-hover/item:text-[var(--color-primary)]">
                                 {item.name}
                               </p>
                               {item.specification && (
@@ -735,20 +772,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             </div>
                           </button>
                         </td>
-                        <td className="py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
+                        <td className="hidden xl:table-cell py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
                           {CATEGORY_LABELS[item.category]}
                         </td>
                         <td className="py-3 px-3 text-xs">
-                          <p className="font-mono text-[var(--color-text-primary)] whitespace-nowrap">
-                            {item.defaultLocationCode}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <RackCode code={item.defaultLocationCode} size="sm" />
                             {locCount > 1 && (
-                              <span className="text-[var(--color-text-muted)]">
-                                {' '}(+{locCount - 1} bin)
+                              <span className="font-mono text-[11px] text-[var(--color-text-muted)]">
+                                +{locCount - 1} bin
                               </span>
                             )}
-                          </p>
+                          </div>
                           {item.trackBatch && hasExpiredActive && (
-                            <p className="mt-0.5 font-mono text-[11px] font-semibold text-[var(--color-danger)] whitespace-nowrap">
+                            <p className="mt-1 font-mono text-[11px] font-semibold text-[var(--color-danger)] whitespace-nowrap">
                               Ada batch kedaluwarsa
                             </p>
                           )}
@@ -764,7 +801,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             </p>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap font-mono tabular-nums">
+                        <td className="hidden xl:table-cell py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap font-mono tabular-nums">
                           {latestArrivalByItem.get(item.id)
                             ? formatDateID(latestArrivalByItem.get(item.id)!)
                             : '—'}
@@ -796,22 +833,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             </div>
                           )}
                         </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                        <td className="hidden lg:table-cell py-3 px-3 text-right font-mono tabular-nums text-xs text-[var(--color-text-muted)] whitespace-nowrap">
                           {formatQty(item.reorderPoint)}
                         </td>
                         <td className="py-3 px-3">
                           <StockStatusLabel item={item} />
                         </td>
                         {canEdit && (
-                          <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1">
+                          <td className="sticky right-0 z-[5] bg-[var(--color-bg-surface)] group-hover:bg-[var(--color-bg-subtle)] border-l border-[var(--color-border-default)] py-3 pl-3 pr-4 text-right whitespace-nowrap transition-colors">
+                            <div className="inline-flex items-center gap-1.5">
                               <button
                                 type="button"
                                 disabled={!item.isActive}
                                 onClick={() => onOpenTx('IN', item.id)}
                                 aria-label={`Catat barang masuk ${item.sku}`}
                                 title="Barang Masuk"
-                                className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--color-border-strong)] text-[var(--color-success)] hover:bg-[var(--color-success-soft)] disabled:opacity-40"
+                                className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] text-[var(--color-success)] hover:bg-[var(--color-success-soft)] disabled:opacity-40"
                               >
                                 <ArrowDownLeft className="h-4 w-4" strokeWidth={2} />
                               </button>
@@ -821,7 +858,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                 onClick={() => onOpenTx('OUT', item.id)}
                                 aria-label={`Catat barang keluar ${item.sku}`}
                                 title="Barang Keluar"
-                                className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--color-border-strong)] text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] disabled:opacity-40"
+                                className="flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--color-border-strong)] text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)] disabled:opacity-40"
                               >
                                 <ArrowUpRight className="h-4 w-4" strokeWidth={2} />
                               </button>
@@ -840,6 +877,19 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           <div className="md:hidden space-y-2.5">
             {visibleItems.map((item) => {
               const latestArrival = latestArrivalByItem.get(item.id);
+              const itemPos = sortPositionsFEFO(batchesByItem.get(item.id) ?? []);
+              const hasExpiredActive = itemPos.some(
+                (b) => b.status === 'active' && b.expiryDate !== null && b.expiryDate < today
+              );
+              const hasQuarantine = itemPos.some((b) => b.status === 'quarantine');
+              const nextPickableBatch = itemPos.find(
+                (b) => b.status === 'active' && (b.expiryDate === null || b.expiryDate >= today)
+              );
+              const exp = nextPickableBatch?.expiryDate
+                ? classifyExpiry(nextPickableBatch.expiryDate, warnDays, cautionDays, today)
+                : null;
+              const locCount = new Set(itemPos.map((b) => b.locationCode)).size;
+
               return (
               <div
                 key={item.id}
@@ -864,12 +914,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             {item.specification}
                           </p>
                         )}
-                        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-text-secondary)]">
                           <span className="font-mono font-medium">{item.sku}</span>
-                          <span aria-hidden="true"> · </span>
-                          <span className="font-mono">{item.defaultLocationCode}</span>
-                          <span aria-hidden="true"> · </span>
-                          <span>{CATEGORY_LABELS[item.category]}</span>
+                          <RackCode code={item.defaultLocationCode} size="sm" />
+                          {locCount > 1 && (
+                            <span className="font-mono text-[11px] text-[var(--color-text-muted)]">
+                              +{locCount - 1} bin
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                          {CATEGORY_LABELS[item.category]}
+                          {!item.isActive && (
+                            <>
+                              <span aria-hidden="true"> · </span>
+                              <span className="font-semibold text-[var(--color-danger)]">Nonaktif</span>
+                            </>
+                          )}
                         </p>
                       </div>
                     </div>
@@ -880,6 +941,27 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       <p className="text-[11px] text-[var(--color-text-muted)]">{item.unit}</p>
                     </div>
                   </div>
+                  {(item.trackBatch && (hasExpiredActive || hasQuarantine || exp)) && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-[var(--color-bg-subtle)]/70 px-3 py-1.5 text-xs">
+                      {hasExpiredActive && (
+                        <ExpiryLabel status="expired" daysLeft={null} />
+                      )}
+                      {hasQuarantine && (
+                        <span className="font-semibold text-[var(--color-warning)]">
+                          Ada batch karantina
+                        </span>
+                      )}
+                      {!hasExpiredActive && exp && nextPickableBatch?.expiryDate && (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[var(--color-text-secondary)]">FEFO:</span>
+                          <ExpiryLabel status={exp.status} daysLeft={exp.daysLeft} />
+                          <span className="font-mono text-[11px] text-[var(--color-text-muted)]">
+                            ({formatDateID(nextPickableBatch.expiryDate)})
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-subtle)]/70 px-3 py-1.5 text-xs">
                     <span className="inline-flex items-center gap-1.5 text-[var(--color-text-secondary)]">
                       <Calendar className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" strokeWidth={1.75} />
@@ -891,7 +973,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   </div>
                 </button>
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--color-border-default)]">
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <StockStatusLabel item={item} />
                     <span aria-hidden="true" className="text-[var(--color-border-strong)]">·</span>
                     <CriticalityLabel level={item.criticality} />

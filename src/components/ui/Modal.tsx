@@ -148,6 +148,7 @@ export const ConfirmModal: React.FC<{
   title: string;
   description: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   danger?: boolean;
 }> = ({
   open,
@@ -156,6 +157,7 @@ export const ConfirmModal: React.FC<{
   title,
   description,
   confirmLabel = 'Konfirmasi',
+  cancelLabel = 'Batal',
   danger = false,
 }) => {
   const [busy, setBusy] = useState(false);
@@ -194,9 +196,9 @@ export const ConfirmModal: React.FC<{
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="min-h-[44px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
+            className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
           >
-            Batal
+            {cancelLabel}
           </button>
           <button
             type="button"

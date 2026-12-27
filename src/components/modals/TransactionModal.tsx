@@ -25,7 +25,7 @@ import type {
 } from '../../types/inventory';
 import { compressImageFile } from '../../utils/imageCompress';
 import { ItemPicker } from '../ui/ItemPicker';
-import { Modal } from '../ui/Modal';
+import { ConfirmModal, Modal } from '../ui/Modal';
 import { RackCode } from '../ui/RackCode';
 
 const LAST_OUT_COUNTERPARTY_KEY = 'stokcek_last_out_counterparty';
@@ -167,6 +167,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const receiptInputRef = useRef<HTMLInputElement>(null);
   const qtyInputRef = useRef<HTMLInputElement>(null);
   const submittingRef = useRef(false);
+  const initialSnapshotRef = useRef('');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   const today = getTodayWIB();
   const prevOpenRef = useRef(false);
@@ -203,41 +205,62 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       ? activeItems.find((i) => i.id === inferredItemId) ?? null
       : null;
 
-    setItemId(chosenItem?.id ?? '');
-    setLocationCode(chosenItem?.defaultLocationCode ?? '');
-    setLotNumber('');
-    setManufactureDate('');
-    setExpiryDate('');
-    setSupplierRef('');
-    setCounterparty('');
-    setLastOutCounterparty(readLastOutCounterparty());
-    setPrId(initialPrId ?? '');
-    setOutSubMode(initialMode === 'OUT' ? initialOutSubMode : 'normal_fefo');
-    setSavedSummary(null);
-    setDetailsOpen(Boolean(initialPrId));
-    setPosId(initialPosId ?? '');
+    setConfirmDiscardOpen(false);
+    const nextItemId = chosenItem?.id ?? '';
+    const nextLoc = chosenItem?.defaultLocationCode ?? '';
+    const nextOutSub = initialMode === 'OUT' ? initialOutSubMode : 'normal_fefo';
+    const nextPosId = initialPosId ?? '';
     const initialSrcLoc =
       batches.find((b) => b.id === initialPosId)?.locationCode ??
       chosenItem?.defaultLocationCode;
-    setToLocationCode(
-      initialSrcLoc
-        ? locations.find((l) => l.code !== initialSrcLoc)?.code ?? ''
-        : ''
-    );
+    const nextToLoc = initialSrcLoc
+      ? locations.find((l) => l.code !== initialSrcLoc)?.code ?? ''
+      : '';
+    const prObj = initialPrId ? purchaseRequests.find((p) => p.id === initialPrId) : undefined;
+    const nextQty = prObj
+      ? (() => {
+          const remain = Math.max(0, subQty(prObj.requestedQty, prObj.receivedQty));
+          return remain > 0 ? String(remain) : '';
+        })()
+      : '';
+    const nextSupplierRef = prObj ? prObj.prNumber : '';
+    const nextCounterparty = prObj ? prObj.supplierName : '';
+
+    setItemId(nextItemId);
+    setLocationCode(nextLoc);
+    setLotNumber('');
+    setManufactureDate('');
+    setExpiryDate('');
+    setSupplierRef(nextSupplierRef);
+    setCounterparty(nextCounterparty);
+    setLastOutCounterparty(readLastOutCounterparty());
+    setPrId(initialPrId ?? '');
+    setOutSubMode(nextOutSub);
+    setSavedSummary(null);
+    setDetailsOpen(Boolean(initialPrId));
+    setPosId(nextPosId);
+    setToLocationCode(nextToLoc);
     setReason('');
     setNotes('');
+    setQty(nextQty);
 
-    if (initialPrId) {
-      const pr = purchaseRequests.find((p) => p.id === initialPrId);
-      if (pr) {
-        const remain = Math.max(0, subQty(pr.requestedQty, pr.receivedQty));
-        setQty(remain > 0 ? String(remain) : '');
-        setSupplierRef(pr.prNumber);
-        setCounterparty(pr.supplierName);
-      }
-    } else {
-      setQty('');
-    }
+    initialSnapshotRef.current = JSON.stringify({
+      mode: initialMode,
+      itemId: nextItemId,
+      qty: nextQty,
+      locationCode: nextLoc,
+      lotNumber: '',
+      manufactureDate: '',
+      expiryDate: '',
+      supplierRef: nextSupplierRef,
+      counterparty: nextCounterparty,
+      prId: initialPrId ?? '',
+      outSubMode: nextOutSub,
+      posId: nextPosId,
+      toLocationCode: nextToLoc,
+      reason: '',
+      notes: '',
+    });
 
     if (chosenItem) {
       window.setTimeout(() => {
@@ -568,15 +591,47 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     return `Pindah ${qText} ke ${toLocationCode || 'rak tujuan'}`;
   }, [submitting, selectedItem, hasValidQty, numericQty, mode, outSubMode, displayRackCode, toLocationCode]);
 
+  const currentSnapshot = JSON.stringify({
+    mode,
+    itemId,
+    qty,
+    locationCode,
+    lotNumber,
+    manufactureDate,
+    expiryDate,
+    supplierRef,
+    counterparty,
+    prId,
+    outSubMode,
+    posId,
+    toLocationCode,
+    reason,
+    notes,
+  });
+
+  const isDirty = Boolean(
+    open && !savedSummary && (receiptPhoto !== null || currentSnapshot !== initialSnapshotRef.current)
+  );
+
+  const requestClose = () => {
+    if (submittingRef.current || compressing) return;
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
+
   const isScrapMode = mode === 'OUT' && outSubMode === 'quarantine_scrap';
   const inputCls =
     'mt-1 w-full min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)]';
   const labelCls = 'block text-xs font-semibold text-[var(--color-text-secondary)]';
 
   return (
+    <>
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       disableClose={submitting || compressing}
       title={
         savedSummary
@@ -634,7 +689,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <button
                 type="button"
                 disabled={submitting || compressing}
-                onClick={onClose}
+                onClick={requestClose}
                 className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
               >
                 Batal
@@ -695,7 +750,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       <form id="tx-form" onSubmit={handleSubmit} className="space-y-4">
         {/* Segmented Mode Switch (hidden in dedicated scrap mode) */}
         {!isScrapMode && (
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1">
+          <div
+            role="group"
+            aria-label="Pilih jenis transaksi"
+            className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1"
+          >
             {(
               [
                 ['IN', 'Masuk'],
@@ -706,6 +765,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <button
                 key={id}
                 type="button"
+                aria-pressed={mode === id}
                 disabled={submitting}
                 onClick={() => {
                   setMode(id);
@@ -716,7 +776,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   setPrId('');
                   setCounterparty('');
                 }}
-                className={`min-h-[44px] sm:min-h-[36px] rounded-md text-sm font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${
+                className={`min-h-[48px] sm:min-h-[40px] rounded-md text-sm font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${
                   mode === id
                     ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
                     : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -1252,5 +1312,19 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       </form>
       )}
     </Modal>
+    <ConfirmModal
+      open={confirmDiscardOpen}
+      onClose={() => setConfirmDiscardOpen(false)}
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+      title="Buang transaksi yang belum disimpan?"
+      description="Isian transaksi yang sudah diubah akan hilang jika Anda menutup jendela ini sekarang."
+      confirmLabel="Ya, Tutup"
+      cancelLabel="Lanjutkan Isi"
+      danger
+    />
+    </>
   );
 };

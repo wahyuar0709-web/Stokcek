@@ -429,91 +429,113 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
 
                         {/* Count Input (>=48px stepper on mobile) */}
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {canEdit && !isLocked ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={busyEntryIds.has(entry.id)}
-                                aria-label={`Kurangi hitung ${entry.sku}`}
-                                onClick={() => {
-                                  const curr = entry.physicalQty ?? compareQty;
-                                  const next = Math.max(0, subQty(curr, step));
-                                  setDrafts((prev) => {
-                                    const copy = { ...prev };
-                                    delete copy[entry.id];
-                                    return copy;
-                                  });
-                                  void runEntryUpdate(activeSession.id, entry.id, next, entry.reason);
-                                }}
-                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-95 transition-all disabled:opacity-50"
-                              >
-                                <Minus className="h-4 w-4" strokeWidth={2} />
-                              </button>
-                              <input
-                                type="number"
-                                disabled={busyEntryIds.has(entry.id)}
-                                aria-label={`Hasil hitung fisik ${entry.sku}`}
-                                min="0"
-                                step={entry.allowDecimal ? '0.001' : '1'}
-                                value={
-                                  drafts[entry.id] !== undefined
-                                    ? drafts[entry.id]
-                                    : entry.physicalQty === null
-                                      ? ''
-                                      : String(entry.physicalQty)
-                                }
-                                onChange={(e) => {
-                                  const raw = e.target.value;
-                                  setDrafts((prev) => ({ ...prev, [entry.id]: raw }));
-                                }}
-                                onBlur={() => {
-                                  const raw = drafts[entry.id];
-                                  if (raw === undefined) return;
-                                  const trimmed = raw.trim();
-                                  void (async () => {
-                                    const err = await runEntryUpdate(
-                                      activeSession.id,
-                                      entry.id,
-                                      trimmed === '' ? null : Number(trimmed),
-                                      entry.reason
-                                    );
-                                    if (!err) {
-                                      setDrafts((prev) => {
-                                        const copy = { ...prev };
-                                        delete copy[entry.id];
-                                        return copy;
-                                      });
-                                    }
-                                  })();
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    (e.target as HTMLInputElement).blur();
+                          {canEdit && !isLocked ? (() => {
+                            const draftRaw = drafts[entry.id];
+                            const hasDraftNumber =
+                              draftRaw !== undefined &&
+                              draftRaw.trim() !== '' &&
+                              Number.isFinite(Number(draftRaw));
+                            const currentVal = hasDraftNumber
+                              ? Number(draftRaw)
+                              : entry.physicalQty;
+                            const isEmptyCount = currentVal === null;
+                            const isBusy = busyEntryIds.has(entry.id);
+                            return (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isBusy || isEmptyCount || currentVal <= 0}
+                                  aria-label={`Kurangi hitung ${entry.sku}`}
+                                  title={
+                                    isEmptyCount
+                                      ? 'Isi angka hasil hitung fisik terlebih dahulu'
+                                      : `Kurangi ${step}`
                                   }
-                                }}
-                                placeholder="Fisik"
-                                className="h-12 sm:h-10 w-24 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-center font-mono text-base sm:text-sm tabular-nums font-semibold focus:border-[var(--color-primary)] focus:outline-none disabled:opacity-60"
-                              />
-                              <button
-                                type="button"
-                                disabled={busyEntryIds.has(entry.id)}
-                                aria-label={`Tambah hitung ${entry.sku}`}
-                                onClick={() => {
-                                  const curr = entry.physicalQty ?? compareQty;
-                                  const next = addQty(curr, step);
-                                  setDrafts((prev) => {
-                                    const copy = { ...prev };
-                                    delete copy[entry.id];
-                                    return copy;
-                                  });
-                                  void runEntryUpdate(activeSession.id, entry.id, next, entry.reason);
-                                }}
-                                className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-95 transition-all disabled:opacity-50"
-                              >
-                                <Plus className="h-4 w-4" strokeWidth={2} />
-                              </button>
-                            </>
-                          ) : (
+                                  onClick={() => {
+                                    if (currentVal === null) return;
+                                    const next = Math.max(0, subQty(currentVal, step));
+                                    setDrafts((prev) => {
+                                      const copy = { ...prev };
+                                      delete copy[entry.id];
+                                      return copy;
+                                    });
+                                    void runEntryUpdate(activeSession.id, entry.id, next, entry.reason);
+                                  }}
+                                  className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <Minus className="h-4 w-4" strokeWidth={2} />
+                                </button>
+                                <input
+                                  type="number"
+                                  disabled={isBusy}
+                                  aria-label={`Hasil hitung fisik ${entry.sku}`}
+                                  min="0"
+                                  step={entry.allowDecimal ? '0.001' : '1'}
+                                  value={
+                                    draftRaw !== undefined
+                                      ? draftRaw
+                                      : entry.physicalQty === null
+                                        ? ''
+                                        : String(entry.physicalQty)
+                                  }
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    setDrafts((prev) => ({ ...prev, [entry.id]: raw }));
+                                  }}
+                                  onBlur={() => {
+                                    const raw = drafts[entry.id];
+                                    if (raw === undefined) return;
+                                    const trimmed = raw.trim();
+                                    void (async () => {
+                                      const err = await runEntryUpdate(
+                                        activeSession.id,
+                                        entry.id,
+                                        trimmed === '' ? null : Number(trimmed),
+                                        entry.reason
+                                      );
+                                      if (!err) {
+                                        setDrafts((prev) => {
+                                          const copy = { ...prev };
+                                          delete copy[entry.id];
+                                          return copy;
+                                        });
+                                      }
+                                    })();
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      (e.target as HTMLInputElement).blur();
+                                    }
+                                  }}
+                                  placeholder="Fisik"
+                                  className="h-12 sm:h-10 w-24 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-center font-mono text-base sm:text-sm tabular-nums font-semibold focus:border-[var(--color-primary)] focus:outline-none disabled:opacity-60"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={isBusy || isEmptyCount}
+                                  aria-label={`Tambah hitung ${entry.sku}`}
+                                  title={
+                                    isEmptyCount
+                                      ? 'Isi angka hasil hitung fisik terlebih dahulu'
+                                      : `Tambah ${step}`
+                                  }
+                                  onClick={() => {
+                                    if (currentVal === null) return;
+                                    const next = addQty(currentVal, step);
+                                    setDrafts((prev) => {
+                                      const copy = { ...prev };
+                                      delete copy[entry.id];
+                                      return copy;
+                                    });
+                                    void runEntryUpdate(activeSession.id, entry.id, next, entry.reason);
+                                  }}
+                                  className="flex h-12 w-12 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                                >
+                                  <Plus className="h-4 w-4" strokeWidth={2} />
+                                </button>
+                              </>
+                            );
+                          })() : (
                             <span className="font-mono text-sm font-bold tabular-nums text-[var(--color-text-primary)]">
                               Fisik: {entry.physicalQty === null ? '—' : formatQty(entry.physicalQty, entry.unit)}
                             </span>

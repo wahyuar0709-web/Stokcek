@@ -2103,6 +2103,8 @@ function StokCekApp() {
         onSelectNotification={handleSelectNotification}
         reorderAlertCount={reorderAlertCount}
         activeOpnameCount={activeOpnameCount}
+        canEdit={canEdit}
+        onQuickTx={(mode) => setTxModal({ open: true, mode })}
       >
         {qaDemoActive && (
           <div

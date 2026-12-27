@@ -13,10 +13,10 @@
   --color-bg-subtle: #edf1f6;
   --color-bg-glass: rgba(255, 255, 255, 0.84);
   --color-border-default: #e2e7ef;
-  --color-border-strong: #cbd3df;
+  --color-border-strong: #7f8b9d;
   --color-text-primary: #0f172a;
   --color-text-secondary: #475569;
-  --color-text-muted: #64748b;
+  --color-text-muted: #5a6779;
 
   --color-primary: #0f4c81;
   --color-primary-hover: #0b3b65;
@@ -48,7 +48,7 @@
   --color-bg-subtle: #1b2538;
   --color-bg-glass: rgba(17, 24, 39, 0.84);
   --color-border-default: #293548;
-  --color-border-strong: #3f4f66;
+  --color-border-strong: #64748b;
   --color-text-primary: #f8fafc;
   --color-text-secondary: #cbd5e1;
   --color-text-muted: #94a3b8;
@@ -91,12 +91,11 @@
     color: var(--color-text-primary);
     margin: 0;
   }
+}
 
-  :focus-visible {
-    outline: 2px solid transparent;
-    box-shadow: 0 0 0 3px var(--color-focus-ring);
-    border-color: var(--color-primary);
-  }
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .tabular-nums {

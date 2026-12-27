@@ -17,7 +17,7 @@ import type {
 import { UNIT_OPTIONS } from '../../types/inventory';
 import { compressImageFile } from '../../utils/imageCompress';
 import { AuthImage } from '../ui/AuthImage';
-import { Modal } from '../ui/Modal';
+import { ConfirmModal, Modal } from '../ui/Modal';
 
 export interface PendingPhotoUpload {
   blob: Blob;
@@ -83,6 +83,8 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const nameInputRef = useRef<HTMLInputElement>(null);
   const locInputRef = useRef<HTMLSelectElement>(null);
   const savingRef = useRef(false);
+  const initialSnapshotRef = useRef('');
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -101,11 +103,15 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
+    setConfirmDiscardOpen(false);
     if (editingItem) {
+      const nextShelf = editingItem.shelfLifeDays ? String(editingItem.shelfLifeDays) : '180';
+      const nextSpec = editingItem.specification ?? '';
+      const nextNotes = editingItem.notes ?? '';
       setSku(editingItem.sku);
       setName(editingItem.name);
-      setSpecification(editingItem.specification ?? '');
-      setNotes(editingItem.notes ?? '');
+      setSpecification(nextSpec);
+      setNotes(nextNotes);
       setCategory(editingItem.category);
       setSubCategory(editingItem.subCategory);
       setUnit(editingItem.unit);
@@ -116,14 +122,36 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setDefaultLocationCode(editingItem.defaultLocationCode);
       setUnitCost(String(editingItem.unitCost));
       setTrackBatch(editingItem.trackBatch);
-      setShelfLifeDays(editingItem.shelfLifeDays ? String(editingItem.shelfLifeDays) : '180');
+      setShelfLifeDays(nextShelf);
       setCriticality(editingItem.criticality);
       setMachineRef(editingItem.machineRef);
       setLeadTimeDays(String(editingItem.leadTimeDays));
       setSupplierName(editingItem.supplierName);
       const matchedPrefix = editingItem.sku.match(/^([A-Z]+-\d{2})/)?.[1];
       if (matchedPrefix) setSkuPrefix(matchedPrefix);
+      initialSnapshotRef.current = JSON.stringify({
+        sku: editingItem.sku,
+        name: editingItem.name,
+        specification: nextSpec,
+        notes: nextNotes,
+        category: editingItem.category,
+        subCategory: editingItem.subCategory,
+        unit: editingItem.unit,
+        allowDecimal: editingItem.allowDecimal,
+        minStock: String(editingItem.minStock),
+        reorderPoint: String(editingItem.reorderPoint),
+        maxStock: String(editingItem.maxStock),
+        defaultLocationCode: editingItem.defaultLocationCode,
+        unitCost: String(editingItem.unitCost),
+        trackBatch: editingItem.trackBatch,
+        shelfLifeDays: nextShelf,
+        criticality: editingItem.criticality,
+        machineRef: editingItem.machineRef,
+        leadTimeDays: String(editingItem.leadTimeDays),
+        supplierName: editingItem.supplierName,
+      });
     } else {
+      const nextLoc = locations[0]?.code ?? '';
       setSku('');
       setSkuPrefix('MRO-01');
       setName('');
@@ -136,7 +164,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setMinStock('5');
       setReorderPoint('10');
       setMaxStock('30');
-      setDefaultLocationCode(locations[0]?.code ?? '');
+      setDefaultLocationCode(nextLoc);
       setUnitCost('0');
       setTrackBatch(false);
       setShelfLifeDays('180');
@@ -144,8 +172,62 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setMachineRef('');
       setLeadTimeDays('7');
       setSupplierName('');
+      initialSnapshotRef.current = JSON.stringify({
+        sku: '',
+        name: '',
+        specification: '',
+        notes: '',
+        category: 'spare_part',
+        subCategory: '',
+        unit: 'PCS',
+        allowDecimal: false,
+        minStock: '5',
+        reorderPoint: '10',
+        maxStock: '30',
+        defaultLocationCode: nextLoc,
+        unitCost: '0',
+        trackBatch: false,
+        shelfLifeDays: '180',
+        criticality: 'standard',
+        machineRef: '',
+        leadTimeDays: '7',
+        supplierName: '',
+      });
     }
   }, [open, editingItem, locations]);
+
+  const currentSnapshot = JSON.stringify({
+    sku,
+    name,
+    specification,
+    notes,
+    category,
+    subCategory,
+    unit,
+    allowDecimal,
+    minStock,
+    reorderPoint,
+    maxStock,
+    defaultLocationCode,
+    unitCost,
+    trackBatch,
+    shelfLifeDays,
+    criticality,
+    machineRef,
+    leadTimeDays,
+    supplierName,
+  });
+
+  const isDirty = Boolean(open && (pendingPhoto !== null || currentSnapshot !== initialSnapshotRef.current));
+
+  const requestClose = () => {
+    if (savingRef.current || compressing) return;
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  };
 
   const handleCategoryChange = (next: ItemCategory) => {
     setCategory(next);
@@ -307,9 +389,10 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const labelCls = 'block text-xs font-semibold text-[var(--color-text-secondary)]';
 
   return (
+    <>
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={requestClose}
       disableClose={saving || compressing}
       title={editingItem ? `Ubah Barang · ${editingItem.sku}` : 'Tambah Master Barang'}
       subtitle="Kode SKU divalidasi ASCII aman untuk barcode Code-128B dan wajib unik."
@@ -319,7 +402,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
           <button
             type="button"
             disabled={saving || compressing}
-            onClick={onClose}
+            onClick={requestClose}
             className="min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
           >
             Batal
@@ -790,5 +873,19 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
         )}
       </form>
     </Modal>
+    <ConfirmModal
+      open={confirmDiscardOpen}
+      onClose={() => setConfirmDiscardOpen(false)}
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+      title="Buang perubahan yang belum disimpan?"
+      description="Isian formulir barang yang sudah diubah akan hilang jika Anda menutup jendela ini sekarang."
+      confirmLabel="Ya, Tutup"
+      cancelLabel="Lanjutkan Edit"
+      danger
+    />
+    </>
   );
 };

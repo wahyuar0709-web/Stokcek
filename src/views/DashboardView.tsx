@@ -353,17 +353,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <p className="mt-3 font-mono text-2xl sm:text-[30px] font-bold tracking-tight tabular-nums text-[var(--color-text-primary)]">
             {kpis.openPRs.toLocaleString('id-ID')}
           </p>
-          <div className="mt-3 space-y-1.5">
-            <div className="h-1.5 w-full rounded-full bg-[var(--color-bg-subtle)] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[var(--color-info)]"
-                style={{ width: kpis.openPRs > 0 ? '48%' : '0%' }}
-              />
-            </div>
-            <p className="text-xs text-[var(--color-text-muted)] truncate">
-              Draft, diajukan &amp; parsial
-            </p>
-          </div>
+          <p className="mt-3 text-xs text-[var(--color-text-muted)] truncate">
+            Draft, diajukan &amp; parsial
+          </p>
         </button>
       </div>
 
@@ -382,6 +374,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1">
               <button
                 type="button"
+                aria-pressed={chartMode === 'chart'}
                 onClick={() => setChartMode('chart')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
                   chartMode === 'chart'
@@ -394,6 +387,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
               <button
                 type="button"
+                aria-pressed={chartMode === 'summary'}
                 onClick={() => setChartMode('summary')}
                 className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
                   chartMode === 'summary'
@@ -486,7 +480,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <svg
                   viewBox="0 0 700 200"
                   className="w-full h-full"
-                  role="img"
+                  role="group"
                   aria-label="Grafik aktivitas barang masuk dan keluar 7 hari terakhir"
                   onMouseLeave={() => setActiveChartIdx(null)}
                 >
@@ -539,6 +533,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         onFocus={() => setActiveChartIdx(idx)}
                         onBlur={() => setActiveChartIdx(null)}
                         onClick={() => setActiveChartIdx((prev) => (prev === idx ? null : idx))}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveChartIdx((prev) => (prev === idx ? null : idx));
+                          }
+                        }}
                       >
                         <rect
                           x={slotX + 4}

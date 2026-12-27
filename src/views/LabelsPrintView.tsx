@@ -111,11 +111,16 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
       {/* Selector Column */}
       <div className="lg:col-span-5 card-surface rounded-2xl p-4 sm:p-5 space-y-4">
-        <div className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1 border border-[var(--color-border-default)]">
+        <div
+          role="group"
+          aria-label="Pilih jenis label cetak"
+          className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1 border border-[var(--color-border-default)]"
+        >
           <button
             type="button"
+            aria-pressed={labelType === 'sku'}
             onClick={() => setLabelType('sku')}
-            className={`min-h-[40px] sm:min-h-[34px] rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+            className={`min-h-[48px] sm:min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-all ${
               labelType === 'sku'
                 ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
                 : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -125,8 +130,9 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
           </button>
           <button
             type="button"
+            aria-pressed={labelType === 'rack'}
             onClick={() => setLabelType('rack')}
-            className={`min-h-[40px] sm:min-h-[34px] rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+            className={`min-h-[48px] sm:min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-all ${
               labelType === 'rack'
                 ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-xs'
                 : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -183,6 +189,7 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
                   <button
                     key={it.id}
                     type="button"
+                    aria-pressed={checked}
                     onClick={() => toggleId(it.id)}
                     className="w-full p-3 flex items-center gap-3 text-left hover:bg-[var(--color-bg-subtle)]/60"
                   >
@@ -208,6 +215,7 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
                   <button
                     key={loc.code}
                     type="button"
+                    aria-pressed={checked}
                     onClick={() => toggleLocCode(loc.code)}
                     className="w-full p-3 flex items-center gap-3 text-left hover:bg-[var(--color-bg-subtle)]/60"
                   >

@@ -13,10 +13,7 @@ export const ToastContainer: React.FC<{
 }> = ({ toasts, onDismiss }) => {
   if (toasts.length === 0) return null;
   return (
-    <div
-      className="no-print fixed top-4 sm:top-auto sm:bottom-5 right-4 z-[90] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none"
-      aria-live="polite"
-    >
+    <div className="no-print fixed top-4 sm:top-auto sm:bottom-5 right-4 z-[90] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)] pointer-events-none">
       {toasts.map((toast) => (
         <ToastItem key={toast.id} toast={toast} onDismiss={onDismiss} />
       ))}
@@ -29,9 +26,10 @@ const ToastItem: React.FC<{
   onDismiss: (id: string) => void;
 }> = ({ toast, onDismiss }) => {
   useEffect(() => {
+    if (toast.type === 'error') return;
     const timer = window.setTimeout(() => onDismiss(toast.id), 4500);
     return () => window.clearTimeout(timer);
-  }, [toast.id, onDismiss]);
+  }, [toast.id, toast.type, onDismiss]);
 
   const styles =
     toast.type === 'success'
