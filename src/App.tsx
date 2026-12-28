@@ -2528,12 +2528,16 @@ function StokCekApp() {
             locations={db.locations}
             companyName={effectiveSettings.companyName}
             initialItemId={labelsItemId}
-            onPrintLabels={(itemIds, format, copies) =>
-              setPrintDoc({ kind: 'labels', itemIds, format, copies })
+            onPrintLabels={(itemIds, format, copies, infoMode) =>
+              setPrintDoc({ kind: 'labels', itemIds, format, copies, infoMode })
             }
             onPrintRackLabels={(locationCodes, format, copies) =>
               setPrintDoc({ kind: 'rack-labels', locationCodes, format, copies })
             }
+            onOpenStockCard={(itemId) => {
+              if (itemId) openStockCardFor(itemId);
+              else setRoute('stock-card');
+            }}
           />
         )}
 

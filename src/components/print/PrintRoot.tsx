@@ -2,6 +2,7 @@ import React from 'react';
 import { formatDateID, formatDateTimeID } from '../../domain/dates';
 import { calculateStockCard, sortPositionsFEFO, type StockCardSummary } from '../../domain/fefo';
 import { formatCurrencyIDR, formatQty } from '../../domain/qty';
+import { LABEL_FORMAT_META } from '../../domain/labelFormats';
 import type {
   InventoryItem,
   InventoryTransaction,
@@ -282,43 +283,53 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
       for (let c = 0; c < doc.copies; c++) expanded.push(it);
     }
 
-    const gridCls =
-      doc.format === 'a4-24'
-        ? 'grid-cols-3 gap-2'
-        : doc.format === 'a4-12'
-          ? 'grid-cols-2 gap-3'
-          : 'grid-cols-1 gap-4 max-w-[100mm]';
+    const meta = LABEL_FORMAT_META[doc.format];
+    const infoMode = doc.infoMode ?? 'stock';
+    const isNarrowA5 = doc.format === 'a5-12';
 
-    const isThermal = doc.format === 'rack-100x50';
     return (
-      <div id="print-root" className="bg-white text-black">
-        {isThermal && (
-          <style>{`@media print { @page { size: 100mm 50mm; margin: 2.5mm; } }`}</style>
-        )}
-        <div className={`grid ${gridCls}`}>
+      <div id="print-root" data-label-format={doc.format} className="bg-white text-black">
+        <style>{meta.pageCss}</style>
+        <div className={`grid ${meta.printGridCls}`}>
           {expanded.map((it, idx) => (
             <div
               key={`${it.id}-${idx}`}
-              className={`print-avoid-break border border-black rounded p-2.5 flex flex-col justify-between bg-white ${
-                isThermal ? 'h-[45mm] break-after-page' : ''
-              }`}
+              className={`print-avoid-break border border-black rounded ${
+                isNarrowA5 ? 'p-1.5' : 'p-2.5'
+              } flex flex-col justify-between bg-white overflow-hidden ${meta.printCardHeightCls}`}
             >
-              <div>
-                <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wide border-b border-black pb-0.5">
-                  <span>{settings.companyName}</span>
-                  <span className="font-mono">{it.defaultLocationCode}</span>
+              <div className="min-w-0">
+                <div
+                  className={`flex items-center justify-between ${
+                    isNarrowA5 ? 'text-[7px]' : 'text-[9px]'
+                  } font-semibold uppercase tracking-wide border-b border-black pb-0.5`}
+                >
+                  <span className="truncate">{settings.companyName}</span>
+                  <span className="font-mono shrink-0 ml-1">{it.defaultLocationCode || '—'}</span>
                 </div>
-                <p className={`mt-1 font-bold leading-tight ${doc.format === 'a4-24' ? 'text-[10px]' : 'text-xs'}`}>
+                <p
+                  className={`mt-1 font-bold leading-tight line-clamp-2 ${
+                    isNarrowA5 ? 'text-[8.5px]' : meta.compact ? 'text-[10px]' : 'text-xs'
+                  }`}
+                >
                   {it.name}
                 </p>
-                <p className="text-[9px] text-neutral-700 mt-0.5 font-mono">
-                  {CATEGORY_LABELS[it.category]} · Min {formatQty(it.minStock)} / Max {formatQty(it.maxStock)} {it.unit}
+                <p
+                  className={`${
+                    isNarrowA5 ? 'text-[7px]' : 'text-[9px]'
+                  } text-neutral-700 mt-0.5 font-mono truncate`}
+                >
+                  {CATEGORY_LABELS[it.category]} ·{' '}
+                  {infoMode === 'stock'
+                    ? `Stok ${formatQty(it.currentStock)} ${it.unit}`
+                    : `Min ${formatQty(it.minStock)} / Max ${formatQty(it.maxStock)} ${it.unit}`}
                 </p>
               </div>
-              <div className="mt-2 pt-1">
+              <div className={`${isNarrowA5 ? 'mt-1' : 'mt-1.5'} pt-0.5`}>
                 <BarcodeSvg
                   value={it.sku}
-                  height={doc.format === 'a4-24' ? 30 : 42}
+                  height={meta.barcodeHeight}
+                  className="w-full"
                 />
               </div>
             </div>
@@ -336,43 +347,50 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
     for (const loc of selectedLocs) {
       for (let c = 0; c < doc.copies; c++) expanded.push(loc);
     }
-    const gridCls =
-      doc.format === 'a4-24'
-        ? 'grid-cols-3 gap-2'
-        : doc.format === 'a4-12'
-          ? 'grid-cols-2 gap-3'
-          : 'grid-cols-1 gap-4 max-w-[100mm]';
-    const isThermal = doc.format === 'rack-100x50';
+
+    const meta = LABEL_FORMAT_META[doc.format];
+    const isNarrowA5 = doc.format === 'a5-12';
 
     return (
-      <div id="print-root" className="bg-white text-black">
-        {isThermal && (
-          <style>{`@media print { @page { size: 100mm 50mm; margin: 2.5mm; } }`}</style>
-        )}
-        <div className={`grid ${gridCls}`}>
+      <div id="print-root" data-label-format={doc.format} className="bg-white text-black">
+        <style>{meta.pageCss}</style>
+        <div className={`grid ${meta.printGridCls}`}>
           {expanded.map((loc, idx) => (
             <div
               key={`${loc.code}-${idx}`}
-              className={`print-avoid-break border border-black rounded p-2.5 flex flex-col justify-between bg-white ${
-                isThermal ? 'h-[45mm] break-after-page' : ''
-              }`}
+              className={`print-avoid-break border border-black rounded ${
+                isNarrowA5 ? 'p-1.5' : 'p-2.5'
+              } flex flex-col justify-between bg-white overflow-hidden ${meta.printCardHeightCls}`}
             >
-              <div>
-                <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wide border-b border-black pb-0.5">
-                  <span>{settings.companyName}</span>
-                  <span className="font-mono">ZONA {loc.zone}</span>
+              <div className="min-w-0">
+                <div
+                  className={`flex items-center justify-between ${
+                    isNarrowA5 ? 'text-[7px]' : 'text-[9px]'
+                  } font-semibold uppercase tracking-wide border-b border-black pb-0.5`}
+                >
+                  <span className="truncate">{settings.companyName}</span>
+                  <span className="font-mono shrink-0 ml-1">ZONA {loc.zone}</span>
                 </div>
-                <p className={`mt-1 font-mono font-bold tracking-tight ${doc.format === 'a4-24' ? 'text-base' : 'text-xl'}`}>
+                <p
+                  className={`mt-1 font-mono font-bold tracking-tight truncate ${
+                    isNarrowA5 ? 'text-sm' : meta.compact ? 'text-base' : 'text-xl'
+                  }`}
+                >
                   {loc.code}
                 </p>
-                <p className="text-[9px] text-neutral-700 mt-0.5 leading-tight">
+                <p
+                  className={`${
+                    isNarrowA5 ? 'text-[7px]' : 'text-[9px]'
+                  } text-neutral-700 mt-0.5 leading-tight line-clamp-2`}
+                >
                   {loc.description || `Rak ${loc.rack || '—'} · Bin ${loc.bin || '—'}`}
                 </p>
               </div>
-              <div className="mt-2 pt-1">
+              <div className={`${isNarrowA5 ? 'mt-1' : 'mt-1.5'} pt-0.5`}>
                 <BarcodeSvg
                   value={loc.code}
-                  height={doc.format === 'a4-24' ? 30 : 42}
+                  height={meta.barcodeHeight}
+                  className="w-full"
                 />
               </div>
             </div>

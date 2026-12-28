@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowDownLeft,
@@ -9,6 +9,7 @@ import {
   Boxes,
   Calendar,
   Camera,
+  ChevronDown,
   Download,
   FileSpreadsheet,
   Loader2,
@@ -113,17 +114,44 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [zoneFilter, setZoneFilter] = useState('all');
   const [showInactive, setShowInactive] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
   const [sortKey, setSortKey] = useState<InventorySortKey>('arrival');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [visibleCount, setVisibleCount] = useState(100);
   const [exportingExcel, setExportingExcel] = useState(false);
   const [lightboxItem, setLightboxItem] = useState<InventoryItem | null>(null);
 
+  useEffect(() => {
+    if (!actionsOpen) return;
+    const handlePointerDown = (e: MouseEvent | TouchEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setActionsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setActionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [actionsOpen]);
+
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) +
     (critFilter !== 'all' ? 1 : 0) +
     (zoneFilter !== 'all' ? 1 : 0) +
     (showInactive ? 1 : 0);
+
+  const mobileActiveFilterCount = activeFilterCount + (categoryFilter !== 'all' ? 1 : 0);
 
   const hasActiveFilters =
     Boolean(searchQuery.trim()) || categoryFilter !== 'all' || activeFilterCount > 0;
@@ -323,12 +351,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      {/* Toolbar — uncluttered: category tabs (desktop/tablet) + primary Tambah + Aksi menu */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
         <div
           role="group"
           aria-label="Filter kategori barang"
-          className="flex flex-wrap items-center gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1 w-fit max-w-full overflow-x-auto"
+          className="hidden sm:flex items-center gap-1 rounded-lg bg-[var(--color-bg-subtle)] p-1 w-fit max-w-full overflow-x-auto"
         >
           {(
             [
@@ -343,7 +371,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               type="button"
               aria-pressed={categoryFilter === id}
               onClick={() => setCategoryFilter(id)}
-              className={`min-h-[48px] sm:min-h-[40px] rounded-md px-3 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`min-h-[40px] rounded-md px-3 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
                 categoryFilter === id
                   ? 'bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] font-semibold shadow-xs'
                   : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -354,141 +382,215 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={sortedItems.length === 0}
-            onClick={() => {
-              const headers = [
-                'SKU',
-                'Nama Barang',
-                'Spesifikasi',
-                'Kategori',
-                'Subkategori',
-                'Lokasi Default',
-                'Kritikalitas',
-                'Satuan',
-                'Stok Saat Ini',
-                'Stok Min',
-                'ROP',
-                'Stok Max',
-                'Tgl Kedatangan Terakhir',
-                'Supplier',
-                'Mesin / Area',
-                'Lead Time (Hari)',
-                'Status',
-                'Catatan',
-              ];
-              const escape = (val: string | number | undefined | null) => {
-                const raw = String(val ?? '');
-                const safe =
-                  typeof val === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-                return `"${safe.replace(/"/g, '""')}"`;
-              };
-              const rows = sortedItems.map((it) => {
-                const arrIso = latestArrivalByItem.get(it.id);
-                return [
-                  it.sku,
-                  it.name,
-                  it.specification ?? '',
-                  CATEGORY_LABELS[it.category],
-                  it.subCategory ?? '',
-                  it.defaultLocationCode,
-                  it.criticality,
-                  it.unit,
-                  it.currentStock,
-                  it.minStock,
-                  it.reorderPoint,
-                  it.maxStock,
-                  arrIso ? formatDateID(arrIso) : '',
-                  it.supplierName ?? '',
-                  it.machineRef ?? '',
-                  it.leadTimeDays ?? 0,
-                  it.isActive ? 'Aktif' : 'Nonaktif',
-                  it.notes ?? '',
-                ]
-                  .map(escape)
-                  .join(',');
-              });
-              const csv = '\uFEFF' + [headers.map(escape).join(','), ...rows].join('\n');
-              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `stokcek-inventaris-${today}.csv`;
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-            }}
-            data-testid="inventory-export-csv-button"
-            className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40 whitespace-nowrap transition-all"
-          >
-            <Download className="h-4 w-4" strokeWidth={1.75} />
-            Ekspor CSV
-          </button>
-          {onExportExcel && (
+        <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+          <div ref={actionsMenuRef} className={`relative ${canEdit ? 'shrink-0' : 'flex-1 sm:flex-initial'}`}>
             <button
               type="button"
-              disabled={sortedItems.length === 0 || exportingExcel}
-              onClick={async () => {
-                if (exportingExcel) return;
-                setExportingExcel(true);
-                try {
-                  await onExportExcel(sortedItems);
-                } finally {
-                  setExportingExcel(false);
-                }
-              }}
-              data-testid="inventory-export-excel-button"
-              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-primary)]/40 bg-[var(--color-bg-surface)] px-3.5 text-sm font-semibold text-[var(--color-primary)] hover:bg-[var(--color-primary)]/8 disabled:opacity-40 whitespace-nowrap transition-all"
+              aria-haspopup="menu"
+              aria-expanded={actionsOpen}
+              onClick={() => setActionsOpen((prev) => !prev)}
+              data-testid="inventory-actions-menu-button"
+              className="w-full sm:w-auto min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-[0.98] whitespace-nowrap transition-all"
             >
-              {exportingExcel ? (
-                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
-              ) : (
-                <FileSpreadsheet className="h-4 w-4" strokeWidth={1.75} />
+              {exportingExcel && (
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--color-primary)]" strokeWidth={1.75} />
               )}
-              {exportingExcel ? 'Menyiapkan Excel...' : 'Ekspor Excel'}
+              <span>Aksi</span>
+              <ChevronDown
+                className={`h-4 w-4 text-[var(--color-text-secondary)] transition-transform ${
+                  actionsOpen ? 'rotate-180' : ''
+                }`}
+                strokeWidth={2}
+              />
             </button>
-          )}
-          {canEdit && onImportExcel && (
-            <button
-              type="button"
-              onClick={onImportExcel}
-              data-testid="inventory-import-excel-button"
-              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap transition-all"
-            >
-              <Upload className="h-4 w-4" strokeWidth={1.75} />
-              Impor Excel
-            </button>
-          )}
-          {canEdit && onOpenBulkTransfer && (
-            <button
-              type="button"
-              onClick={onOpenBulkTransfer}
-              data-testid="inventory-bulk-transfer-button"
-              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap transition-all"
-            >
-              <ArrowLeftRight className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
-              Pindah Rak Massal
-            </button>
-          )}
-          {canEdit && onOpenAiInvoice && (
-            <button
-              type="button"
-              onClick={onOpenAiInvoice}
-              data-testid="inventory-ai-invoice-button"
-              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)] px-3.5 text-sm font-semibold text-[var(--color-primary)] hover:opacity-90 whitespace-nowrap transition-all"
-            >
-              <Sparkles className="h-4 w-4" strokeWidth={1.75} />
-              Scan Surat Jalan
-            </button>
-          )}
+
+            {actionsOpen && (
+              <div
+                role="menu"
+                aria-label="Menu aksi stok"
+                className={`absolute ${
+                  canEdit ? 'left-0 sm:left-auto sm:right-0' : 'right-0'
+                } top-full mt-2 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1.5 shadow-xl anim-popover-in`}
+              >
+                {canEdit && (onOpenBulkTransfer || onOpenAiInvoice) && (
+                  <div className="pb-1.5 mb-1.5 border-b border-[var(--color-border-default)]">
+                    <p className="px-2.5 pt-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
+                      Operasional
+                    </p>
+                    {onOpenBulkTransfer && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setActionsOpen(false);
+                          onOpenBulkTransfer();
+                        }}
+                        data-testid="inventory-bulk-transfer-button"
+                        className="w-full min-h-[44px] flex items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
+                      >
+                        <ArrowLeftRight className="h-4 w-4 shrink-0 text-[var(--color-primary)]" strokeWidth={1.75} />
+                        <span className="min-w-0">
+                          <span className="block font-semibold leading-tight">Pindah Rak Massal</span>
+                          <span className="block text-[11px] text-[var(--color-text-muted)]">
+                            Pindah banyak barang sekaligus
+                          </span>
+                        </span>
+                      </button>
+                    )}
+                    {onOpenAiInvoice && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setActionsOpen(false);
+                          onOpenAiInvoice();
+                        }}
+                        data-testid="inventory-ai-invoice-button"
+                        className="w-full min-h-[44px] flex items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
+                      >
+                        <Sparkles className="h-4 w-4 shrink-0 text-[var(--color-primary)]" strokeWidth={1.75} />
+                        <span className="min-w-0">
+                          <span className="block font-semibold leading-tight">Scan Surat Jalan</span>
+                          <span className="block text-[11px] text-[var(--color-text-muted)]">
+                            Input barang masuk dari foto
+                          </span>
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <p className="px-2.5 pt-0.5 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
+                    Data &amp; Laporan
+                  </p>
+                  {onExportExcel && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={sortedItems.length === 0 || exportingExcel}
+                      onClick={async () => {
+                        setActionsOpen(false);
+                        if (exportingExcel) return;
+                        setExportingExcel(true);
+                        try {
+                          await onExportExcel(sortedItems);
+                        } finally {
+                          setExportingExcel(false);
+                        }
+                      }}
+                      data-testid="inventory-export-excel-button"
+                      className="w-full min-h-[44px] flex items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40 transition-colors"
+                    >
+                      {exportingExcel ? (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--color-primary)]" strokeWidth={1.75} />
+                      ) : (
+                        <FileSpreadsheet className="h-4 w-4 shrink-0 text-[var(--color-primary)]" strokeWidth={1.75} />
+                      )}
+                      <span className="font-medium">
+                        {exportingExcel ? 'Menyiapkan Excel...' : 'Ekspor Excel'}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={sortedItems.length === 0}
+                    onClick={() => {
+                      setActionsOpen(false);
+                      const headers = [
+                        'SKU',
+                        'Nama Barang',
+                        'Spesifikasi',
+                        'Kategori',
+                        'Subkategori',
+                        'Lokasi Default',
+                        'Kritikalitas',
+                        'Satuan',
+                        'Stok Saat Ini',
+                        'Stok Min',
+                        'ROP',
+                        'Stok Max',
+                        'Tgl Kedatangan Terakhir',
+                        'Supplier',
+                        'Mesin / Area',
+                        'Lead Time (Hari)',
+                        'Status',
+                        'Catatan',
+                      ];
+                      const escape = (val: string | number | undefined | null) => {
+                        const raw = String(val ?? '');
+                        const safe =
+                          typeof val === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+                        return `"${safe.replace(/"/g, '""')}"`;
+                      };
+                      const rows = sortedItems.map((it) => {
+                        const arrIso = latestArrivalByItem.get(it.id);
+                        return [
+                          it.sku,
+                          it.name,
+                          it.specification ?? '',
+                          CATEGORY_LABELS[it.category],
+                          it.subCategory ?? '',
+                          it.defaultLocationCode,
+                          it.criticality,
+                          it.unit,
+                          it.currentStock,
+                          it.minStock,
+                          it.reorderPoint,
+                          it.maxStock,
+                          arrIso ? formatDateID(arrIso) : '',
+                          it.supplierName ?? '',
+                          it.machineRef ?? '',
+                          it.leadTimeDays ?? 0,
+                          it.isActive ? 'Aktif' : 'Nonaktif',
+                          it.notes ?? '',
+                        ]
+                          .map(escape)
+                          .join(',');
+                      });
+                      const csv = '\uFEFF' + [headers.map(escape).join(','), ...rows].join('\n');
+                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `stokcek-inventaris-${today}.csv`;
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    }}
+                    data-testid="inventory-export-csv-button"
+                    className="w-full min-h-[44px] flex items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40 transition-colors"
+                  >
+                    <Download className="h-4 w-4 shrink-0 text-[var(--color-text-secondary)]" strokeWidth={1.75} />
+                    <span className="font-medium">Ekspor CSV</span>
+                  </button>
+                  {canEdit && onImportExcel && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActionsOpen(false);
+                        onImportExcel();
+                      }}
+                      data-testid="inventory-import-excel-button"
+                      className="w-full min-h-[44px] flex items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
+                    >
+                      <Upload className="h-4 w-4 shrink-0 text-[var(--color-text-secondary)]" strokeWidth={1.75} />
+                      <span className="font-medium">Impor Excel</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           {canEdit && (
             <button
               type="button"
               onClick={onAddItem}
-              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] whitespace-nowrap transition-all"
+              className="flex-1 sm:flex-initial min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] whitespace-nowrap transition-all"
             >
               <Plus className="h-4 w-4" strokeWidth={2} />
               Tambah Barang
@@ -532,15 +634,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               aria-expanded={mobileFiltersOpen}
               aria-label="Buka atau tutup filter lanjutan"
               className={`lg:hidden flex h-[48px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-all ${
-                mobileFiltersOpen || activeFilterCount > 0
+                mobileFiltersOpen || mobileActiveFilterCount > 0
                   ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
                   : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)]'
               }`}
             >
               <SlidersHorizontal className="h-4 w-4" strokeWidth={1.75} />
               <span>Filter</span>
-              {activeFilterCount > 0 && (
-                <span className="font-mono tabular-nums">({activeFilterCount})</span>
+              {mobileActiveFilterCount > 0 && (
+                <span className="font-mono tabular-nums">({mobileActiveFilterCount})</span>
               )}
             </button>
           </div>
@@ -550,6 +652,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               mobileFiltersOpen ? 'flex flex-col sm:grid sm:grid-cols-2 anim-fade-in' : 'hidden'
             } lg:flex lg:flex-wrap lg:items-center lg:col-span-7 gap-2.5`}
           >
+            <select
+              aria-label="Filter kategori"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value as 'all' | ItemCategory)}
+              className={`${controlCls} sm:hidden`}
+            >
+              <option value="all">Semua Kategori</option>
+              <option value="raw_material">Raw Material</option>
+              <option value="spare_part">Spare Part</option>
+              <option value="tools_indirect">Tools &amp; Indirect</option>
+            </select>
             <select
               aria-label="Filter status stok"
               value={statusFilter}

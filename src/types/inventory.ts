@@ -241,13 +241,14 @@ export type PrintDocument =
   | {
       kind: 'labels';
       itemIds: string[];
-      format: 'a4-24' | 'a4-12' | 'rack-100x50';
+      format: import('../domain/labelFormats').LabelFormat;
       copies: number;
+      infoMode?: import('../domain/labelFormats').LabelInfoMode;
     }
   | {
       kind: 'rack-labels';
       locationCodes: string[];
-      format: 'a4-24' | 'a4-12' | 'rack-100x50';
+      format: import('../domain/labelFormats').LabelFormat;
       copies: number;
     }
   | {
