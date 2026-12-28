@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
@@ -82,6 +83,7 @@ interface InventoryViewProps {
   onExportExcel?: (itemsToExport: InventoryItem[]) => Promise<void>;
   onImportExcel?: () => void;
   onOpenAiInvoice?: () => void;
+  onOpenBulkTransfer?: () => void;
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -101,6 +103,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onExportExcel,
   onImportExcel,
   onOpenAiInvoice,
+  onOpenBulkTransfer,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | ItemCategory>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'safe' | 'fefo'>(
@@ -457,6 +460,17 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             >
               <Upload className="h-4 w-4" strokeWidth={1.75} />
               Impor Excel
+            </button>
+          )}
+          {canEdit && onOpenBulkTransfer && (
+            <button
+              type="button"
+              onClick={onOpenBulkTransfer}
+              data-testid="inventory-bulk-transfer-button"
+              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap transition-all"
+            >
+              <ArrowLeftRight className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+              Pindah Rak Massal
             </button>
           )}
           {canEdit && onOpenAiInvoice && (

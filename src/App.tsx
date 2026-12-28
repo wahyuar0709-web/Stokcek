@@ -31,6 +31,7 @@ import { canWrite, generateIdempotencyKey, isActivePRStatus } from './domain/val
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
 import { buildAppUrl, parseAppUrl } from './utils/urlRoute';
+import { playToastFeedback } from './utils/soundFeedback';
 import { authService, AuthServiceError } from './services/authService';
 import { backupService } from './services/backupService';
 import { exportInventoryRecordExcel } from './services/inventoryExcelExport';
@@ -73,6 +74,7 @@ import {
   type PendingPhotoUpload,
 } from './components/modals/ItemFormModal';
 import { AiInvoiceAssistantPanel } from './components/modals/AiInvoiceAssistantPanel';
+import { BulkTransferModal } from './components/modals/BulkTransferModal';
 import { ImportExcelModal } from './components/modals/ImportExcelModal';
 import type {
   BulkLocationProgress,
@@ -221,7 +223,12 @@ function StokCekApp() {
   }>({ open: false, mode: 'IN' });
 
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [scannerTarget, setScannerTarget] = useState<'global' | 'tx'>('global');
+  const [scannerTarget, setScannerTarget] = useState<'global' | 'tx' | 'bulk_transfer'>('global');
+  const [bulkTransferOpen, setBulkTransferOpen] = useState(false);
+  const [bulkTransferScanSignal, setBulkTransferScanSignal] = useState<{
+    itemId: string;
+    seq: number;
+  } | null>(null);
   const [scanResult, setScanResult] = useState<
     | { kind: 'item'; item: InventoryItem; rackHint?: string; posIdHint?: string }
     | { kind: 'rack'; location: WarehouseLocation }
@@ -247,6 +254,7 @@ function StokCekApp() {
   const pushToast = useCallback((type: ToastMessage['type'], message: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev, { id, type, message }]);
+    playToastFeedback(type, message);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -1194,13 +1202,21 @@ function StokCekApp() {
       if (scannerTarget === 'tx' && txModal.open) {
         setTxModal((prev) => ({ ...prev, itemId: matchedItem.id }));
         pushToast('success', `Barang dipilih: ${matchedItem.sku} — ${matchedItem.name}`);
+      } else if (scannerTarget === 'bulk_transfer' && bulkTransferOpen) {
+        setBulkTransferScanSignal((prev) => ({
+          itemId: matchedItem.id,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
       } else {
         setScanResult({ kind: 'item', item: matchedItem });
       }
       return;
     }
 
-    if (scannerTarget === 'tx' && txModal.open) {
+    if (
+      (scannerTarget === 'tx' && txModal.open) ||
+      (scannerTarget === 'bulk_transfer' && bulkTransferOpen)
+    ) {
       pushToast('warning', `Kode "${code}" tidak cocok dengan SKU barang.`);
       return;
     }
@@ -2417,6 +2433,7 @@ function StokCekApp() {
             onExportExcel={handleExportInventoryExcel}
             onImportExcel={canEdit && !qaDemoActive ? () => setImportExcelOpen(true) : undefined}
             onOpenAiInvoice={canEdit && !qaDemoActive ? () => setAiInvoiceOpen(true) : undefined}
+            onOpenBulkTransfer={canEdit && !qaDemoActive ? () => setBulkTransferOpen(true) : undefined}
           />
         )}
 
@@ -2426,6 +2443,7 @@ function StokCekApp() {
             canEdit={canEdit}
             onOpenTx={(mode) => setTxModal({ open: true, mode })}
             onOpenAiInvoice={canEdit && !qaDemoActive ? () => setAiInvoiceOpen(true) : undefined}
+            onOpenBulkTransfer={canEdit && !qaDemoActive ? () => setBulkTransferOpen(true) : undefined}
             onSelectItem={setSelectedItemId}
             departmentSuggestions={[
               effectiveSettings.activeDepartment,
@@ -2602,6 +2620,37 @@ function StokCekApp() {
           }
         }}
       />
+
+      {canEdit && !qaDemoActive && (
+        <BulkTransferModal
+          open={bulkTransferOpen}
+          onClose={() => setBulkTransferOpen(false)}
+          items={db.items}
+          batches={db.batches}
+          locations={db.locations}
+          isOnline={isOnline}
+          onOpenScanner={() => {
+            setScannerTarget('bulk_transfer');
+            setScannerOpen(true);
+          }}
+          scannedItemSignal={bulkTransferScanSignal}
+          onSyncDefaultLocation={handleSyncDefaultLocation}
+          onNotify={(type, msg) => pushToast(type, msg)}
+          onCompleted={(res) => {
+            if (res.movedCount > 0 || res.syncedDefaultCount > 0) {
+              pushToast(
+                res.failedCount > 0 || res.syncFailedCount > 0 ? 'warning' : 'success',
+                `Pindah rak massal ke ${res.toLocationCode}: ${res.movedCount} posisi berhasil${
+                  res.syncedDefaultCount > 0 ? `, ${res.syncedDefaultCount} Rak Default disamakan` : ''
+                }${res.failedCount > 0 ? `, ${res.failedCount} gagal` : ''}.`
+              );
+              void refreshAfterWrite();
+            } else if (res.duplicateCount > 0 && res.failedCount === 0) {
+              pushToast('info', `${res.duplicateCount} transfer duplikat dilewati otomatis.`);
+            }
+          }}
+        />
+      )}
 
       {canEdit && !qaDemoActive && (
         <AiInvoiceAssistantPanel

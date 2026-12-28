@@ -56,6 +56,7 @@ interface TransactionsViewProps {
   canEdit: boolean;
   onOpenTx: (mode: TxModalMode) => void;
   onOpenAiInvoice?: () => void;
+  onOpenBulkTransfer?: () => void;
   onSelectItem: (itemId: string) => void;
   serverPagination?: TransactionsServerPagination;
   departmentSuggestions?: string[];
@@ -77,6 +78,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   canEdit,
   onOpenTx,
   onOpenAiInvoice,
+  onOpenBulkTransfer,
   onSelectItem,
   serverPagination,
   departmentSuggestions = [],
@@ -343,6 +345,17 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 <ArrowLeftRight className="h-4 w-4" strokeWidth={1.75} />
                 Transfer
               </button>
+              {onOpenBulkTransfer && (
+                <button
+                  type="button"
+                  onClick={onOpenBulkTransfer}
+                  data-testid="transactions-bulk-transfer-button"
+                  className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-[0.98] transition-all whitespace-nowrap"
+                >
+                  <ArrowLeftRight className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+                  Pindah Massal
+                </button>
+              )}
               {onOpenAiInvoice && (
                 <button
                   type="button"

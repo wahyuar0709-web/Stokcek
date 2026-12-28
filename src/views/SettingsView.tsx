@@ -11,9 +11,16 @@ import {
   Search,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { sortLocationsNatural } from '../domain/locations';
+import {
+  isSoundEnabled,
+  playTestSound,
+  setSoundEnabled as persistSoundEnabled,
+} from '../utils/soundFeedback';
 import type {
   AuthUser,
   WarehouseLocation,
@@ -92,6 +99,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [importingBackup, setImportingBackup] = useState(false);
   const [pendingImportRaw, setPendingImportRaw] = useState<string | null>(null);
   const [pendingImportName, setPendingImportName] = useState('');
+  const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
 
   const sortedLocations = useMemo(() => sortLocationsNatural(locations), [locations]);
   const locationZones = useMemo(
@@ -222,6 +230,94 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <PWAInstallButton />
           </div>
         </div>
+      </section>
+
+      {/* Sound / Voice Notification Preference (Per Device) */}
+      <section className="card-surface rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex items-start gap-3">
+            <div
+              className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                soundEnabled
+                  ? 'bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+                  : 'bg-[var(--color-bg-subtle)] text-[var(--color-text-muted)]'
+              }`}
+            >
+              {soundEnabled ? (
+                <Volume2 className="h-5 w-5" strokeWidth={1.75} />
+              ) : (
+                <VolumeX className="h-5 w-5" strokeWidth={1.75} />
+              )}
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
+                Suara Notifikasi Transaksi
+              </h2>
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                Nada pendek standar profesional (tanpa ucapan) + getar singkat saat transaksi berhasil, pindah rak, peringatan, atau gagal.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={soundEnabled}
+            data-testid="settings-sound-toggle"
+            onClick={() => {
+              const next = !soundEnabled;
+              persistSoundEnabled(next);
+              setSoundEnabledState(next);
+              if (next) {
+                playTestSound('success');
+              }
+            }}
+            className={`min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2.5 rounded-xl border px-3.5 text-xs sm:text-sm font-semibold transition-colors shrink-0 ${
+              soundEnabled
+                ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)]'
+            }`}
+          >
+            {soundEnabled ? 'Suara: ON' : 'Suara: OFF'}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => playTestSound('success')}
+            className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+          >
+            <Volume2 className="h-3.5 w-3.5 text-[var(--color-success)]" strokeWidth={1.75} />
+            Tes Berhasil
+          </button>
+          <button
+            type="button"
+            onClick={() => playTestSound('transfer')}
+            className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+          >
+            <Volume2 className="h-3.5 w-3.5 text-[var(--color-primary)]" strokeWidth={1.75} />
+            Tes Pindah Rak
+          </button>
+          <button
+            type="button"
+            onClick={() => playTestSound('warning')}
+            className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+          >
+            <Volume2 className="h-3.5 w-3.5 text-[var(--color-warning)]" strokeWidth={1.75} />
+            Tes Peringatan
+          </button>
+          <button
+            type="button"
+            onClick={() => playTestSound('error')}
+            className="min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+          >
+            <Volume2 className="h-3.5 w-3.5 text-[var(--color-danger)]" strokeWidth={1.75} />
+            Tes Gagal
+          </button>
+        </div>
+        <p className="text-[11px] text-[var(--color-text-muted)]">
+          Berjalan 100% offline tanpa file audio tambahan. Status suara tersimpan lokal per HP/PC.
+        </p>
       </section>
 
       {/* Company & Thresholds (Admin) */}
