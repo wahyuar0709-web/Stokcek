@@ -30,6 +30,7 @@ import type {
 import { CATEGORY_LABELS } from '../types/inventory';
 import { AuthImage } from '../components/ui/AuthImage';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ImageLightbox } from '../components/ui/ImageLightbox';
 import { RackCode } from '../components/ui/RackCode';
 import {
   CriticalityLabel,
@@ -109,10 +110,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   const [zoneFilter, setZoneFilter] = useState('all');
   const [showInactive, setShowInactive] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [sortKey, setSortKey] = useState<InventorySortKey>('sku');
-  const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [sortKey, setSortKey] = useState<InventorySortKey>('arrival');
+  const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [visibleCount, setVisibleCount] = useState(100);
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [lightboxItem, setLightboxItem] = useState<InventoryItem | null>(null);
 
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) +
@@ -234,31 +236,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
   const latestArrivalByItem = useMemo(() => {
     const map = new Map<string, string>();
-    const pickLater = (current: string | undefined, candidate: string | null | undefined) => {
-      if (!candidate) return current;
-      if (!current) return candidate;
-      const curMs = Date.parse(current);
-      const candMs = Date.parse(candidate);
-      if (Number.isFinite(curMs) && Number.isFinite(candMs)) {
-        return candMs > curMs ? candidate : current;
-      }
-      return candidate > current ? candidate : current;
-    };
-
     for (const it of items) {
       if (it.lastInAt) {
         map.set(it.id, it.lastInAt);
       }
     }
-    for (const [itemId, list] of batchesByItem.entries()) {
-      let latest = map.get(itemId);
-      for (const b of list) {
-        latest = pickLater(latest, b.receivedAt);
-      }
-      if (latest) map.set(itemId, latest);
-    }
     return map;
-  }, [items, batchesByItem]);
+  }, [items]);
 
   const sortedItems = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1;
@@ -792,15 +776,31 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         className="group hover:bg-[var(--color-bg-subtle)]/55 transition-colors"
                       >
                         <td className="py-3 pl-4 pr-3">
-                          <button
-                            type="button"
-                            onClick={() => onSelectItem(item.id)}
-                            className="text-left group/item flex items-center gap-3"
-                          >
-                            <div className="h-10 w-10 shrink-0 rounded-xl border border-[var(--color-border-default)] overflow-hidden">
-                              <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
-                            </div>
-                            <div className="min-w-0">
+                          <div className="flex items-center gap-3">
+                            {item.photoId ? (
+                              <button
+                                type="button"
+                                onClick={() => setLightboxItem(item)}
+                                aria-label={`Lihat foto penuh ${item.name}`}
+                                className="h-10 w-10 shrink-0 rounded-xl border border-[var(--color-border-default)] overflow-hidden cursor-zoom-in hover:ring-2 hover:ring-[var(--color-primary)]/60 transition-shadow"
+                              >
+                                <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => onSelectItem(item.id)}
+                                aria-label={`Buka detail ${item.name}`}
+                                className="h-10 w-10 shrink-0 rounded-xl border border-[var(--color-border-default)] overflow-hidden"
+                              >
+                                <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onSelectItem(item.id)}
+                              className="text-left group/item min-w-0 flex-1"
+                            >
                               <p className="font-semibold text-[var(--color-text-primary)] group-hover/item:text-[var(--color-primary)]">
                                 {item.name}
                               </p>
@@ -826,8 +826,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                   </>
                                 )}
                               </p>
-                            </div>
-                          </button>
+                            </button>
+                          </div>
                         </td>
                         <td className="hidden xl:table-cell py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
                           {CATEGORY_LABELS[item.category]}
@@ -956,17 +956,33 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 key={item.id}
                 className="rounded-2xl card-surface p-4 space-y-3"
               >
-                <button
-                  type="button"
-                  onClick={() => onSelectItem(item.id)}
-                  className="w-full text-left space-y-2.5"
-                >
+                <div className="w-full text-left space-y-2.5">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3 min-w-0">
-                      <div className="h-12 w-12 shrink-0 rounded-xl border border-[var(--color-border-default)] overflow-hidden">
-                        <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
-                      </div>
-                      <div className="min-w-0">
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      {item.photoId ? (
+                        <button
+                          type="button"
+                          onClick={() => setLightboxItem(item)}
+                          aria-label={`Lihat foto penuh ${item.name}`}
+                          className="h-12 w-12 shrink-0 rounded-xl border border-[var(--color-border-default)] overflow-hidden cursor-zoom-in"
+                        >
+                          <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onSelectItem(item.id)}
+                          aria-label={`Buka detail ${item.name}`}
+                          className="h-12 w-12 shrink-0 rounded-xl border border-[var(--color-border-default)] overflow-hidden"
+                        >
+                          <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onSelectItem(item.id)}
+                        className="text-left min-w-0 flex-1"
+                      >
                         <p className="text-sm font-semibold text-[var(--color-text-primary)] leading-snug">
                           {item.name}
                         </p>
@@ -993,7 +1009,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             </>
                           )}
                         </p>
-                      </div>
+                      </button>
                     </div>
                     <div className="text-right shrink-0">
                       <p className="font-mono text-base font-bold tabular-nums text-[var(--color-text-primary)]">
@@ -1023,7 +1039,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       )}
                     </div>
                   )}
-                  <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-subtle)]/70 px-3 py-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => onSelectItem(item.id)}
+                    className="w-full flex items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-subtle)]/70 px-3 py-1.5 text-xs"
+                  >
                     <span className="inline-flex items-center gap-1.5 text-[var(--color-text-secondary)]">
                       <Calendar className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" strokeWidth={1.75} />
                       <span>Tgl Kedatangan</span>
@@ -1031,8 +1051,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                     <span className="font-mono tabular-nums font-semibold text-[var(--color-text-primary)]">
                       {latestArrival ? formatDateID(latestArrival) : '—'}
                     </span>
-                  </div>
-                </button>
+                  </button>
+                </div>
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--color-border-default)]">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <StockStatusLabel item={item} />
@@ -1079,6 +1099,13 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           )}
         </>
       )}
+      <ImageLightbox
+        open={Boolean(lightboxItem?.photoId)}
+        mediaId={lightboxItem?.photoId}
+        alt={lightboxItem?.name ?? ''}
+        caption={lightboxItem?.sku}
+        onClose={() => setLightboxItem(null)}
+      />
     </div>
   );
 };

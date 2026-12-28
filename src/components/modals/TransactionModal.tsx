@@ -24,7 +24,9 @@ import type {
   WarehouseLocation,
 } from '../../types/inventory';
 import { compressImageFile } from '../../utils/imageCompress';
+import { ImageLightbox } from '../ui/ImageLightbox';
 import { ItemPicker } from '../ui/ItemPicker';
+import { LocationPicker } from '../ui/LocationPicker';
 import { ConfirmModal, Modal } from '../ui/Modal';
 import { RackCode } from '../ui/RackCode';
 
@@ -107,6 +109,7 @@ interface TransactionModalProps {
     qty: number;
     referenceDoc: string;
     notes: string;
+    updateDefaultLocation?: boolean;
   }) => string | null | Promise<string | null>;
 }
 
@@ -144,6 +147,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [outSubMode, setOutSubMode] = useState<'normal_fefo' | 'quarantine_scrap'>('normal_fefo');
   const [posId, setPosId] = useState('');
   const [toLocationCode, setToLocationCode] = useState('');
+  const [updateDefaultLoc, setUpdateDefaultLoc] = useState(true);
+  const [updateDefaultLocTouched, setUpdateDefaultLocTouched] = useState(false);
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState('');
@@ -169,6 +174,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const submittingRef = useRef(false);
   const initialSnapshotRef = useRef('');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [receiptLightboxOpen, setReceiptLightboxOpen] = useState(false);
 
   const today = getTodayWIB();
   const prevOpenRef = useRef(false);
@@ -240,6 +246,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setDetailsOpen(Boolean(initialPrId));
     setPosId(nextPosId);
     setToLocationCode(nextToLoc);
+    setUpdateDefaultLoc(true);
+    setUpdateDefaultLocTouched(false);
     setReason('');
     setNotes('');
     setQty(nextQty);
@@ -351,6 +359,39 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
   }, [mode, selectedTransferPos, toLocationCode, locations]);
 
+  const transferDefaultMeta = useMemo(() => {
+    if (!selectedItem || !selectedTransferPos || !toLocationCode) {
+      return {
+        differs: false,
+        isFullMoveToDest: false,
+        hasOtherLocs: false,
+        isPartialQty: false,
+        checked: false,
+      };
+    }
+    const destNorm = toLocationCode.trim().toUpperCase();
+    const defaultNorm = selectedItem.defaultLocationCode.trim().toUpperCase();
+    const differs = destNorm !== defaultNorm;
+    const hasOtherLocs = itemPositions.some(
+      (p) => p.id !== selectedTransferPos.id && p.locationCode.trim().toUpperCase() !== destNorm
+    );
+    const isPartialQty =
+      Number.isFinite(numericQty) &&
+      numericQty > 0 &&
+      subQty(selectedTransferPos.quantity, numericQty) > 0;
+    const isFullMoveToDest = !hasOtherLocs && !isPartialQty;
+    const checked = updateDefaultLocTouched ? Boolean(updateDefaultLoc) : isFullMoveToDest;
+    return { differs, isFullMoveToDest, hasOtherLocs, isPartialQty, checked };
+  }, [
+    selectedItem,
+    selectedTransferPos,
+    toLocationCode,
+    itemPositions,
+    numericQty,
+    updateDefaultLocTouched,
+    updateDefaultLoc,
+  ]);
+
   const linkedPr = useMemo(
     () => (prId ? eligiblePrs.find((p) => p.id === prId) ?? null : null),
     [prId, eligiblePrs]
@@ -381,6 +422,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
     setPrId('');
     setPosId('');
+    setUpdateDefaultLocTouched(false);
   };
 
   const shelfLifeDays =
@@ -485,6 +527,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           setError('Tidak ada posisi stok yang bisa ditransfer.');
           return;
         }
+        const canUpdateDefault = transferDefaultMeta.differs && transferDefaultMeta.checked;
         err = await onTransfer({
           idempotencyKey,
           posId: selectedTransferPos.id,
@@ -492,6 +535,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           qty: Number(qty),
           referenceDoc: supplierRef,
           notes,
+          updateDefaultLocation: canUpdateDefault,
         });
       }
 
@@ -873,23 +917,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         {mode === 'IN' && selectedItem && (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label htmlFor="tx-loc-in" className={labelCls}>
-                  Lokasi Bin Tujuan *
-                </label>
-                <select
-                  id="tx-loc-in"
-                  value={locationCode}
-                  onChange={(e) => setLocationCode(e.target.value)}
-                  className={`${inputCls} font-mono`}
-                >
-                  {locations.map((loc) => (
-                    <option key={loc.code} value={loc.code}>
-                      {loc.code} — {loc.description}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <LocationPicker
+                id="tx-loc-in"
+                label="Lokasi Bin Tujuan *"
+                locations={locations}
+                value={locationCode}
+                onChange={setLocationCode}
+                modalTitle="Pilih Lokasi Bin Tujuan"
+              />
               {eligiblePrs.length > 0 && (
                 <div>
                   <label htmlFor="tx-pr" className={labelCls}>
@@ -1078,49 +1113,72 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
         {/* TRANSFER MODE */}
         {mode === 'TRANSFER' && selectedItem && (
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 items-end">
-            <div>
-              <label htmlFor="tx-src-pos" className={labelCls}>
-                Posisi Asal (Lot · Bin) *
-              </label>
-              <select
-                id="tx-src-pos"
-                value={selectedTransferPos?.id ?? ''}
-                onChange={(e) => setPosId(e.target.value)}
-                className={`${inputCls} font-mono`}
-              >
-                {itemPositions.length === 0 && (
-                  <option value="">Tidak ada stok aktif</option>
-                )}
-                {itemPositions.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.lotNumber} · {p.locationCode} ({formatQty(p.quantity, selectedItem.unit)})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="hidden sm:flex h-10 items-center justify-center text-[var(--color-text-muted)]">
-              <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
-            </div>
-            <div>
-              <label htmlFor="tx-dest-loc" className={labelCls}>
-                Lokasi Bin Tujuan *
-              </label>
-              <select
-                id="tx-dest-loc"
-                value={toLocationCode}
-                onChange={(e) => setToLocationCode(e.target.value)}
-                className={`${inputCls} font-mono`}
-              >
-                {locations
-                  .filter((l) => l.code !== selectedTransferPos?.locationCode)
-                  .map((loc) => (
-                    <option key={loc.code} value={loc.code}>
-                      {loc.code} — {loc.description}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 items-end">
+              <div>
+                <label htmlFor="tx-src-pos" className={labelCls}>
+                  Posisi Asal (Lot · Bin) *
+                </label>
+                <select
+                  id="tx-src-pos"
+                  value={selectedTransferPos?.id ?? ''}
+                  onChange={(e) => {
+                    setPosId(e.target.value);
+                    setUpdateDefaultLocTouched(false);
+                  }}
+                  className={`${inputCls} font-mono`}
+                >
+                  {itemPositions.length === 0 && (
+                    <option value="">Tidak ada stok aktif</option>
+                  )}
+                  {itemPositions.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.lotNumber} · {p.locationCode} ({formatQty(p.quantity, selectedItem.unit)})
                     </option>
                   ))}
-              </select>
+                </select>
+              </div>
+              <div className="hidden sm:flex h-10 items-center justify-center text-[var(--color-text-muted)]">
+                <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
+              </div>
+              <LocationPicker
+                id="tx-dest-loc"
+                label="Lokasi Bin Tujuan *"
+                locations={locations}
+                value={toLocationCode}
+                onChange={setToLocationCode}
+                excludeCode={selectedTransferPos?.locationCode}
+                modalTitle="Pilih Rak / Bin Tujuan"
+              />
             </div>
+            {transferDefaultMeta.differs && (
+              <label className="flex items-start gap-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/60 px-3 py-2.5 text-xs text-[var(--color-text-primary)] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={transferDefaultMeta.checked}
+                  onChange={(e) => {
+                    setUpdateDefaultLocTouched(true);
+                    setUpdateDefaultLoc(e.target.checked);
+                  }}
+                  data-testid="tx-transfer-update-default-loc"
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-[var(--color-border-strong)] accent-[var(--color-primary)]"
+                />
+                <span className="space-y-0.5">
+                  <span className="block">
+                    Sekaligus ubah <strong>Rak Default</strong> barang dari{' '}
+                    <span className="font-mono font-semibold">
+                      {selectedItem.defaultLocationCode || '—'}
+                    </span>{' '}
+                    menjadi <span className="font-mono font-semibold">{toLocationCode}</span>
+                  </span>
+                  <span className="block text-[11px] text-[var(--color-text-muted)]">
+                    {transferDefaultMeta.isFullMoveToDest
+                      ? 'Seluruh stok berpindah ke rak ini — disarankan ikut diperbarui.'
+                      : 'Masih ada sisa stok di rak lain — centang hanya jika ingin memindahkan rak utama.'}
+                  </span>
+                </span>
+              </label>
+            )}
           </div>
         )}
 
@@ -1280,13 +1338,20 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </div>
                   {receiptPreview && receiptPhoto && (
                     <div className="flex items-center gap-3 pt-1">
-                      <img
-                        src={receiptPreview}
-                        alt="Pratinjau foto surat jalan"
-                        className="h-16 w-16 rounded-lg border border-[var(--color-border-strong)] object-cover"
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setReceiptLightboxOpen(true)}
+                        aria-label="Lihat foto surat jalan penuh"
+                        className="h-16 w-16 shrink-0 rounded-lg border border-[var(--color-border-strong)] overflow-hidden cursor-zoom-in hover:ring-2 hover:ring-[var(--color-primary)]/60"
+                      >
+                        <img
+                          src={receiptPreview}
+                          alt="Pratinjau foto surat jalan"
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
                       <p className="text-xs text-[var(--color-text-secondary)]">
-                        Siap dilampirkan ({Math.round(receiptPhoto.sizeBytes / 1024)} KB, sudah dikompres otomatis).
+                        Siap dilampirkan ({Math.round(receiptPhoto.sizeBytes / 1024)} KB, sudah dikompres otomatis). Ketuk foto untuk melihat penuh.
                       </p>
                     </div>
                   )}
@@ -1324,6 +1389,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       confirmLabel="Ya, Tutup"
       cancelLabel="Lanjutkan Isi"
       danger
+    />
+    <ImageLightbox
+      open={receiptLightboxOpen && Boolean(receiptPreview)}
+      src={receiptPreview}
+      alt="Foto Surat Jalan"
+      caption={supplierRef || selectedItem?.sku || undefined}
+      onClose={() => setReceiptLightboxOpen(false)}
     />
     </>
   );

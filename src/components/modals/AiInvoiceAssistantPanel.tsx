@@ -36,6 +36,7 @@ import type {
 } from '../../types/inventory';
 import type { CompressedImage } from '../../utils/imageCompress';
 import { ItemPicker } from '../ui/ItemPicker';
+import { LocationPicker } from '../ui/LocationPicker';
 import { ConfirmModal, Modal } from '../ui/Modal';
 
 interface AiInvoiceAssistantPanelProps {
@@ -805,28 +806,16 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
                                   className={`${inputCls} font-mono tabular-nums`}
                                 />
                               </div>
-                              <div>
-                                <label
-                                  htmlFor={`ai-loc-${line.id}`}
-                                  className="block text-[11px] font-semibold text-[var(--color-text-secondary)] mb-1"
-                                >
-                                  Lokasi Rak
-                                </label>
-                                <select
-                                  id={`ai-loc-${line.id}`}
-                                  disabled={isBusy || isLocked}
-                                  value={line.locationCode}
-                                  onChange={(e) => updateLine(line.id, { locationCode: e.target.value })}
-                                  className={`${inputCls} font-mono`}
-                                >
-                                  <option value="">Pilih rak...</option>
-                                  {activeLocations.map((loc) => (
-                                    <option key={loc.code} value={loc.code}>
-                                      {loc.code}
-                                    </option>
-                                  ))}
-                                </select>
-                              </div>
+                              <LocationPicker
+                                id={`ai-loc-${line.id}`}
+                                label="Lokasi Rak"
+                                locations={activeLocations}
+                                value={line.locationCode}
+                                onChange={(nextCode) => updateLine(line.id, { locationCode: nextCode })}
+                                disabled={isBusy || isLocked}
+                                placeholder="Pilih rak..."
+                                modalTitle="Pilih Lokasi Rak"
+                              />
                               {matchedItem?.trackBatch && (
                                 <>
                                   <div>

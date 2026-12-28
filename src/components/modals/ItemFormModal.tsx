@@ -17,6 +17,8 @@ import type {
 import { UNIT_OPTIONS } from '../../types/inventory';
 import { compressImageFile } from '../../utils/imageCompress';
 import { AuthImage } from '../ui/AuthImage';
+import { ImageLightbox } from '../ui/ImageLightbox';
+import { LocationPicker } from '../ui/LocationPicker';
 import { ConfirmModal, Modal } from '../ui/Modal';
 
 export interface PendingPhotoUpload {
@@ -81,11 +83,12 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   const photoInputRef = useRef<HTMLInputElement>(null);
   const skuInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
-  const locInputRef = useRef<HTMLSelectElement>(null);
+  const locInputRef = useRef<HTMLButtonElement>(null);
   const savingRef = useRef(false);
   const prevOpenRef = useRef(false);
   const initialSnapshotRef = useRef('');
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -559,20 +562,34 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
 
         {/* Optional Photo Upload */}
         <div className="flex items-center gap-4 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 p-3">
-          <div className="h-16 w-16 shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] overflow-hidden">
-            {photoPreviewUrl ? (
-              <img
-                src={photoPreviewUrl}
-                alt="Pratinjau foto barang"
-                className="h-full w-full object-cover"
-              />
-            ) : (
+          {photoPreviewUrl || editingItem?.photoId ? (
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(true)}
+              aria-label="Lihat foto barang ukuran penuh"
+              className="h-16 w-16 shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] overflow-hidden cursor-zoom-in hover:ring-2 hover:ring-[var(--color-primary)]/60"
+            >
+              {photoPreviewUrl ? (
+                <img
+                  src={photoPreviewUrl}
+                  alt="Pratinjau foto barang"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <AuthImage
+                  mediaId={editingItem?.photoId}
+                  alt={name || 'Foto barang'}
+                />
+              )}
+            </button>
+          ) : (
+            <div className="h-16 w-16 shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] overflow-hidden">
               <AuthImage
                 mediaId={editingItem?.photoId}
                 alt={name || 'Foto barang'}
               />
-            )}
-          </div>
+            </div>
+          )}
           <div className="flex-1 min-w-0 space-y-1.5">
             <p className="text-xs font-semibold text-[var(--color-text-primary)]">
               Foto Barang (Opsional)
@@ -662,32 +679,23 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
             </select>
           </div>
           <div>
-            <label htmlFor="item-loc" className={labelCls}>
-              Lokasi Rak Default *
-            </label>
-            <select
-              ref={locInputRef}
+            <LocationPicker
               id="item-loc"
+              label="Lokasi Rak Default *"
+              locations={locations}
               value={defaultLocationCode}
-              onChange={(e) => {
-                setDefaultLocationCode(e.target.value);
+              onChange={(nextCode) => {
+                setDefaultLocationCode(nextCode);
                 if (fieldErrors.defaultLocationCode) {
                   setFieldErrors((p) => ({ ...p, defaultLocationCode: undefined }));
                 }
               }}
-              required
-              aria-required="true"
-              aria-invalid={Boolean(fieldErrors.defaultLocationCode)}
-              aria-describedby={fieldErrors.defaultLocationCode ? 'item-loc-error' : undefined}
-              className={`${inputCls} font-mono ${fieldErrors.defaultLocationCode ? 'border-[var(--color-danger)]' : ''}`}
-            >
-              <option value="">— Pilih lokasi rak —</option>
-              {locations.map((loc) => (
-                <option key={loc.code} value={loc.code}>
-                  {loc.code}
-                </option>
-              ))}
-            </select>
+              hasError={Boolean(fieldErrors.defaultLocationCode)}
+              ariaInvalid={Boolean(fieldErrors.defaultLocationCode)}
+              ariaDescribedBy={fieldErrors.defaultLocationCode ? 'item-loc-error' : undefined}
+              triggerRef={locInputRef}
+              modalTitle="Pilih Lokasi Rak Default"
+            />
             {fieldErrors.defaultLocationCode && (
               <p id="item-loc-error" role="alert" className="mt-1 text-xs font-medium text-[var(--color-danger)]">
                 {fieldErrors.defaultLocationCode}
@@ -888,6 +896,14 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       confirmLabel="Ya, Tutup"
       cancelLabel="Lanjutkan Edit"
       danger
+    />
+    <ImageLightbox
+      open={lightboxOpen && Boolean(photoPreviewUrl || editingItem?.photoId)}
+      src={photoPreviewUrl}
+      mediaId={photoPreviewUrl ? undefined : editingItem?.photoId}
+      alt={name || editingItem?.name || 'Foto barang'}
+      caption={sku || editingItem?.sku || undefined}
+      onClose={() => setLightboxOpen(false)}
     />
     </>
   );

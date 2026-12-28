@@ -1444,6 +1444,17 @@ function StokCekApp() {
         void refreshAfterWrite();
         return null;
       }
+      const receivedNowIso = new Date().toISOString();
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((it) =>
+                it.id === payload.itemId ? { ...it, lastInAt: receivedNowIso } : it
+              ),
+            }
+          : prev
+      );
       if (receiptPhoto) {
         try {
           const uploaded = await mediaService.uploadReceiptPhoto(
@@ -1555,6 +1566,77 @@ function StokCekApp() {
     }
   };
 
+  const handleSyncDefaultLocation = async (
+    item: InventoryItem,
+    nextLocationCode: string,
+    options?: { silent?: boolean }
+  ): Promise<'updated' | 'skipped' | 'failed'> => {
+    const cleanLoc = nextLocationCode.trim().toUpperCase();
+    if (!cleanLoc || cleanLoc === item.defaultLocationCode.trim().toUpperCase()) return 'skipped';
+    if (!isOnline) {
+      if (!options?.silent) {
+        pushToast('warning', 'Perlu koneksi internet untuk memperbarui Rak Default.');
+      }
+      return 'failed';
+    }
+    const locRegistered = db?.locations.some((l) => l.code.trim().toUpperCase() === cleanLoc);
+    if (db && !locRegistered) {
+      if (!options?.silent) {
+        pushToast('error', `Lokasi rak "${cleanLoc}" belum terdaftar di Pengaturan Lokasi.`);
+      }
+      return 'failed';
+    }
+    const opKey = `item:loc:${item.id}:${cleanLoc}`;
+    if (inFlightOpsRef.current.has(opKey)) return 'skipped';
+    inFlightOpsRef.current.add(opKey);
+    try {
+      await writeService.upsertItem({
+        id: item.id,
+        sku: item.sku,
+        name: item.name,
+        specification: item.specification ?? '',
+        notes: item.notes ?? '',
+        category: item.category,
+        subCategory: item.subCategory,
+        unit: item.unit,
+        allowDecimal: item.allowDecimal,
+        minStock: item.minStock,
+        reorderPoint: item.reorderPoint,
+        maxStock: item.maxStock,
+        defaultLocationCode: cleanLoc,
+        unitCost: isAdmin ? item.unitCost : 0,
+        trackBatch: item.trackBatch,
+        shelfLifeDays: item.shelfLifeDays,
+        criticality: item.criticality,
+        machineRef: item.machineRef,
+        leadTimeDays: item.leadTimeDays,
+        supplierName: item.supplierName,
+      });
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((it) =>
+                it.id === item.id ? { ...it, defaultLocationCode: cleanLoc } : it
+              ),
+            }
+          : prev
+      );
+      if (!options?.silent) {
+        pushToast('success', `Rak Default ${item.sku} diperbarui ke ${cleanLoc}.`);
+        void refreshAfterWrite();
+      }
+      return 'updated';
+    } catch (err) {
+      if (!options?.silent) {
+        handleWriteError(err);
+      }
+      return 'failed';
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
+    }
+  };
+
   const handleTransfer = async (payload: {
     idempotencyKey: string;
     posId: string;
@@ -1562,11 +1644,14 @@ function StokCekApp() {
     qty: number;
     referenceDoc: string;
     notes: string;
+    updateDefaultLocation?: boolean;
   }): Promise<string | null> => {
     if (inFlightKeysRef.current.has(payload.idempotencyKey)) {
       pushToast('info', 'Transfer sedang diproses, mohon tunggu...');
       return 'Permintaan sedang diproses.';
     }
+    const { updateDefaultLocation, ...transferReq } = payload;
+    const cleanDest = payload.toLocationCode.trim().toUpperCase();
     if (!isOnline) {
       inFlightKeysRef.current.add(payload.idempotencyKey);
       try {
@@ -1574,8 +1659,14 @@ function StokCekApp() {
           'transfer',
           payload.idempotencyKey,
           `TRANSFER → ${payload.toLocationCode} (${payload.qty})`,
-          payload
+          transferReq
         );
+        if (updateDefaultLocation) {
+          pushToast(
+            'info',
+            'Transfer masuk antrean offline. Ubah Rak Default secara manual setelah kembali online.'
+          );
+        }
         return null;
       } finally {
         inFlightKeysRef.current.delete(payload.idempotencyKey);
@@ -1584,11 +1675,35 @@ function StokCekApp() {
 
     inFlightKeysRef.current.add(payload.idempotencyKey);
     try {
-      const res = await writeService.transferStock(payload);
+      const res = await writeService.transferStock(transferReq);
       if (res.duplicate) {
         pushToast('warning', 'Transfer sudah pernah tercatat — klik ganda dicegah.');
         void refreshAfterWrite();
         return null;
+      }
+      if (updateDefaultLocation && db) {
+        const srcBatch = db.batches.find((b) => b.id === payload.posId);
+        const srcItem = srcBatch ? db.items.find((it) => it.id === srcBatch.itemId) : undefined;
+        if (srcItem && srcItem.defaultLocationCode.trim().toUpperCase() !== cleanDest) {
+          const syncResult = await handleSyncDefaultLocation(srcItem, payload.toLocationCode, {
+            silent: true,
+          });
+          if (syncResult === 'updated') {
+            pushToast(
+              'success',
+              `Transfer berhasil & Rak Default ${srcItem.sku} diperbarui ke ${cleanDest}.`
+            );
+          } else if (syncResult === 'failed') {
+            pushToast(
+              'warning',
+              `Transfer stok ke ${cleanDest} berhasil, namun Rak Default gagal diperbarui — klik "Samakan ke ${cleanDest}" di detail barang.`
+            );
+          } else {
+            pushToast('success', 'Transfer antar lokasi bin berhasil.');
+          }
+          void refreshAfterWrite();
+          return null;
+        }
       }
       pushToast('success', 'Transfer antar lokasi bin berhasil.');
       void refreshAfterWrite();
@@ -1599,8 +1714,14 @@ function StokCekApp() {
           'transfer',
           payload.idempotencyKey,
           `TRANSFER → ${payload.toLocationCode} (${payload.qty})`,
-          payload
+          transferReq
         );
+        if (updateDefaultLocation) {
+          pushToast(
+            'info',
+            'Koneksi terputus — transfer masuk antrean offline. Ubah Rak Default secara manual setelah kembali online.'
+          );
+        }
         return null;
       }
       return handleWriteError(err);
@@ -2416,6 +2537,13 @@ function StokCekApp() {
         canEdit={canEdit}
         isAdmin={Boolean(isAdmin)}
         onClose={() => setSelectedItemId(null)}
+        onSyncDefaultLocation={
+          canEdit && !qaDemoActive
+            ? async (item, nextLoc) => {
+                await handleSyncDefaultLocation(item, nextLoc);
+              }
+            : undefined
+        }
         onEditItem={(it) => {
           setEditingItem(it);
           setItemFormOpen(true);

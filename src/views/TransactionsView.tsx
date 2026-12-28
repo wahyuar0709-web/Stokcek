@@ -20,6 +20,7 @@ import type { InventoryTransaction, TransactionType } from '../types/inventory';
 import { TX_TYPE_LABELS } from '../types/inventory';
 import { AuthImage } from '../components/ui/AuthImage';
 import { EmptyState } from '../components/ui/EmptyState';
+import { ImageLightbox } from '../components/ui/ImageLightbox';
 import { Modal } from '../components/ui/Modal';
 import { TxTypeText } from '../components/ui/StatusIndicators';
 import type { TxModalMode } from '../components/modals/TransactionModal';
@@ -90,6 +91,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   const [serverDraftDept, setServerDraftDept] = useState(serverPagination?.department ?? '');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [previewTx, setPreviewTx] = useState<InventoryTransaction | null>(null);
+  const [lightboxMediaId, setLightboxMediaId] = useState<string | null>(null);
 
   const hasServerPagination = Boolean(serverPagination);
   const serverSearch = serverPagination?.search ?? '';
@@ -767,26 +769,45 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
 
       <Modal
         open={Boolean(previewTx)}
-        onClose={() => setPreviewTx(null)}
+        onClose={() => {
+          setPreviewTx(null);
+          setLightboxMediaId(null);
+        }}
         title={previewTx ? `Lampiran Surat Jalan · ${previewTx.referenceDoc || previewTx.id}` : 'Lampiran'}
         subtitle={previewTx ? `${previewTx.sku} — ${previewTx.itemName}` : undefined}
         size="lg"
       >
         <div className="space-y-4">
           {previewTx?.attachmentIds?.map((mediaId) => (
-            <div
+            <button
               key={mediaId}
-              className="rounded-xl border border-[var(--color-border-default)] overflow-hidden bg-[var(--color-bg-subtle)]"
+              type="button"
+              onClick={() => setLightboxMediaId(mediaId)}
+              aria-label="Lihat foto surat jalan ukuran penuh"
+              className="w-full rounded-xl border border-[var(--color-border-default)] overflow-hidden bg-[var(--color-bg-subtle)] cursor-zoom-in hover:ring-2 hover:ring-[var(--color-primary)]/60"
             >
               <AuthImage
                 mediaId={mediaId}
                 alt={`Foto surat jalan ${previewTx.referenceDoc || previewTx.id}`}
                 className="w-full max-h-[65vh] object-contain"
               />
-            </div>
+            </button>
           ))}
+          {Boolean(previewTx?.attachmentIds?.length) && (
+            <p className="text-center text-xs text-[var(--color-text-muted)]">
+              Ketuk foto untuk melihat layar penuh &amp; memperbesar.
+            </p>
+          )}
         </div>
       </Modal>
+
+      <ImageLightbox
+        open={Boolean(lightboxMediaId && previewTx)}
+        mediaId={lightboxMediaId}
+        alt={previewTx ? `Surat Jalan · ${previewTx.referenceDoc || previewTx.id}` : 'Lampiran'}
+        caption={previewTx ? `${previewTx.sku} — ${previewTx.itemName}` : undefined}
+        onClose={() => setLightboxMediaId(null)}
+      />
     </div>
   );
 };

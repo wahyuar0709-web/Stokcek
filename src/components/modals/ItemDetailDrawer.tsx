@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Trash2,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { classifyExpiry, formatDateID, getTodayWIB } from '../../domain/dates';
 import { sortPositionsFEFO } from '../../domain/fefo';
@@ -21,6 +22,7 @@ import type { InventoryItem, StockBatch } from '../../types/inventory';
 import { CATEGORY_LABELS } from '../../types/inventory';
 import { AuthImage } from '../ui/AuthImage';
 import { BarcodeSvg } from '../ui/BarcodeSvg';
+import { ImageLightbox } from '../ui/ImageLightbox';
 import { ConfirmModal, Modal } from '../ui/Modal';
 import { CriticalityLabel, ExpiryLabel, StockStatusLabel } from '../ui/StatusIndicators';
 import type { TxModalMode } from './TransactionModal';
@@ -47,6 +49,7 @@ interface ItemDetailDrawerProps {
     idempotencyKey?: string
   ) => string | null | Promise<string | null>;
   onToggleActive: (item: InventoryItem) => void;
+  onSyncDefaultLocation?: (item: InventoryItem, nextLocationCode: string) => Promise<void>;
 }
 
 export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
@@ -66,6 +69,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   onDeleteItemPhoto,
   onToggleQuarantine,
   onToggleActive,
+  onSyncDefaultLocation,
 }) => {
   const [quarantineTarget, setQuarantineTarget] = useState<{
     pos: StockBatch;
@@ -80,6 +84,8 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   const [photoBusy, setPhotoBusy] = useState(false);
   const photoBusyRef = useRef(false);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const [syncingLoc, setSyncingLoc] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   const today = getTodayWIB();
 
@@ -90,24 +96,18 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
     );
   }, [batches, item]);
 
-  const latestReceivedAt = useMemo(() => {
-    let latest: string | null = item?.lastInAt ?? null;
-    for (const p of positions) {
-      if (!p.receivedAt) continue;
-      if (!latest) {
-        latest = p.receivedAt;
-        continue;
-      }
-      const curMs = Date.parse(latest);
-      const candMs = Date.parse(p.receivedAt);
-      if (Number.isFinite(curMs) && Number.isFinite(candMs)) {
-        if (candMs > curMs) latest = p.receivedAt;
-      } else if (p.receivedAt > latest) {
-        latest = p.receivedAt;
-      }
+  const singleStockLocation = useMemo(() => {
+    if (!item || !item.isActive || positions.length === 0) return null;
+    const uniqueLocs = new Set(positions.map((p) => p.locationCode.trim().toUpperCase()));
+    if (uniqueLocs.size !== 1) return null;
+    const onlyLoc = positions[0].locationCode;
+    if (onlyLoc.trim().toUpperCase() === item.defaultLocationCode.trim().toUpperCase()) {
+      return null;
     }
-    return latest;
-  }, [item?.lastInAt, positions]);
+    return onlyLoc;
+  }, [item, positions]);
+
+  const latestReceivedAt = item?.lastInAt ?? null;
 
   const drawerRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -230,9 +230,24 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
         <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
           {/* Item Photo Preview */}
           <div className="flex items-center gap-4 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 p-3">
-            <div className="h-20 w-20 shrink-0 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
-              <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
-            </div>
+            {item.photoId ? (
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                aria-label={`Lihat foto penuh ${item.name}`}
+                data-testid="item-detail-photo-btn"
+                className="group relative h-20 w-20 shrink-0 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+              >
+                <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
+                <span className="pointer-events-none absolute bottom-1 right-1 flex h-6 w-6 items-center justify-center rounded-md bg-black/60 text-white shadow-sm">
+                  <ZoomIn className="h-3.5 w-3.5" strokeWidth={2} />
+                </span>
+              </button>
+            ) : (
+              <div className="h-20 w-20 shrink-0 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] overflow-hidden">
+                <AuthImage mediaId={item.photoId} alt={item.name} category={item.category} />
+              </div>
+            )}
             <div className="flex-1 min-w-0 space-y-2">
               <p className="text-xs font-semibold text-[var(--color-text-primary)]">
                 Foto Fisik Barang
@@ -427,7 +442,26 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
             </div>
             <div>
               <dt className="text-xs text-[var(--color-text-muted)]">Rak Default</dt>
-              <dd className="mt-0.5 font-mono font-medium">{item.defaultLocationCode}</dd>
+              <dd className="mt-0.5 font-mono font-medium">{item.defaultLocationCode || '—'}</dd>
+              {canEdit && singleStockLocation && onSyncDefaultLocation && (
+                <button
+                  type="button"
+                  disabled={syncingLoc}
+                  data-testid="item-detail-sync-default-loc"
+                  onClick={async () => {
+                    if (syncingLoc) return;
+                    setSyncingLoc(true);
+                    try {
+                      await onSyncDefaultLocation(item, singleStockLocation);
+                    } finally {
+                      setSyncingLoc(false);
+                    }
+                  }}
+                  className="mt-1.5 inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--color-primary)] hover:opacity-90 disabled:opacity-50 transition-opacity"
+                >
+                  {syncingLoc ? 'Menyimpan...' : `Samakan ke ${singleStockLocation}`}
+                </button>
+              )}
             </div>
             {isAdmin && (
               <div>
@@ -733,6 +767,14 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
         }
         confirmLabel="Lanjutkan"
         danger
+      />
+
+      <ImageLightbox
+        open={lightboxOpen && Boolean(item.photoId)}
+        mediaId={item.photoId}
+        alt={item.name}
+        caption={item.sku}
+        onClose={() => setLightboxOpen(false)}
       />
     </div>
   );
