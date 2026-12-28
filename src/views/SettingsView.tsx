@@ -1,21 +1,29 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   Edit3,
+  Grid3x3,
   Loader2,
   MapPin,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { sortLocationsNatural } from '../domain/locations';
 import type {
   AuthUser,
   WarehouseLocation,
   WarehouseSettings,
 } from '../types/inventory';
+import {
+  BulkLocationModal,
+  type BulkLocationProgress,
+  type BulkLocationResult,
+} from '../components/modals/BulkLocationModal';
 import { UserManagementSection } from '../components/settings/UserManagementSection';
 import { ConfirmModal } from '../components/ui/Modal';
 import { PWAInstallButton } from '../components/ui/PWAInstallButton';
@@ -31,6 +39,10 @@ interface SettingsViewProps {
   onSaveLocation: (
     loc: Omit<WarehouseLocation, 'code'> & { code: string; originalCode?: string }
   ) => string | null | Promise<string | null>;
+  onBulkSaveLocations?: (
+    items: WarehouseLocation[],
+    onProgress: (p: BulkLocationProgress) => void
+  ) => Promise<BulkLocationResult>;
   onDeleteLocation: (code: string) => string | null | Promise<string | null>;
   onExportJSON: () => void | Promise<void>;
   onImportJSON: (raw: string) => string | null | Promise<string | null>;
@@ -47,6 +59,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNotify,
   onUpdateSettings,
   onSaveLocation,
+  onBulkSaveLocations,
   onDeleteLocation,
   onExportJSON,
   onImportJSON,
@@ -70,12 +83,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [locError, setLocError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [deleteLocTarget, setDeleteLocTarget] = useState<string | null>(null);
+  const [bulkLocOpen, setBulkLocOpen] = useState(false);
+  const [locSearch, setLocSearch] = useState('');
+  const [locZoneFilter, setLocZoneFilter] = useState('all');
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingLoc, setSavingLoc] = useState(false);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [importingBackup, setImportingBackup] = useState(false);
   const [pendingImportRaw, setPendingImportRaw] = useState<string | null>(null);
   const [pendingImportName, setPendingImportName] = useState('');
+
+  const sortedLocations = useMemo(() => sortLocationsNatural(locations), [locations]);
+  const locationZones = useMemo(
+    () =>
+      Array.from(new Set(locations.map((l) => l.zone).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' })
+      ),
+    [locations]
+  );
+  const filteredLocations = useMemo(() => {
+    const q = locSearch.trim().toLowerCase();
+    return sortedLocations.filter((loc) => {
+      if (locZoneFilter !== 'all' && loc.zone !== locZoneFilter) return false;
+      if (!q) return true;
+      return (
+        loc.code.toLowerCase().includes(q) ||
+        loc.zone.toLowerCase().includes(q) ||
+        loc.description.toLowerCase().includes(q)
+      );
+    });
+  }, [sortedLocations, locSearch, locZoneFilter]);
   const savingSettingsRef = useRef(false);
   const savingLocRef = useRef(false);
   const exportingRef = useRef(false);
@@ -271,49 +308,100 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Locations CRUD */}
       <section className="card-surface rounded-2xl p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <MapPin className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
-          <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
-            Master Lokasi Rak &amp; Bin ({locations.length})
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <MapPin className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+            <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
+              Master Lokasi Rak &amp; Bin ({locations.length})
+            </h2>
+          </div>
+          {canEdit && onBulkSaveLocations && (
+            <button
+              type="button"
+              data-testid="settings-bulk-rack-button"
+              onClick={() => setBulkLocOpen(true)}
+              className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
+            >
+              <Grid3x3 className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+              Tambah Rak Massal
+            </button>
+          )}
         </div>
 
-        <div className="divide-y divide-[var(--color-border-default)] rounded-lg border border-[var(--color-border-default)]">
-          {locations.map((loc) => (
-            <div key={loc.code} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-sm">
-              <div className="min-w-0">
-                <p className="font-mono font-semibold text-[var(--color-text-primary)]">
-                  {loc.code}{' '}
-                  <span className="font-sans text-xs font-normal text-[var(--color-text-muted)]">
-                    · Zona {loc.zone}
-                  </span>
-                </p>
-                <p className="text-xs text-[var(--color-text-secondary)] truncate">
-                  {loc.description || '—'}
-                </p>
-              </div>
-              {canEdit && (
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => handleEditLocation(loc)}
-                    aria-label={`Ubah lokasi ${loc.code}`}
-                    className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-primary)]"
-                  >
-                    <Edit3 className="h-4 w-4" strokeWidth={1.75} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteLocTarget(loc.code)}
-                    aria-label={`Hapus lokasi ${loc.code}`}
-                    className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
-                  >
-                    <Trash2 className="h-4 w-4" strokeWidth={1.75} />
-                  </button>
-                </div>
-              )}
+        {locations.length > 10 && (
+          <div className="flex flex-col sm:flex-row gap-2">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
+                strokeWidth={1.75}
+              />
+              <input
+                type="search"
+                placeholder="Cari kode rak atau deskripsi..."
+                aria-label="Cari lokasi rak"
+                value={locSearch}
+                onChange={(e) => setLocSearch(e.target.value)}
+                className="w-full min-h-[44px] sm:min-h-[38px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] pl-9 pr-3 text-base sm:text-sm focus:border-[var(--color-primary)] focus:outline-none transition-colors"
+              />
             </div>
-          ))}
+            <select
+              aria-label="Filter zona rak"
+              value={locZoneFilter}
+              onChange={(e) => setLocZoneFilter(e.target.value)}
+              className="min-h-[44px] sm:min-h-[38px] sm:w-48 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm focus:border-[var(--color-primary)] focus:outline-none transition-colors"
+            >
+              <option value="all">Semua Zona ({locations.length})</option>
+              {locationZones.map((zone) => (
+                <option key={zone} value={zone}>
+                  {zone} ({locations.filter((l) => l.zone === zone).length})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="max-h-[420px] overflow-y-auto divide-y divide-[var(--color-border-default)] rounded-lg border border-[var(--color-border-default)]">
+          {filteredLocations.length === 0 ? (
+            <p className="px-3.5 py-6 text-center text-xs text-[var(--color-text-muted)]">
+              Tidak ada lokasi rak yang cocok dengan pencarian/filter.
+            </p>
+          ) : (
+            filteredLocations.map((loc) => (
+              <div key={loc.code} className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-sm">
+                <div className="min-w-0">
+                  <p className="font-mono font-semibold text-[var(--color-text-primary)]">
+                    {loc.code}{' '}
+                    <span className="font-sans text-xs font-normal text-[var(--color-text-muted)]">
+                      · Zona {loc.zone}
+                    </span>
+                  </p>
+                  <p className="text-xs text-[var(--color-text-secondary)] truncate">
+                    {loc.description || '—'}
+                  </p>
+                </div>
+                {canEdit && (
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleEditLocation(loc)}
+                      aria-label={`Ubah lokasi ${loc.code}`}
+                      className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-primary)]"
+                    >
+                      <Edit3 className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteLocTarget(loc.code)}
+                      aria-label={`Hapus lokasi ${loc.code}`}
+                      className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-danger-soft)] hover:text-[var(--color-danger)]"
+                    >
+                      <Trash2 className="h-4 w-4" strokeWidth={1.75} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
         </div>
 
         {canEdit && (
@@ -533,6 +621,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         confirmLabel="Ya, Hapus Lokasi"
         danger
       />
+
+      {canEdit && onBulkSaveLocations && (
+        <BulkLocationModal
+          open={bulkLocOpen}
+          onClose={() => setBulkLocOpen(false)}
+          existingLocations={locations}
+          onBulkSave={onBulkSaveLocations}
+        />
+      )}
     </div>
   );
 };

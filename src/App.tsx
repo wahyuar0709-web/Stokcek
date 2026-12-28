@@ -72,6 +72,12 @@ import {
   ItemFormModal,
   type PendingPhotoUpload,
 } from './components/modals/ItemFormModal';
+import { AiInvoiceAssistantPanel } from './components/modals/AiInvoiceAssistantPanel';
+import { ImportExcelModal } from './components/modals/ImportExcelModal';
+import type {
+  BulkLocationProgress,
+  BulkLocationResult,
+} from './components/modals/BulkLocationModal';
 import { OfflineQueueDrawer } from './components/modals/OfflineQueueDrawer';
 import {
   TransactionModal,
@@ -202,6 +208,8 @@ function StokCekApp() {
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [itemFormOpen, setItemFormOpen] = useState(false);
+  const [importExcelOpen, setImportExcelOpen] = useState(false);
+  const [aiInvoiceOpen, setAiInvoiceOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [txModal, setTxModal] = useState<{
     open: boolean;
@@ -1867,6 +1875,68 @@ function StokCekApp() {
     }
   };
 
+  const handleBulkSaveLocations = async (
+    items: WarehouseLocation[],
+    onProgress: (p: BulkLocationProgress) => void
+  ): Promise<BulkLocationResult> => {
+    const opKey = 'loc:bulk';
+    if (inFlightOpsRef.current.has(opKey)) {
+      pushToast('info', 'Pembuatan rak massal sedang diproses, mohon tunggu...');
+      return {
+        createdCount: 0,
+        skippedCount: 0,
+        errors: [{ code: 'PROSES', message: 'Permintaan lain masih berjalan.' }],
+      };
+    }
+    inFlightOpsRef.current.add(opKey);
+    let createdCount = 0;
+    let skippedCount = 0;
+    let done = 0;
+    const errors: Array<{ code: string; message: string }> = [];
+    const CONCURRENCY = 5;
+
+    try {
+      for (let i = 0; i < items.length; i += CONCURRENCY) {
+        const batch = items.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          batch.map(async (loc) => {
+            try {
+              await writeService.upsertLocation(loc);
+              createdCount += 1;
+            } catch (err) {
+              if (err instanceof WriteRpcError && err.code === '23505') {
+                skippedCount += 1;
+              } else {
+                const msg =
+                  err instanceof Error ? err.message : 'Gagal menyimpan lokasi rak.';
+                errors.push({ code: loc.code, message: msg });
+              }
+            } finally {
+              done += 1;
+              onProgress({ done, total: items.length, currentCode: loc.code });
+            }
+          })
+        );
+      }
+
+      if (createdCount > 0) {
+        pushToast(
+          'success',
+          `${createdCount} lokasi rak baru berhasil ditambahkan${skippedCount > 0 ? ` (${skippedCount} dilewati)` : ''}.`
+        );
+        void refreshAfterWrite();
+      } else if (errors.length > 0) {
+        pushToast('error', `Gagal menambahkan rak massal (${errors.length} error).`);
+      } else {
+        pushToast('info', 'Semua lokasi rak yang dipilih sudah terdaftar.');
+      }
+
+      return { createdCount, skippedCount, errors };
+    } finally {
+      inFlightOpsRef.current.delete(opKey);
+    }
+  };
+
   const handleDeleteLocation = async (code: string): Promise<string | null> => {
     const opKey = `loc:del:${code}`;
     if (inFlightOpsRef.current.has(opKey)) {
@@ -2224,6 +2294,8 @@ function StokCekApp() {
               setScannerOpen(true);
             }}
             onExportExcel={handleExportInventoryExcel}
+            onImportExcel={canEdit && !qaDemoActive ? () => setImportExcelOpen(true) : undefined}
+            onOpenAiInvoice={canEdit && !qaDemoActive ? () => setAiInvoiceOpen(true) : undefined}
           />
         )}
 
@@ -2232,6 +2304,7 @@ function StokCekApp() {
             transactions={txRows}
             canEdit={canEdit}
             onOpenTx={(mode) => setTxModal({ open: true, mode })}
+            onOpenAiInvoice={canEdit && !qaDemoActive ? () => setAiInvoiceOpen(true) : undefined}
             onSelectItem={setSelectedItemId}
             departmentSuggestions={[
               effectiveSettings.activeDepartment,
@@ -2323,6 +2396,7 @@ function StokCekApp() {
             onNotify={pushToast}
             onUpdateSettings={handleUpdateSettings}
             onSaveLocation={handleSaveLocation}
+            onBulkSaveLocations={canEdit && !qaDemoActive ? handleBulkSaveLocations : undefined}
             onDeleteLocation={handleDeleteLocation}
             onExportJSON={handleExportJSON}
             onImportJSON={handleImportJSON}
@@ -2376,6 +2450,61 @@ function StokCekApp() {
         isAdmin={Boolean(isAdmin)}
         onSave={handleSaveItem}
       />
+
+      <ImportExcelModal
+        open={importExcelOpen}
+        onClose={() => setImportExcelOpen(false)}
+        existingItems={db.items}
+        locations={db.locations}
+        role={currentUser.role}
+        onToast={(type, msg) => pushToast(type, msg)}
+        onImported={(res) => {
+          const totalOk = res.itemsCreated + res.itemsUpdated + res.inCreated;
+          if (totalOk > 0) {
+            pushToast(
+              'success',
+              `Impor Excel selesai: ${res.itemsCreated} baru, ${res.itemsUpdated} diperbarui, ${res.inCreated} transaksi IN tercatat.`
+            );
+            void refreshAfterWrite();
+          } else if (res.inDuplicates > 0 && res.failed.length === 0) {
+            pushToast('info', `${res.inDuplicates} baris IN duplikat dilewati otomatis.`);
+          }
+          if (res.failed.length > 0) {
+            pushToast('warning', `${res.failed.length} baris gagal diimpor. Periksa rincian di jendela impor.`);
+          }
+        }}
+      />
+
+      {canEdit && !qaDemoActive && (
+        <AiInvoiceAssistantPanel
+          open={aiInvoiceOpen}
+          onClose={() => setAiInvoiceOpen(false)}
+          items={db.items}
+          batches={db.batches}
+          locations={db.locations}
+          isOnline={isOnline}
+          onNotify={(type, msg) => pushToast(type, msg)}
+          onPosted={(res) => {
+            if (res.savedCount > 0) {
+              pushToast(
+                'success',
+                `Surat jalan tercatat: ${res.savedCount} baris IN disimpan${
+                  res.duplicateCount > 0 ? ` (${res.duplicateCount} duplikat dilewati)` : ''
+                }${res.receiptAttached ? ' · foto terlampir' : ''}.`
+              );
+              void refreshAfterWrite();
+            } else if (res.duplicateCount > 0 && res.errorCount === 0) {
+              pushToast('info', `${res.duplicateCount} baris sudah pernah tercatat (dilewati).`);
+            }
+            if (res.receiptError) {
+              pushToast('warning', res.receiptError);
+            }
+            if (res.errorCount > 0) {
+              pushToast('warning', `${res.errorCount} baris gagal disimpan. Cek rincian di panel AI.`);
+            }
+          }}
+        />
+      )}
 
       <TransactionModal
         open={txModal.open}

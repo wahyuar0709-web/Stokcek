@@ -14,6 +14,8 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
+  Upload,
 } from 'lucide-react';
 import { classifyExpiry, formatDateID, getTodayWIB } from '../domain/dates';
 import { sortPositionsFEFO } from '../domain/fefo';
@@ -77,6 +79,8 @@ interface InventoryViewProps {
   onOpenTx: (mode: TxModalMode, itemId: string) => void;
   onOpenScanner: () => void;
   onExportExcel?: (itemsToExport: InventoryItem[]) => Promise<void>;
+  onImportExcel?: () => void;
+  onOpenAiInvoice?: () => void;
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -94,6 +98,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onOpenTx,
   onOpenScanner,
   onExportExcel,
+  onImportExcel,
+  onOpenAiInvoice,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | ItemCategory>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'low' | 'out' | 'safe' | 'fefo'>(
@@ -456,6 +462,28 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                 <FileSpreadsheet className="h-4 w-4" strokeWidth={1.75} />
               )}
               {exportingExcel ? 'Menyiapkan Excel...' : 'Ekspor Excel'}
+            </button>
+          )}
+          {canEdit && onImportExcel && (
+            <button
+              type="button"
+              onClick={onImportExcel}
+              data-testid="inventory-import-excel-button"
+              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap transition-all"
+            >
+              <Upload className="h-4 w-4" strokeWidth={1.75} />
+              Impor Excel
+            </button>
+          )}
+          {canEdit && onOpenAiInvoice && (
+            <button
+              type="button"
+              onClick={onOpenAiInvoice}
+              data-testid="inventory-ai-invoice-button"
+              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)] px-3.5 text-sm font-semibold text-[var(--color-primary)] hover:opacity-90 whitespace-nowrap transition-all"
+            >
+              <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+              Scan Surat Jalan
             </button>
           )}
           {canEdit && (

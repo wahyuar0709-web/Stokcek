@@ -12,6 +12,7 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
 import { formatDateTimeID } from '../domain/dates';
 import { formatQty } from '../domain/qty';
@@ -53,6 +54,7 @@ interface TransactionsViewProps {
   transactions: InventoryTransaction[];
   canEdit: boolean;
   onOpenTx: (mode: TxModalMode) => void;
+  onOpenAiInvoice?: () => void;
   onSelectItem: (itemId: string) => void;
   serverPagination?: TransactionsServerPagination;
   departmentSuggestions?: string[];
@@ -73,6 +75,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
   transactions,
   canEdit,
   onOpenTx,
+  onOpenAiInvoice,
   onSelectItem,
   serverPagination,
   departmentSuggestions = [],
@@ -338,6 +341,17 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 <ArrowLeftRight className="h-4 w-4" strokeWidth={1.75} />
                 Transfer
               </button>
+              {onOpenAiInvoice && (
+                <button
+                  type="button"
+                  onClick={onOpenAiInvoice}
+                  data-testid="transactions-ai-invoice-button"
+                  className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)] px-3.5 text-sm font-semibold text-[var(--color-primary)] hover:opacity-90 active:scale-[0.98] transition-all whitespace-nowrap"
+                >
+                  <Sparkles className="h-4 w-4" strokeWidth={1.75} />
+                  Scan Surat Jalan
+                </button>
+              )}
             </>
           )}
           <button
