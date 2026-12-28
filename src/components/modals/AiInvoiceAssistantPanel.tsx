@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useBackClose } from '../../utils/backHistory';
 import {
   AlertCircle,
   AlertTriangle,
@@ -146,6 +147,8 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
     if (busyRef.current) return;
     onClose();
   };
+
+  useBackClose(open, handleClose, busyRef);
 
   const handleSelectFile = async (file: File | undefined) => {
     if (!file || busyRef.current) return;

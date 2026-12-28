@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useBackClose } from '../../utils/backHistory';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -95,6 +96,8 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+
+  useBackClose(moreOpen, () => setMoreOpen(false));
   const [lastSecondaryRoute, setLastSecondaryRoute] = useState<AppRoute | null>(() => {
     try {
       const saved = window.localStorage.getItem('stokcek_last_secondary_route');

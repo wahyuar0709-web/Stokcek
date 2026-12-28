@@ -68,6 +68,11 @@ import type {
   WarehouseSettings,
 } from './types/inventory';
 import { AppShell } from './components/layout/AppShell';
+import {
+  handleOverlayPopState,
+  notifyRoutePushed,
+  resetOverlayHistory,
+} from './utils/backHistory';
 import { ItemDetailDrawer } from './components/modals/ItemDetailDrawer';
 import {
   ItemFormModal,
@@ -724,8 +729,9 @@ function StokCekApp() {
       const nextPath = nextUrl.split('?')[0];
       if (nextPath !== window.location.pathname) {
         window.history.pushState(null, '', nextUrl);
+        notifyRoutePushed();
       } else {
-        window.history.replaceState(null, '', nextUrl);
+        window.history.replaceState(window.history.state ?? null, '', nextUrl);
       }
     }
   }, [
@@ -740,9 +746,10 @@ function StokCekApp() {
     txPage,
   ]);
 
-  // F-04: Handle browser Back/Forward buttons
+  // F-04: Handle browser/mobile Back/Forward buttons (close topmost open overlay first)
   useEffect(() => {
     const handlePopState = () => {
+      if (handleOverlayPopState()) return;
       const parsed = parseAppUrl();
       isPopStateRef.current = true;
       setRoute(parsed.route);
@@ -788,6 +795,10 @@ function StokCekApp() {
       setRoute('dashboard');
       setGlobalSearch('');
       setReadNotifIds(new Set());
+      resetOverlayHistory();
+      if (typeof window !== 'undefined' && window.history.state) {
+        window.history.replaceState(null, '', window.location.href);
+      }
       return;
     }
 
@@ -842,7 +853,8 @@ function StokCekApp() {
     setRoute('dashboard');
     setGlobalSearch('');
     setReadNotifIds(new Set());
-    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+    resetOverlayHistory();
+    if (typeof window !== 'undefined' && (window.location.pathname !== '/' || window.history.state)) {
       window.history.replaceState(null, '', '/');
     }
   }, []);
@@ -2503,8 +2515,8 @@ function StokCekApp() {
             remoteLoading={stockCardLoading}
             remoteError={stockCardError}
             onQueryChange={handleStockCardQueryChange}
-            onPrint={(itemId, startDate, endDate) =>
-              setPrintDoc({ kind: 'stock-card', itemId, startDate, endDate })
+            onPrint={(itemId, startDate, endDate, paperSize) =>
+              setPrintDoc({ kind: 'stock-card', itemId, startDate, endDate, paperSize })
             }
           />
         )}

@@ -13,6 +13,19 @@ import { BarcodeSvg } from '../components/ui/BarcodeSvg';
 import { EmptyState } from '../components/ui/EmptyState';
 import { TxTypeText } from '../components/ui/StatusIndicators';
 
+export type StockCardPaperSize = 'A4' | 'A5';
+
+const STOCK_CARD_PAPER_STORAGE_KEY = 'stokcek_stockcard_paper';
+
+function loadSavedPaperSize(): StockCardPaperSize {
+  try {
+    const raw = window.localStorage.getItem(STOCK_CARD_PAPER_STORAGE_KEY);
+    return raw === 'A5' ? 'A5' : 'A4';
+  } catch {
+    return 'A4';
+  }
+}
+
 interface StockCardViewProps {
   items: InventoryItem[];
   batches: StockBatch[];
@@ -23,7 +36,12 @@ interface StockCardViewProps {
   remoteLoading?: boolean;
   remoteError?: string | null;
   onQueryChange?: (itemId: string, startDate: string, endDate: string) => void;
-  onPrint: (itemId: string, startDate: string, endDate: string) => void;
+  onPrint: (
+    itemId: string,
+    startDate: string,
+    endDate: string,
+    paperSize: StockCardPaperSize
+  ) => void;
 }
 
 export const StockCardView: React.FC<StockCardViewProps> = ({
@@ -42,6 +60,18 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
   const [itemId, setItemId] = useState(initialItemId || items[0]?.id || '');
   const [startDate, setStartDate] = useState(addDaysISO(today, -30));
   const [endDate, setEndDate] = useState(today);
+  const [paperSize, setPaperSize] = useState<StockCardPaperSize>(() =>
+    typeof window !== 'undefined' ? loadSavedPaperSize() : 'A4'
+  );
+
+  const handlePaperSizeChange = (next: StockCardPaperSize) => {
+    setPaperSize(next);
+    try {
+      window.localStorage.setItem(STOCK_CARD_PAPER_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const selectedItem = useMemo(
     () => items.find((i) => i.id === itemId) ?? items[0] ?? null,
@@ -75,7 +105,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
       <EmptyState
         icon={FileText}
         title="Belum ada barang untuk Kartu Stok"
-        description="Tambahkan master barang terlebih dahulu agar kartu stok dan laporan PDF A4 dapat dibuat."
+        description="Tambahkan master barang terlebih dahulu agar kartu stok dan laporan PDF A4/A5 dapat dibuat."
       />
     );
   }
@@ -87,7 +117,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
     <div className="space-y-5">
       {/* Controls */}
       <div className="card-surface rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 items-end">
-        <div className="sm:col-span-2 lg:col-span-5">
+        <div className="sm:col-span-2 lg:col-span-6">
           <label htmlFor="sc-item" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
             Pilih Barang
           </label>
@@ -104,7 +134,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
             ))}
           </select>
         </div>
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-3">
           <label htmlFor="sc-start" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
             Dari Tanggal
           </label>
@@ -116,7 +146,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
             className={`${inputCls} font-mono`}
           />
         </div>
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-3">
           <label htmlFor="sc-end" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
             Sampai Tanggal
           </label>
@@ -128,15 +158,44 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
             className={`${inputCls} font-mono`}
           />
         </div>
-        <div className="lg:col-span-3">
+        <div className="sm:col-span-2 lg:col-span-12 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-[var(--color-border-default)] pt-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+            <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
+              Ukuran Kertas
+            </span>
+            <div
+              role="group"
+              aria-label="Pilih ukuran kertas cetak kartu stok"
+              className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] p-1 sm:inline-flex"
+            >
+              {(['A4', 'A5'] as const).map((size) => {
+                const active = paperSize === size;
+                return (
+                  <button
+                    key={size}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => handlePaperSizeChange(size)}
+                    className={`min-h-[44px] sm:min-h-[34px] rounded-lg px-3.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] shadow-sm ring-1 ring-[var(--color-primary)]/30'
+                        : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                    }`}
+                  >
+                    {size === 'A4' ? 'A4 (210×297 mm)' : 'A5 (148×210 mm)'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <button
             type="button"
             disabled={invalidRange}
-            onClick={() => onPrint(selectedItem.id, startDate, endDate)}
-            className="w-full min-h-[48px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-45 whitespace-nowrap"
+            onClick={() => onPrint(selectedItem.id, startDate, endDate, paperSize)}
+            className="w-full sm:w-auto min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-45 whitespace-nowrap"
           >
             <Printer className="h-4 w-4" strokeWidth={2} />
-            Cetak / Simpan PDF (A4)
+            Cetak / Simpan PDF ({paperSize})
           </button>
         </div>
         {invalidRange && (
@@ -221,8 +280,83 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
           </div>
         </div>
 
-        {/* Ledger Table */}
-        <div className="overflow-x-auto rounded-xl border border-[var(--color-border-default)]">
+        {/* Ledger — Mobile Stacked Cards (no horizontal scroll) */}
+        <div className="md:hidden rounded-xl border border-[var(--color-border-default)] overflow-hidden divide-y divide-[var(--color-border-default)]">
+          <div className="flex items-center justify-between gap-2 bg-[var(--color-bg-subtle)] px-3.5 py-2.5 text-xs font-semibold">
+            <span className="text-[var(--color-text-secondary)]">
+              Saldo Awal per {formatDateID(startDate)}
+            </span>
+            <span className="font-mono tabular-nums text-[var(--color-text-primary)]">
+              {formatQty(summary.openingBalance, selectedItem.unit)}
+            </span>
+          </div>
+          {summary.rows.length === 0 ? (
+            <div className="px-3.5 py-6 text-center text-sm text-[var(--color-text-muted)]">
+              Tidak ada pergerakan pada rentang tanggal ini.
+            </div>
+          ) : (
+            summary.rows.map((tx) => {
+              const locLabel =
+                tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
+                  ? `${tx.fromLocation} → ${tx.toLocation}`
+                  : tx.toLocation || tx.fromLocation || '—';
+              return (
+                <div key={tx.id} className="bg-[var(--color-bg-surface)] px-3.5 py-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                      <span className="text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap">
+                        {formatDateID(tx.createdAt)}
+                      </span>
+                      <TxTypeText type={tx.type} />
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span className="text-[11px] text-[var(--color-text-muted)] mr-1">Saldo</span>
+                      <span className="font-mono text-sm font-bold tabular-nums text-[var(--color-text-primary)]">
+                        {formatQty(tx.balanceAfter)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-mono text-[var(--color-text-secondary)] break-words min-w-0">
+                      {tx.lotNumber} · {locLabel}
+                    </span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums shrink-0 ${
+                        tx.signedDelta > 0
+                          ? 'text-[var(--color-success)]'
+                          : tx.signedDelta < 0
+                            ? 'text-[var(--color-danger)]'
+                            : 'text-[var(--color-text-muted)]'
+                      }`}
+                    >
+                      {tx.signedDelta > 0
+                        ? `Masuk +${formatQty(tx.signedDelta)}`
+                        : tx.signedDelta < 0
+                          ? `Keluar −${formatQty(Math.abs(tx.signedDelta))}`
+                          : 'Mutasi 0'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[var(--color-text-secondary)] break-words leading-relaxed">
+                    <span className="font-mono font-medium text-[var(--color-text-primary)]">
+                      {tx.referenceDoc}
+                    </span>{' '}
+                    · {tx.counterparty}
+                    {tx.reason ? ` (${tx.reason})` : ''}
+                  </p>
+                </div>
+              );
+            })
+          )}
+          <div className="flex items-center justify-between gap-2 bg-[var(--color-primary-soft)] px-3.5 py-2.5 text-xs font-bold">
+            <span className="text-[var(--color-primary)]">Saldo Akhir Periode</span>
+            <span className="font-mono tabular-nums text-[var(--color-primary)]">
+              {formatQty(summary.closingBalance, selectedItem.unit)}
+            </span>
+          </div>
+        </div>
+
+        {/* Ledger — Desktop Table */}
+        <div className="hidden md:block overflow-x-auto rounded-xl border border-[var(--color-border-default)]">
           <table className="w-full text-sm">
             <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm">
               <tr className="border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
@@ -237,10 +371,10 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
             </thead>
             <tbody className="divide-y divide-[var(--color-border-default)]">
               <tr className="bg-[var(--color-bg-subtle)]/50 text-xs font-semibold">
-                <td colSpan={6} className="py-2.5 pr-3">
+                <td colSpan={6} className="py-2.5 pl-3.5 pr-3">
                   Saldo Awal per {formatDateID(startDate)}
                 </td>
-                <td className="py-2.5 pl-3 text-right font-mono tabular-nums">
+                <td className="py-2.5 pl-3 pr-3.5 text-right font-mono tabular-nums">
                   {formatQty(summary.openingBalance)}
                 </td>
               </tr>
@@ -253,7 +387,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
               ) : (
                 summary.rows.map((tx) => (
                   <tr key={tx.id}>
-                    <td className="py-2.5 pr-3 text-xs whitespace-nowrap">
+                    <td className="py-2.5 pl-3.5 pr-3 text-xs whitespace-nowrap">
                       {formatDateID(tx.createdAt)}
                     </td>
                     <td className="py-2.5 px-3">
@@ -275,7 +409,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--color-danger)]">
                       {tx.signedDelta < 0 ? `−${formatQty(Math.abs(tx.signedDelta))}` : '—'}
                     </td>
-                    <td className="py-2.5 pl-3 text-right font-mono tabular-nums font-semibold">
+                    <td className="py-2.5 pl-3 pr-3.5 text-right font-mono tabular-nums font-semibold">
                       {formatQty(tx.balanceAfter)}
                     </td>
                   </tr>

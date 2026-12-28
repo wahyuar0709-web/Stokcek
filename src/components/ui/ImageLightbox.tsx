@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, ZoomIn, ZoomOut } from 'lucide-react';
 import { AuthImage } from './AuthImage';
+import { useBackClose } from '../../utils/backHistory';
 
 interface ImageLightboxProps {
   open: boolean;
@@ -21,6 +22,8 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
   onClose,
 }) => {
   const [zoomed, setZoomed] = useState(false);
+
+  useBackClose(open && Boolean(mediaId || src), onClose);
 
   useEffect(() => {
     if (!open) {

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, X } from 'lucide-react';
+import { useBackClose } from '../../utils/backHistory';
 
 interface ModalProps {
   open: boolean;
@@ -34,6 +35,8 @@ export const Modal: React.FC<ModalProps> = ({
   const disableCloseRef = useRef(disableClose);
   onCloseRef.current = onClose;
   disableCloseRef.current = disableClose;
+
+  useBackClose(open, () => onCloseRef.current(), disableCloseRef);
 
   useEffect(() => {
     if (!open) return;

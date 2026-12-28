@@ -236,6 +236,7 @@ export type PrintDocument =
       itemId: string;
       startDate: string;
       endDate: string;
+      paperSize?: 'A4' | 'A5';
     }
   | {
       kind: 'labels';

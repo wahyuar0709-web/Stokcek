@@ -25,6 +25,7 @@ import { BarcodeSvg } from '../ui/BarcodeSvg';
 import { ImageLightbox } from '../ui/ImageLightbox';
 import { ConfirmModal, Modal } from '../ui/Modal';
 import { CriticalityLabel, ExpiryLabel, StockStatusLabel } from '../ui/StatusIndicators';
+import { useBackClose } from '../../utils/backHistory';
 import type { TxModalMode } from './TransactionModal';
 
 interface ItemDetailDrawerProps {
@@ -116,6 +117,8 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   hasQuarantineModalRef.current = Boolean(quarantineTarget || scrapConfirmPos);
 
   const itemId = item?.id ?? null;
+
+  useBackClose(Boolean(itemId), () => onCloseRef.current());
 
   useEffect(() => {
     if (!itemId) return;

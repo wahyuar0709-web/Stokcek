@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Clock, RefreshCw, Trash2, X } from 'lucide
 import { formatDateTimeID } from '../../domain/dates';
 import type { SyncQueueItem } from '../../types/inventory';
 import { ConfirmModal } from '../ui/Modal';
+import { useBackClose } from '../../utils/backHistory';
 
 interface OfflineQueueDrawerProps {
   open: boolean;
@@ -27,6 +28,8 @@ export const OfflineQueueDrawer: React.FC<OfflineQueueDrawerProps> = ({
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  useBackClose(open, () => onCloseRef.current());
 
   useEffect(() => {
     if (!open) return;
