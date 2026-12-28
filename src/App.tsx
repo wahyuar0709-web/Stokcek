@@ -79,6 +79,7 @@ import {
   type PendingPhotoUpload,
 } from './components/modals/ItemFormModal';
 import { AiInvoiceAssistantPanel } from './components/modals/AiInvoiceAssistantPanel';
+import { AiItemFinderModal } from './components/modals/AiItemFinderModal';
 import { BulkTransferModal } from './components/modals/BulkTransferModal';
 import { ImportExcelModal } from './components/modals/ImportExcelModal';
 import type {
@@ -217,6 +218,8 @@ function StokCekApp() {
   const [itemFormOpen, setItemFormOpen] = useState(false);
   const [importExcelOpen, setImportExcelOpen] = useState(false);
   const [aiInvoiceOpen, setAiInvoiceOpen] = useState(false);
+  const [aiFinderOpen, setAiFinderOpen] = useState(false);
+  const [aiFinderInitialQuery, setAiFinderInitialQuery] = useState('');
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [txModal, setTxModal] = useState<{
     open: boolean;
@@ -2445,6 +2448,14 @@ function StokCekApp() {
             onExportExcel={handleExportInventoryExcel}
             onImportExcel={canEdit && !qaDemoActive ? () => setImportExcelOpen(true) : undefined}
             onOpenAiInvoice={canEdit && !qaDemoActive ? () => setAiInvoiceOpen(true) : undefined}
+            onOpenAiFinder={
+              !qaDemoActive
+                ? (q) => {
+                    setAiFinderInitialQuery(q ?? '');
+                    setAiFinderOpen(true);
+                  }
+                : undefined
+            }
             onOpenBulkTransfer={canEdit && !qaDemoActive ? () => setBulkTransferOpen(true) : undefined}
           />
         )}
@@ -2676,6 +2687,84 @@ function StokCekApp() {
           batches={db.batches}
           locations={db.locations}
           isOnline={isOnline}
+          isAdmin={Boolean(isAdmin)}
+          onCreateItem={async (payload, pendingPhoto) => {
+            const opKey = `item:${payload.id ?? payload.sku}`;
+            if (inFlightOpsRef.current.has(opKey)) {
+              return { error: 'Penyimpanan barang sedang diproses, mohon tunggu...' };
+            }
+            inFlightOpsRef.current.add(opKey);
+            try {
+              const res = await writeService.upsertItem(payload);
+              let uploadedPhotoId: string | null = null;
+              if (pendingPhoto) {
+                try {
+                  const uploaded = await mediaService.uploadItemPhotoFromBlob(
+                    res.itemId,
+                    pendingPhoto.blob,
+                    pendingPhoto.mimeType
+                  );
+                  uploadedPhotoId = uploaded.id;
+                  pushToast('success', `Barang ${res.sku} & foto ditambahkan.`);
+                } catch (mediaErr) {
+                  pushToast(
+                    'warning',
+                    `Barang ${res.sku} tersimpan, namun foto gagal diunggah: ${
+                      mediaErr instanceof Error ? mediaErr.message : 'terjadi kesalahan.'
+                    }`
+                  );
+                }
+              } else {
+                pushToast('success', `Barang ${res.sku} ditambahkan ke katalog.`);
+              }
+              const nowIso = new Date().toISOString();
+              const optimisticItem: InventoryItem = {
+                id: res.itemId,
+                sku: res.sku,
+                name: payload.name,
+                specification: payload.specification ?? '',
+                notes: payload.notes ?? '',
+                category: payload.category,
+                subCategory: payload.subCategory,
+                unit: payload.unit,
+                allowDecimal: payload.allowDecimal,
+                currentStock: 0,
+                minStock: payload.minStock,
+                reorderPoint: payload.reorderPoint,
+                maxStock: payload.maxStock,
+                defaultLocationCode: payload.defaultLocationCode,
+                unitCost: isAdmin ? payload.unitCost : 0,
+                photoId: uploadedPhotoId,
+                trackBatch: payload.trackBatch,
+                shelfLifeDays: payload.shelfLifeDays,
+                criticality: payload.criticality,
+                machineRef: payload.machineRef,
+                leadTimeDays: payload.leadTimeDays,
+                supplierName: payload.supplierName,
+                isActive: true,
+                lastInAt: null,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              };
+              setDb((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      items: [
+                        optimisticItem,
+                        ...prev.items.filter((it) => it.id !== optimisticItem.id),
+                      ],
+                    }
+                  : prev
+              );
+              void refreshAfterWrite();
+              return { error: null, item: optimisticItem };
+            } catch (err) {
+              return { error: handleWriteError(err) };
+            } finally {
+              inFlightOpsRef.current.delete(opKey);
+            }
+          }}
           onNotify={(type, msg) => pushToast(type, msg)}
           onPosted={(res) => {
             if (res.savedCount > 0) {
@@ -2696,6 +2785,107 @@ function StokCekApp() {
               pushToast('warning', `${res.errorCount} baris gagal disimpan. Cek rincian di panel AI.`);
             }
           }}
+        />
+      )}
+
+      {!qaDemoActive && (
+        <AiItemFinderModal
+          open={aiFinderOpen}
+          onClose={() => setAiFinderOpen(false)}
+          initialQuery={aiFinderInitialQuery}
+          items={db.items}
+          batches={db.batches}
+          locations={db.locations}
+          isOnline={isOnline}
+          canEdit={canEdit}
+          isAdmin={Boolean(isAdmin)}
+          onSelectItem={(itemId) => setSelectedItemId(itemId)}
+          onApplySearchFilter={(skuOrQuery) => {
+            setGlobalSearch(skuOrQuery);
+            setRoute('inventory');
+          }}
+          onCreateItem={
+            canEdit
+              ? async (payload, pendingPhoto) => {
+                  const opKey = `item:${payload.id ?? payload.sku}`;
+                  if (inFlightOpsRef.current.has(opKey)) {
+                    return { error: 'Penyimpanan barang sedang diproses, mohon tunggu...' };
+                  }
+                  inFlightOpsRef.current.add(opKey);
+                  try {
+                    const res = await writeService.upsertItem(payload);
+                    let uploadedPhotoId: string | null = null;
+                    if (pendingPhoto) {
+                      try {
+                        const uploaded = await mediaService.uploadItemPhotoFromBlob(
+                          res.itemId,
+                          pendingPhoto.blob,
+                          pendingPhoto.mimeType
+                        );
+                        uploadedPhotoId = uploaded.id;
+                        pushToast('success', `Barang ${res.sku} & foto ditambahkan.`);
+                      } catch (mediaErr) {
+                        pushToast(
+                          'warning',
+                          `Barang ${res.sku} tersimpan, namun foto gagal diunggah: ${
+                            mediaErr instanceof Error ? mediaErr.message : 'terjadi kesalahan.'
+                          }`
+                        );
+                      }
+                    } else {
+                      pushToast('success', `Barang ${res.sku} ditambahkan ke katalog.`);
+                    }
+                    const nowIso = new Date().toISOString();
+                    const optimisticItem: InventoryItem = {
+                      id: res.itemId,
+                      sku: res.sku,
+                      name: payload.name,
+                      specification: payload.specification ?? '',
+                      notes: payload.notes ?? '',
+                      category: payload.category,
+                      subCategory: payload.subCategory,
+                      unit: payload.unit,
+                      allowDecimal: payload.allowDecimal,
+                      currentStock: 0,
+                      minStock: payload.minStock,
+                      reorderPoint: payload.reorderPoint,
+                      maxStock: payload.maxStock,
+                      defaultLocationCode: payload.defaultLocationCode,
+                      unitCost: isAdmin ? payload.unitCost : 0,
+                      photoId: uploadedPhotoId,
+                      trackBatch: payload.trackBatch,
+                      shelfLifeDays: payload.shelfLifeDays,
+                      criticality: payload.criticality,
+                      machineRef: payload.machineRef,
+                      leadTimeDays: payload.leadTimeDays,
+                      supplierName: payload.supplierName,
+                      isActive: true,
+                      lastInAt: null,
+                      createdAt: nowIso,
+                      updatedAt: nowIso,
+                    };
+                    setDb((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            items: [
+                              optimisticItem,
+                              ...prev.items.filter((it) => it.id !== optimisticItem.id),
+                            ],
+                          }
+                        : prev
+                    );
+                    void refreshAfterWrite();
+                    return { error: null, item: optimisticItem };
+                  } catch (err) {
+                    return { error: handleWriteError(err) };
+                  } finally {
+                    inFlightOpsRef.current.delete(opKey);
+                  }
+                }
+              : undefined
+          }
+          onNotify={(type, msg) => pushToast(type, msg)}
         />
       )}
 
@@ -2733,6 +2923,14 @@ function StokCekApp() {
             open={scannerOpen}
             onClose={() => setScannerOpen(false)}
             onDetected={handleBarcodeDetected}
+            onOpenAiFinder={
+              !qaDemoActive
+                ? () => {
+                    setAiFinderInitialQuery('');
+                    setAiFinderOpen(true);
+                  }
+                : undefined
+            }
           />
         </Suspense>
       )}

@@ -14,6 +14,9 @@ const ALLOWED_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_BASE64_LENGTH = 2_800_000; // ~2 MB decoded binary max (client compresses to <=420 KB)
 const MAX_ITEMS = 80;
+const MAX_CATALOG_ITEMS = 1500;
+const MAX_FIND_MATCHES = 8;
+const MAX_QUERY_TEXT_LEN = 500;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const INVOICE_RESPONSE_SCHEMA = {
@@ -78,7 +81,7 @@ const INVOICE_RESPONSE_SCHEMA = {
   required: ['supplierName', 'referenceDoc', 'documentDate', 'items', 'warnings'],
 };
 
-const SYSTEM_INSTRUCTION = [
+const INVOICE_SYSTEM_INSTRUCTION = [
   'Anda adalah asisten ekstraksi dokumen gudang industri (Bahasa Indonesia & Inggris).',
   'Tugas Anda: baca foto surat jalan (delivery note), DO, atau invoice supplier dan ekstrak informasi secara akurat ke JSON sesuai skema.',
   'Aturan ketat:',
@@ -88,6 +91,80 @@ const SYSTEM_INSTRUCTION = [
   '4. Konversi tanggal dokumen dan expiry date ke format YYYY-MM-DD bila jelas; jika ragu tahun/bulan/harinya, kosongkan dan tambahkan peringatan.',
   '5. Gunakan Bahasa Indonesia singkat dan jelas pada warnings dan note.',
 ].join('\n');
+
+const FIND_ITEM_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    understoodQuery: {
+      type: 'string',
+      description:
+        'Ringkasan singkat Bahasa Indonesia mengenai tulisan, kode, atau ciri fisik barang yang terbaca dari foto/input pengguna.',
+    },
+    extractedKeywords: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Maksimal 8 kata kunci penting (nama, ukuran, material, tipe, kode part) untuk pencarian.',
+    },
+    matches: {
+      type: 'array',
+      description:
+        'Daftar maksimal 8 kandidat barang paling mungkin dari KATALOG GUDANG, diurutkan dari paling cocok. Wajib kosong jika tidak ada yang relevan.',
+      items: {
+        type: 'object',
+        properties: {
+          sku: {
+            type: 'string',
+            description: 'Kode SKU persis seperti yang tertulis pada KATALOG GUDANG.',
+          },
+          score: {
+            type: 'integer',
+            description: 'Tingkat kemiripan 0 sampai 100.',
+          },
+          confidence: {
+            type: 'string',
+            enum: ['high', 'medium', 'low'],
+            description: 'high jika sangat yakin (>=75), medium jika cukup mirip (45-74), low jika kemungkinan (<45).',
+          },
+          reason: {
+            type: 'string',
+            description: 'Alasan singkat Bahasa Indonesia (maks 1 kalimat) mengapa barang ini cocok atau mirip.',
+          },
+        },
+        required: ['sku', 'score', 'confidence', 'reason'],
+      },
+    },
+    warnings: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Peringatan singkat Bahasa Indonesia bila foto buram, sudut kurang jelas, atau tidak ada kecocokan kuat.',
+    },
+  },
+  required: ['understoodQuery', 'extractedKeywords', 'matches', 'warnings'],
+};
+
+const FIND_ITEM_SYSTEM_INSTRUCTION = [
+  'Anda adalah asisten pencari barang gudang industri (Bahasa Indonesia & Inggris).',
+  'Pengguna memberikan tulisan non-barcode, deskripsi bebas, foto barang fisik, dan/atau foto label/kemasan.',
+  'Tugas Anda: kenali barang atau teks tersebut, lalu cocokkan dengan daftar KATALOG GUDANG yang diberikan.',
+  'Aturan ketat:',
+  '1. Hanya pilih nilai `sku` yang BENAR-BENAR ADA secara persis di daftar KATALOG GUDANG. Jangan mengarang SKU.',
+  '2. Pahami sinonim Indonesia-Inggris dan singkatan industri (contoh: bearing/laher, seal/sil, belt/vanbelt/sabuk, pelat/plate, tbk/thk/tebal, glue pot/wadah lem, nozzle/nosel, screw/baut/sekrup, blade/pisau).',
+  '3. Berikan maksimal 8 opsi terbaik diurutkan dari skor tertinggi ke terendah.',
+  '4. Jika hanya ada kemiripan parsial (fungsi/jenis/ukuran mendekati), tetap tampilkan sebagai opsi dengan confidence `medium` atau `low` dan jelaskan perbedaannya singkat.',
+  '5. Jika benar-benar tidak ada barang yang relevan di katalog, kembalikan `matches: []` dan jelaskan di `warnings`.',
+  '6. Semua penjelasan `understoodQuery`, `reason`, dan `warnings` harus ringkas dalam Bahasa Indonesia.',
+].join('\n');
+
+interface CatalogRow {
+  sku: string;
+  name: string;
+  specification: string | null;
+  category: string;
+  sub_category: string | null;
+  unit: string;
+  default_location_code: string | null;
+  machine_ref: string | null;
+}
 
 function resolveCorsOrigin(origin: string | null): string | null {
   if (!origin) return null;
@@ -202,6 +279,163 @@ function sanitizeExtracted(raw: Record<string, unknown>) {
   };
 }
 
+function formatCatalogLine(row: CatalogRow): string {
+  const parts = [row.sku, row.name];
+  const spec = cleanText(row.specification, 90);
+  if (spec) parts.push(spec);
+  const sub = cleanText(row.sub_category, 40);
+  parts.push(sub ? `${row.category}/${sub}` : row.category);
+  const machine = cleanText(row.machine_ref, 40);
+  if (machine) parts.push(`mesin:${machine}`);
+  if (row.unit) parts.push(row.unit);
+  return parts.join(' | ');
+}
+
+function sanitizeFindResult(raw: Record<string, unknown>, validSkus: Set<string>) {
+  const understoodQuery = cleanText(raw.understoodQuery, 260);
+  const rawKeywords = Array.isArray(raw.extractedKeywords) ? raw.extractedKeywords.slice(0, 8) : [];
+  const extractedKeywords = rawKeywords
+    .map((k) => cleanText(k, 40))
+    .filter(Boolean);
+
+  const seenSku = new Set<string>();
+  const rawMatches = Array.isArray(raw.matches) ? raw.matches : [];
+  const matches = rawMatches
+    .map((entry) => {
+      const row = (entry ?? {}) as Record<string, unknown>;
+      const sku = cleanText(row.sku, 40).toUpperCase();
+      if (!sku || !validSkus.has(sku) || seenSku.has(sku)) return null;
+      seenSku.add(sku);
+      const numScore = Number(row.score);
+      const score = Number.isFinite(numScore)
+        ? Math.max(0, Math.min(100, Math.round(numScore)))
+        : 50;
+      const confRaw = cleanText(row.confidence, 12).toLowerCase();
+      const confidence: 'high' | 'medium' | 'low' =
+        confRaw === 'high' || confRaw === 'medium' || confRaw === 'low'
+          ? confRaw
+          : score >= 75
+          ? 'high'
+          : score >= 45
+          ? 'medium'
+          : 'low';
+      return {
+        sku,
+        score,
+        confidence,
+        reason: cleanText(row.reason, 220) || 'Memiliki kemiripan dengan input pencarian.',
+      };
+    })
+    .filter((m): m is NonNullable<typeof m> => m !== null)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, MAX_FIND_MATCHES);
+
+  const rawWarnings = Array.isArray(raw.warnings) ? raw.warnings.slice(0, 6) : [];
+  const warnings = rawWarnings
+    .map((w) => cleanText(w, 240))
+    .filter(Boolean);
+
+  return {
+    understoodQuery,
+    extractedKeywords,
+    matches,
+    warnings,
+  };
+}
+
+function handleGeminiError(err: unknown, origin: string | null, fallbackMsg: string): Response {
+  const obj = (err ?? {}) as { status?: number; message?: string };
+  const status = Number(obj.status ?? 0);
+  const msg = String(obj.message ?? '').toLowerCase();
+
+  if (status === 429 || msg.includes('resource_exhausted') || msg.includes('quota')) {
+    return jsonResponse(
+      { error: 'Kuota layanan AI sedang penuh atau habis. Silakan coba beberapa saat lagi.' },
+      429,
+      origin
+    );
+  }
+  if (
+    status === 401 ||
+    status === 403 ||
+    msg.includes('api_key_invalid') ||
+    msg.includes('permission_denied')
+  ) {
+    return jsonResponse(
+      { error: 'Konfigurasi kunci layanan AI ditolak. Periksa secret GEMINI_API_KEY di Supabase.' },
+      502,
+      origin
+    );
+  }
+  return jsonResponse({ error: fallbackMsg }, 502, origin);
+}
+
+function validateImageInput(
+  rawMime: unknown,
+  rawBase64Input: unknown,
+  origin: string | null
+): { mimeType: string; imageBase64: string } | { errorResponse: Response } {
+  const mimeType = String(rawMime ?? '').trim().toLowerCase();
+  if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+    return {
+      errorResponse: jsonResponse(
+        { error: 'Format gambar harus JPG, PNG, atau WebP.' },
+        400,
+        origin
+      ),
+    };
+  }
+
+  const rawBase64 = typeof rawBase64Input === 'string' ? rawBase64Input.trim() : '';
+  const imageBase64 = rawBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+  if (!imageBase64) {
+    return {
+      errorResponse: jsonResponse({ error: 'Data gambar tidak ditemukan.' }, 400, origin),
+    };
+  }
+  if (imageBase64.length > MAX_BASE64_LENGTH) {
+    return {
+      errorResponse: jsonResponse(
+        { error: 'Ukuran gambar terlalu besar. Gunakan foto yang lebih kecil (maksimal 2 MB).' },
+        413,
+        origin
+      ),
+    };
+  }
+  if (!/^[A-Za-z0-9+/=]+$/.test(imageBase64)) {
+    return {
+      errorResponse: jsonResponse({ error: 'Encoding gambar base64 tidak valid.' }, 400, origin),
+    };
+  }
+  return { mimeType, imageBase64 };
+}
+
+async function fetchActiveCatalog(
+  adminClient: ReturnType<typeof createClient>
+): Promise<{ rows: CatalogRow[]; truncated: boolean }> {
+  const pageSize = 500;
+  const rows: CatalogRow[] = [];
+  for (let from = 0; from < MAX_CATALOG_ITEMS; from += pageSize) {
+    const to = Math.min(from + pageSize - 1, MAX_CATALOG_ITEMS - 1);
+    const { data, error } = await adminClient
+      .from('items')
+      .select('sku, name, specification, category, sub_category, unit, default_location_code, machine_ref')
+      .eq('is_active', true)
+      .order('sku', { ascending: true })
+      .range(from, to);
+
+    if (error) {
+      throw new Error('Gagal membaca katalog inventaris.');
+    }
+    const batch = (data ?? []) as CatalogRow[];
+    rows.push(...batch);
+    if (batch.length < pageSize) {
+      return { rows, truncated: false };
+    }
+  }
+  return { rows, truncated: true };
+}
+
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get('Origin');
 
@@ -225,7 +459,7 @@ Deno.serve(async (req: Request) => {
     return jsonResponse(
       {
         error:
-          'Layanan pembaca dokumen AI belum aktif. Tambahkan secret GEMINI_API_KEY pada pengaturan Edge Function Supabase terlebih dahulu.',
+          'Layanan AI belum aktif. Tambahkan secret GEMINI_API_KEY pada pengaturan Edge Function Supabase terlebih dahulu.',
       },
       503,
       origin
@@ -254,7 +488,7 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  // 2. Verify caller profile is active & role is admin or editor
+  // 2. Verify caller profile is active
   const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
@@ -264,14 +498,9 @@ Deno.serve(async (req: Request) => {
     .eq('id', callerAuth.user.id)
     .single();
 
-  if (
-    profileErr ||
-    !callerProfile ||
-    !callerProfile.is_active ||
-    (callerProfile.role !== 'admin' && callerProfile.role !== 'editor')
-  ) {
+  if (profileErr || !callerProfile || !callerProfile.is_active) {
     return jsonResponse(
-      { error: 'Akses ditolak. Fitur scan dokumen AI hanya untuk Admin dan Editor aktif.' },
+      { error: 'Akses ditolak. Akun Anda tidak aktif.' },
       403,
       origin
     );
@@ -284,30 +513,161 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Payload JSON tidak valid.' }, 400, origin);
   }
 
-  const mimeType = String(body.mimeType ?? '').trim().toLowerCase();
-  if (!ALLOWED_MIME_TYPES.has(mimeType)) {
+  const mode = String(body.mode ?? 'parse_invoice').trim().toLowerCase();
+
+  // Mode: Find Item (read-only search — available to admin, editor, AND viewer)
+  if (mode === 'find_item') {
+    const queryText = cleanText(body.queryText, MAX_QUERY_TEXT_LEN);
+    const hasImage = typeof body.imageBase64 === 'string' && body.imageBase64.trim().length > 0;
+
+    if (!queryText && !hasImage) {
+      return jsonResponse(
+        { error: 'Masukkan tulisan atau unggah foto barang/label yang ingin dicari.' },
+        400,
+        origin
+      );
+    }
+
+    let imgPayload: { mimeType: string; imageBase64: string } | null = null;
+    if (hasImage) {
+      const validated = validateImageInput(body.mimeType, body.imageBase64, origin);
+      if ('errorResponse' in validated) return validated.errorResponse;
+      imgPayload = validated;
+    }
+
+    let catalogRows: CatalogRow[] = [];
+    let catalogTruncated = false;
+    try {
+      const fetched = await fetchActiveCatalog(adminClient);
+      catalogRows = fetched.rows;
+      catalogTruncated = fetched.truncated;
+    } catch {
+      return jsonResponse(
+        { error: 'Gagal memuat daftar katalog inventaris untuk pencocokan.' },
+        500,
+        origin
+      );
+    }
+
+    if (catalogRows.length === 0) {
+      return jsonResponse(
+        {
+          mode: 'find_item',
+          data: {
+            understoodQuery: queryText || 'Foto barang',
+            extractedKeywords: [],
+            matches: [],
+            warnings: ['Katalog inventaris aktif masih kosong.'],
+          },
+          model: 'gemini-helium',
+        },
+        200,
+        origin
+      );
+    }
+
+    const validSkus = new Set(catalogRows.map((r) => r.sku.toUpperCase()));
+    const catalogText = catalogRows.map(formatCatalogLine).join('\n');
+
+    const promptParts: string[] = [];
+    if (queryText) {
+      promptParts.push(`TULISAN / DESKRIPSI DARI PENGGUNA:\n${queryText}`);
+    } else {
+      promptParts.push('Pengguna hanya mengirim foto tanpa teks tambahan. Kenali isi foto (tulisan label, kode part, atau benda fisik).');
+    }
+    promptParts.push(`\nKATALOG GUDANG (${catalogRows.length} barang aktif, format: SKU | Nama | Spesifikasi | Kategori | Mesin | Satuan):\n${catalogText}`);
+    promptParts.push('\nCari maksimal 8 barang yang paling cocok/mirip dari KATALOG GUDANG di atas dan kembalikan JSON sesuai skema.');
+
+    const inputBlocks: Array<Record<string, unknown>> = [];
+    if (imgPayload) {
+      inputBlocks.push({
+        type: 'image',
+        mime_type: imgPayload.mimeType,
+        data: imgPayload.imageBase64,
+      });
+    }
+    inputBlocks.push({
+      type: 'text',
+      text: promptParts.join('\n'),
+    });
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: GEMINI_API_KEY,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: FIND_ITEM_SYSTEM_INSTRUCTION,
+        input: inputBlocks,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: FIND_ITEM_RESPONSE_SCHEMA,
+        },
+        store: false,
+      });
+
+      const text = interaction.output_text?.trim();
+      if (!text) {
+        return jsonResponse(
+          { error: 'AI tidak dapat mengenali input tersebut. Coba foto yang lebih jelas atau tambahkan keterangan.' },
+          422,
+          origin
+        );
+      }
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        return jsonResponse(
+          { error: 'Format respons pencarian AI belum sesuai. Silakan coba lagi.' },
+          502,
+          origin
+        );
+      }
+
+      const sanitized = sanitizeFindResult(parsed, validSkus);
+      if (catalogTruncated) {
+        sanitized.warnings.push(
+          `Pencarian AI memindai ${MAX_CATALOG_ITEMS} barang aktif pertama berdasarkan urutan SKU.`
+        );
+      }
+
+      return jsonResponse(
+        {
+          mode: 'find_item',
+          data: sanitized,
+          model: 'gemini-helium',
+        },
+        200,
+        origin
+      );
+    } catch (err) {
+      return handleGeminiError(
+        err,
+        origin,
+        'Gagal mencari barang menggunakan layanan AI. Silakan coba lagi.'
+      );
+    }
+  }
+
+  // Default Mode: Parse Invoice / Surat Jalan (admin & editor only)
+  if (callerProfile.role !== 'admin' && callerProfile.role !== 'editor') {
     return jsonResponse(
-      { error: 'Format gambar harus JPG, PNG, atau WebP.' },
-      400,
+      { error: 'Akses ditolak. Fitur scan dokumen AI hanya untuk Admin dan Editor aktif.' },
+      403,
       origin
     );
   }
 
-  const rawBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
-  const imageBase64 = rawBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
-  if (!imageBase64) {
-    return jsonResponse({ error: 'Data gambar tidak ditemukan.' }, 400, origin);
-  }
-  if (imageBase64.length > MAX_BASE64_LENGTH) {
-    return jsonResponse(
-      { error: 'Ukuran gambar terlalu besar. Gunakan foto yang lebih kecil (maksimal 2 MB).' },
-      413,
-      origin
-    );
-  }
-  if (!/^[A-Za-z0-9+/=]+$/.test(imageBase64)) {
-    return jsonResponse({ error: 'Encoding gambar base64 tidak valid.' }, 400, origin);
-  }
+  const validatedImg = validateImageInput(body.mimeType, body.imageBase64, origin);
+  if ('errorResponse' in validatedImg) return validatedImg.errorResponse;
 
   try {
     const ai = new GoogleGenAI({
@@ -317,12 +677,12 @@ Deno.serve(async (req: Request) => {
 
     const interaction = await ai.interactions.create({
       model: 'gemini-helium',
-      system_instruction: SYSTEM_INSTRUCTION,
+      system_instruction: INVOICE_SYSTEM_INSTRUCTION,
       input: [
         {
           type: 'image',
-          mime_type: mimeType,
-          data: imageBase64,
+          mime_type: validatedImg.mimeType,
+          data: validatedImg.imageBase64,
         },
         {
           type: 'text',
@@ -363,6 +723,7 @@ Deno.serve(async (req: Request) => {
     const sanitized = sanitizeExtracted(parsed);
     return jsonResponse(
       {
+        mode: 'parse_invoice',
         data: sanitized,
         model: 'gemini-helium',
       },
@@ -370,28 +731,10 @@ Deno.serve(async (req: Request) => {
       origin
     );
   } catch (err) {
-    const obj = (err ?? {}) as { status?: number; message?: string };
-    const status = Number(obj.status ?? 0);
-    const msg = String(obj.message ?? '').toLowerCase();
-
-    if (status === 429 || msg.includes('resource_exhausted') || msg.includes('quota')) {
-      return jsonResponse(
-        { error: 'Kuota pembacaan AI sedang penuh atau habis. Silakan coba beberapa saat lagi.' },
-        429,
-        origin
-      );
-    }
-    if (status === 401 || status === 403 || msg.includes('api_key_invalid') || msg.includes('permission_denied')) {
-      return jsonResponse(
-        { error: 'Konfigurasi kunci layanan AI ditolak. Periksa secret GEMINI_API_KEY di Supabase.' },
-        502,
-        origin
-      );
-    }
-    return jsonResponse(
-      { error: 'Gagal membaca dokumen menggunakan layanan AI. Silakan coba lagi.' },
-      502,
-      origin
+    return handleGeminiError(
+      err,
+      origin,
+      'Gagal membaca dokumen menggunakan layanan AI. Silakan coba lagi.'
     );
   }
 });

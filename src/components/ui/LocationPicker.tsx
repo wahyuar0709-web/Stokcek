@@ -185,25 +185,25 @@ export const LocationPicker: React.FC<LocationPickerProps> = ({
         aria-invalid={ariaInvalid}
         aria-describedby={ariaDescribedBy}
         onClick={() => setOpen(true)}
-        className={`mt-1 w-full min-h-[48px] sm:min-h-[40px] flex items-center justify-between gap-2 rounded-lg border bg-[var(--color-bg-surface)] px-3 text-left text-base sm:text-sm transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 ${
+        className={`mt-1 w-full min-w-0 overflow-hidden min-h-[48px] sm:min-h-[40px] flex items-center justify-between gap-2 rounded-lg border bg-[var(--color-bg-surface)] px-2.5 sm:px-3 text-left text-sm transition-colors hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 ${
           hasError
             ? 'border-[var(--color-danger)]'
             : 'border-[var(--color-border-strong)]'
         }`}
       >
         {selectedLocation ? (
-          <span className="min-w-0 flex items-center gap-2">
-            <span className="font-mono font-semibold text-[var(--color-text-primary)] shrink-0">
+          <span className="min-w-0 flex-1 flex items-center gap-1.5 overflow-hidden">
+            <span className="font-mono font-semibold text-[var(--color-text-primary)] truncate">
               {selectedLocation.code}
             </span>
             {selectedLocation.description && (
-              <span className="hidden sm:inline text-xs text-[var(--color-text-muted)] truncate">
+              <span className="hidden sm:inline text-xs text-[var(--color-text-muted)] truncate min-w-0">
                 — {selectedLocation.description}
               </span>
             )}
           </span>
         ) : (
-          <span className="text-[var(--color-text-muted)] truncate">
+          <span className="min-w-0 flex-1 text-[var(--color-text-muted)] truncate">
             {value || placeholder}
           </span>
         )}

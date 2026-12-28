@@ -1,18 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BrowserMultiFormatReader } from '@zxing/browser';
-import { Camera, CameraOff, Keyboard, RefreshCw } from 'lucide-react';
+import { Camera, CameraOff, Keyboard, RefreshCw, Sparkles } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 
 interface CameraScannerModalProps {
   open: boolean;
   onClose: () => void;
   onDetected: (code: string) => void;
+  onOpenAiFinder?: () => void;
 }
 
 export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   open,
   onClose,
   onDetected,
+  onOpenAiFinder,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const manualInputRef = useRef<HTMLInputElement>(null);
@@ -253,6 +255,23 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
             </button>
           </div>
         </form>
+
+        {onOpenAiFinder && (
+          <div className="border-t border-[var(--color-border-default)] pt-3">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenAiFinder();
+              }}
+              data-testid="scanner-ai-finder-button"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-primary)]/35 bg-[var(--color-primary-soft)] px-3 text-xs font-semibold text-[var(--color-primary)] hover:opacity-90 transition-opacity"
+            >
+              <Sparkles className="h-4 w-4 shrink-0" strokeWidth={2} />
+              Bukan barcode? Cari pakai Foto / Tulisan AI
+            </button>
+          </div>
+        )}
       </div>
     </Modal>
   );

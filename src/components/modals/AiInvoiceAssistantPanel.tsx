@@ -9,6 +9,7 @@ import {
   ImagePlus,
   Loader2,
   Paperclip,
+  Plus,
   ScanText,
   Sparkles,
   Trash2,
@@ -17,6 +18,7 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
+import type { UpsertItemPayload } from '../../data/repository';
 import { sortLocationsNatural } from '../../domain/locations';
 import {
   AiInvoiceError,
@@ -39,6 +41,11 @@ import type { CompressedImage } from '../../utils/imageCompress';
 import { ItemPicker } from '../ui/ItemPicker';
 import { LocationPicker } from '../ui/LocationPicker';
 import { ConfirmModal, Modal } from '../ui/Modal';
+import {
+  ItemFormModal,
+  type ItemFormPrefill,
+  type PendingPhotoUpload,
+} from './ItemFormModal';
 
 interface AiInvoiceAssistantPanelProps {
   open: boolean;
@@ -47,6 +54,11 @@ interface AiInvoiceAssistantPanelProps {
   batches: StockBatch[];
   locations: WarehouseLocation[];
   isOnline: boolean;
+  isAdmin?: boolean;
+  onCreateItem?: (
+    payload: UpsertItemPayload,
+    pendingPhoto?: PendingPhotoUpload | null
+  ) => Promise<{ error: string | null; item?: InventoryItem }>;
   onPosted: (summary: {
     savedCount: number;
     duplicateCount: number;
@@ -66,6 +78,8 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
   batches,
   locations,
   isOnline,
+  isAdmin = false,
+  onCreateItem,
   onPosted,
   onNotify,
 }) => {
@@ -87,14 +101,23 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
   const [confirmPostOpen, setConfirmPostOpen] = useState(false);
   const [postProgress, setPostProgress] = useState<AiDraftPostProgress | null>(null);
   const [postResult, setPostResult] = useState<AiDraftPostResult | null>(null);
+  const [createForLineId, setCreateForLineId] = useState<string | null>(null);
+  const [createdItems, setCreatedItems] = useState<InventoryItem[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
   const scanTokenRef = useRef(0);
 
-  const activeItems = useMemo(() => items.filter((it) => it.isActive), [items]);
-  const itemMap = useMemo(() => new Map(items.map((it) => [it.id, it])), [items]);
+  const mergedItems = useMemo(() => {
+    if (createdItems.length === 0) return items;
+    const existingIds = new Set(items.map((it) => it.id));
+    const extras = createdItems.filter((it) => !existingIds.has(it.id));
+    return extras.length > 0 ? [...extras, ...items] : items;
+  }, [items, createdItems]);
+
+  const activeItems = useMemo(() => mergedItems.filter((it) => it.isActive), [mergedItems]);
+  const itemMap = useMemo(() => new Map(mergedItems.map((it) => [it.id, it])), [mergedItems]);
   const activeLocations = useMemo(
     () => sortLocationsNatural(locations.filter((l) => l.isActive)),
     [locations]
@@ -103,6 +126,22 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
     () => new Set(activeLocations.map((l) => l.code.trim().toUpperCase())),
     [activeLocations]
   );
+
+  const createLine = useMemo(
+    () => (createForLineId ? lines.find((l) => l.id === createForLineId) ?? null : null),
+    [createForLineId, lines]
+  );
+
+  const createPrefill: ItemFormPrefill | null = useMemo(() => {
+    if (!createLine) return null;
+    return {
+      sku: createLine.rawCode || undefined,
+      name: createLine.rawName || undefined,
+      unit: createLine.rawUnit || undefined,
+      defaultLocationCode: createLine.locationCode || undefined,
+      supplierName: header.supplierName || undefined,
+    };
+  }, [createLine, header.supplierName]);
 
   // Revoke object URL cleanly on replace/unmount
   useEffect(() => {
@@ -115,13 +154,13 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !zoomOpen && !confirmPostOpen && !busyRef.current) {
+      if (e.key === 'Escape' && !zoomOpen && !confirmPostOpen && !createForLineId && !busyRef.current) {
         onClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, zoomOpen, confirmPostOpen, onClose]);
+  }, [open, zoomOpen, confirmPostOpen, createForLineId, onClose]);
 
   const resetAll = () => {
     scanTokenRef.current += 1;
@@ -141,6 +180,7 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
     setPostResult(null);
     setConfirmPostOpen(false);
     setZoomOpen(false);
+    setCreateForLineId(null);
   };
 
   const handleClose = () => {
@@ -302,7 +342,7 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
       const res = await postAiInvoiceDraft({
         header,
         lines,
-        items,
+        items: mergedItems,
         locations,
         receiptImage: compressed,
         attachReceipt,
@@ -350,13 +390,13 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
       >
         <div className="w-full max-w-3xl h-[96vh] sm:h-full mt-auto sm:mt-0 flex flex-col rounded-t-3xl sm:rounded-none sm:border-l border-[var(--color-border-default)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] shadow-2xl overflow-hidden">
           {/* Header */}
-          <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border-default)] px-5 py-4 shrink-0">
+          <div className="flex items-start justify-between gap-2.5 border-b border-[var(--color-border-default)] px-3.5 sm:px-5 py-3.5 sm:py-4 shrink-0">
             <div className="flex items-start gap-2.5 min-w-0">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
                 <Sparkles className="h-4.5 w-4.5" strokeWidth={1.75} />
               </div>
               <div className="min-w-0">
-                <h2 className="text-base font-bold tracking-tight leading-snug">
+                <h2 className="text-[15px] sm:text-base font-bold tracking-tight leading-snug">
                   Asisten AI — Scan Surat Jalan &amp; Invoice
                 </h2>
                 <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
@@ -376,7 +416,7 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 sm:px-5 py-4 space-y-4">
             {!isOnline && (
               <div className="flex items-start gap-2.5 rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] px-3.5 py-2.5 text-xs text-[var(--color-warning)]">
                 <WifiOff className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.75} />
@@ -703,7 +743,7 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
                       return (
                         <div
                           key={line.id}
-                          className={`rounded-2xl border p-3.5 space-y-3 transition-colors ${
+                          className={`rounded-2xl border p-3 sm:p-3.5 space-y-3 overflow-hidden transition-colors ${
                             line.postStatus === 'saved'
                               ? 'border-[var(--color-success)]/40 bg-[var(--color-success-soft)]/35'
                               : line.postStatus === 'error'
@@ -714,7 +754,7 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
                           }`}
                         >
                           {/* Top row: checkbox + source text + match status + delete */}
-                          <div className="flex items-start gap-2.5">
+                          <div className="flex items-start gap-2.5 min-w-0">
                             <input
                               type="checkbox"
                               aria-label={`Pilih baris ${line.index + 1}`}
@@ -724,16 +764,16 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
                               className="mt-0.5 h-5 w-5 shrink-0 rounded border-[var(--color-border-strong)] accent-[var(--color-primary)]"
                             />
                             <div className="flex-1 min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                 <span className="font-mono text-[11px] font-semibold text-[var(--color-text-muted)]">
                                   #{line.index + 1}
                                 </span>
                                 {line.rawCode && (
-                                  <span className="font-mono text-xs font-semibold text-[var(--color-text-primary)]">
+                                  <span className="font-mono text-xs font-semibold text-[var(--color-text-primary)] break-all">
                                     {line.rawCode}
                                   </span>
                                 )}
-                                <span className="text-xs font-medium text-[var(--color-text-primary)] break-words">
+                                <span className="text-xs font-semibold text-[var(--color-text-primary)] break-words leading-snug">
                                   {line.rawName}
                                 </span>
                                 {line.rawUnit && (
@@ -777,24 +817,43 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
                             )}
                           </div>
 
-                          {/* Item picker */}
-                          <div className="pl-7 space-y-2.5">
-                            <ItemPicker
-                              id={`ai-item-picker-${line.id}`}
-                              label="Barang di Katalog StokCek"
-                              placeholder="Pilih barang dari katalog..."
-                              items={activeItems}
-                              batches={batches}
-                              selectedItemId={line.matchedItemId}
-                              disabled={isBusy || isLocked}
-                              onSelect={(itemId) => handleSelectItemForLine(line.id, itemId)}
-                            />
+                          {/* Item picker & add new item shortcut */}
+                          <div className="sm:pl-7 space-y-2.5 min-w-0">
+                            <div className="min-w-0 space-y-2">
+                              <ItemPicker
+                                id={`ai-item-picker-${line.id}`}
+                                label="Barang di Katalog StokCek"
+                                placeholder="Pilih barang dari katalog..."
+                                items={activeItems}
+                                batches={batches}
+                                selectedItemId={line.matchedItemId}
+                                disabled={isBusy || isLocked}
+                                onSelect={(itemId) => handleSelectItemForLine(line.id, itemId)}
+                              />
 
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                              <div>
+                              {onCreateItem && !isLocked && line.matchStatus !== 'matched' && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy || !isOnline}
+                                  onClick={() => setCreateForLineId(line.id)}
+                                  data-testid={`ai-line-add-item-${line.index + 1}`}
+                                  className={`w-full sm:w-auto min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                                    line.matchStatus === 'unmatched'
+                                      ? 'border-[var(--color-primary)]/45 bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:opacity-90'
+                                      : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'
+                                  }`}
+                                >
+                                  <Plus className="h-3.5 w-3.5 shrink-0" strokeWidth={2.25} />
+                                  Tambah Barang Baru ke Katalog
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="grid grid-cols-[minmax(84px,0.72fr)_minmax(0,1.28fr)] sm:grid-cols-4 gap-2 min-w-0">
+                              <div className="min-w-0">
                                 <label
                                   htmlFor={`ai-qty-${line.id}`}
-                                  className="block text-[11px] font-semibold text-[var(--color-text-secondary)] mb-1"
+                                  className="block text-xs font-semibold text-[var(--color-text-secondary)] truncate"
                                 >
                                   Qty {matchedItem ? `(${matchedItem.unit})` : ''}
                                 </label>
@@ -806,25 +865,27 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
                                   value={line.qtyInput}
                                   onChange={(e) => updateLine(line.id, { qtyInput: e.target.value })}
                                   placeholder="0"
-                                  className={`${inputCls} font-mono tabular-nums`}
+                                  className="mt-1 w-full min-w-0 min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-base sm:text-sm font-mono tabular-nums text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none transition-colors disabled:opacity-60"
                                 />
                               </div>
-                              <LocationPicker
-                                id={`ai-loc-${line.id}`}
-                                label="Lokasi Rak"
-                                locations={activeLocations}
-                                value={line.locationCode}
-                                onChange={(nextCode) => updateLine(line.id, { locationCode: nextCode })}
-                                disabled={isBusy || isLocked}
-                                placeholder="Pilih rak..."
-                                modalTitle="Pilih Lokasi Rak"
-                              />
+                              <div className="min-w-0">
+                                <LocationPicker
+                                  id={`ai-loc-${line.id}`}
+                                  label="Lokasi Rak"
+                                  locations={activeLocations}
+                                  value={line.locationCode}
+                                  onChange={(nextCode) => updateLine(line.id, { locationCode: nextCode })}
+                                  disabled={isBusy || isLocked}
+                                  placeholder="Pilih rak..."
+                                  modalTitle="Pilih Lokasi Rak"
+                                />
+                              </div>
                               {matchedItem?.trackBatch && (
-                                <>
-                                  <div>
+                                <div className="col-span-2 grid grid-cols-2 gap-2 sm:contents min-w-0">
+                                  <div className="min-w-0">
                                     <label
                                       htmlFor={`ai-lot-${line.id}`}
-                                      className="block text-[11px] font-semibold text-[var(--color-text-secondary)] mb-1"
+                                      className="block text-xs font-semibold text-[var(--color-text-secondary)] truncate"
                                     >
                                       Lot / Batch *
                                     </label>
@@ -837,13 +898,13 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
                                         updateLine(line.id, { lotNumber: e.target.value.toUpperCase() })
                                       }
                                       placeholder="LOT-..."
-                                      className={`${inputCls} font-mono`}
+                                      className="mt-1 w-full min-w-0 min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-base sm:text-sm font-mono text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none transition-colors disabled:opacity-60"
                                     />
                                   </div>
-                                  <div>
+                                  <div className="min-w-0">
                                     <label
                                       htmlFor={`ai-exp-${line.id}`}
-                                      className="block text-[11px] font-semibold text-[var(--color-text-secondary)] mb-1"
+                                      className="block text-xs font-semibold text-[var(--color-text-secondary)] truncate"
                                     >
                                       Exp. Date
                                     </label>
@@ -853,10 +914,10 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
                                       disabled={isBusy || isLocked}
                                       value={line.expiryDate}
                                       onChange={(e) => updateLine(line.id, { expiryDate: e.target.value })}
-                                      className={`${inputCls} font-mono`}
+                                      className="mt-1 w-full min-w-0 min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-base sm:text-sm font-mono text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none transition-colors disabled:opacity-60"
                                     />
                                   </div>
-                                </>
+                                </div>
                               )}
                             </div>
 
@@ -889,7 +950,7 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
           </div>
 
           {/* Footer */}
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-5 py-3.5 shrink-0">
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3.5 sm:px-5 py-3.5 shrink-0">
             <button
               type="button"
               onClick={handleClose}
@@ -956,6 +1017,53 @@ export const AiInvoiceAssistantPanel: React.FC<AiInvoiceAssistantPanelProps> = (
           </div>
         )}
       </Modal>
+
+      {/* Create New Item modal triggered from an unmatched/review draft line */}
+      {onCreateItem && (
+        <ItemFormModal
+          open={Boolean(createForLineId)}
+          onClose={() => setCreateForLineId(null)}
+          prefill={createPrefill}
+          existingItems={mergedItems}
+          locations={locations}
+          isAdmin={isAdmin}
+          onSave={async (payload, pendingPhoto) => {
+            const targetLineId = createForLineId;
+            const res = await onCreateItem(payload, pendingPhoto);
+            if (res.error) return res.error;
+            if (res.item) {
+              const savedItem = res.item;
+              setCreatedItems((prev) => [
+                savedItem,
+                ...prev.filter((it) => it.id !== savedItem.id),
+              ]);
+              if (targetLineId) {
+                setLines((prev) =>
+                  prev.map((l) =>
+                    l.id === targetLineId
+                      ? {
+                          ...l,
+                          matchedItemId: savedItem.id,
+                          matchStatus: 'matched',
+                          matchReason: 'Baru ditambahkan ke katalog',
+                          locationCode: activeLocationCodes.has(
+                            savedItem.defaultLocationCode.toUpperCase()
+                          )
+                            ? savedItem.defaultLocationCode
+                            : l.locationCode,
+                          include: true,
+                          postStatus: 'idle',
+                          postMessage: '',
+                        }
+                      : l
+                  )
+                );
+              }
+            }
+            return null;
+          }}
+        />
+      )}
     </>
   );
 };

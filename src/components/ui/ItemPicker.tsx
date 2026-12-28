@@ -96,7 +96,7 @@ export const ItemPicker: React.FC<ItemPickerProps> = ({
           {label}
         </label>
       )}
-      <div className="mt-1 flex gap-2">
+      <div className="mt-1 flex gap-2 min-w-0">
         <button
           id={id}
           type="button"
@@ -105,7 +105,7 @@ export const ItemPicker: React.FC<ItemPickerProps> = ({
             setQuery('');
             setSheetOpen(true);
           }}
-          className={`flex-1 min-h-[48px] flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
+          className={`flex-1 min-w-0 overflow-hidden min-h-[48px] flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
             selectedItem
               ? 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)]'
               : 'border-[var(--color-primary)]/60 bg-[var(--color-primary-soft)]/35 text-[var(--color-text-secondary)]'

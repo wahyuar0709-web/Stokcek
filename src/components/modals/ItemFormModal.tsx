@@ -27,10 +27,20 @@ export interface PendingPhotoUpload {
   sizeBytes: number;
 }
 
+export interface ItemFormPrefill {
+  sku?: string;
+  name?: string;
+  specification?: string;
+  unit?: string;
+  defaultLocationCode?: string;
+  supplierName?: string;
+}
+
 interface ItemFormModalProps {
   open: boolean;
   onClose: () => void;
   editingItem?: InventoryItem | null;
+  prefill?: ItemFormPrefill | null;
   existingItems?: InventoryItem[];
   locations: WarehouseLocation[];
   isAdmin: boolean;
@@ -44,6 +54,7 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
   open,
   onClose,
   editingItem,
+  prefill,
   existingItems = [],
   locations,
   isAdmin,
@@ -157,16 +168,34 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
         supplierName: editingItem.supplierName,
       });
     } else {
-      const nextLoc = locations[0]?.code ?? '';
-      setSku('');
-      setSkuPrefix('MRO-01');
-      setName('');
-      setSpecification('');
+      const activeLocCodes = new Set(locations.map((l) => l.code.trim().toUpperCase()));
+      const prefillLoc = prefill?.defaultLocationCode?.trim().toUpperCase();
+      const nextLoc =
+        prefillLoc && activeLocCodes.has(prefillLoc)
+          ? locations.find((l) => l.code.trim().toUpperCase() === prefillLoc)?.code ??
+            locations[0]?.code ??
+            ''
+          : locations[0]?.code ?? '';
+      const rawPrefillSku = prefill?.sku ? normalizeSku(prefill.sku) : '';
+      const nextSku = rawPrefillSku && !validateSkuFormat(rawPrefillSku) ? rawPrefillSku : '';
+      const nextName = prefill?.name?.trim() ?? '';
+      const nextSpec = prefill?.specification?.trim() ?? '';
+      const rawPrefillUnit = prefill?.unit?.trim().toUpperCase() ?? '';
+      const matchedUnit = UNIT_OPTIONS.find((u) => u.toUpperCase() === rawPrefillUnit);
+      const nextUnit = matchedUnit ?? 'PCS';
+      const nextAllowDecimal = isBulkUnit(nextUnit);
+      const nextSupplier = prefill?.supplierName?.trim() ?? '';
+      const matchedPrefix = nextSku.match(/^([A-Z]+-\d{2})/)?.[1];
+
+      setSku(nextSku);
+      setSkuPrefix(matchedPrefix ?? 'MRO-01');
+      setName(nextName);
+      setSpecification(nextSpec);
       setNotes('');
       setCategory('spare_part');
       setSubCategory('');
-      setUnit('PCS');
-      setAllowDecimal(false);
+      setUnit(nextUnit);
+      setAllowDecimal(nextAllowDecimal);
       setMinStock('5');
       setReorderPoint('10');
       setMaxStock('30');
@@ -177,16 +206,16 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
       setCriticality('standard');
       setMachineRef('');
       setLeadTimeDays('7');
-      setSupplierName('');
+      setSupplierName(nextSupplier);
       initialSnapshotRef.current = JSON.stringify({
-        sku: '',
-        name: '',
-        specification: '',
+        sku: nextSku,
+        name: nextName,
+        specification: nextSpec,
         notes: '',
         category: 'spare_part',
         subCategory: '',
-        unit: 'PCS',
-        allowDecimal: false,
+        unit: nextUnit,
+        allowDecimal: nextAllowDecimal,
         minStock: '5',
         reorderPoint: '10',
         maxStock: '30',
@@ -197,10 +226,10 @@ export const ItemFormModal: React.FC<ItemFormModalProps> = ({
         criticality: 'standard',
         machineRef: '',
         leadTimeDays: '7',
-        supplierName: '',
+        supplierName: nextSupplier,
       });
     }
-  }, [open, editingItem, locations]);
+  }, [open, editingItem, prefill, locations]);
 
   const currentSnapshot = JSON.stringify({
     sku,

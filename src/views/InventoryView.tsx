@@ -14,6 +14,7 @@ import {
   FileSpreadsheet,
   Loader2,
   Plus,
+  ScanSearch,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -84,6 +85,7 @@ interface InventoryViewProps {
   onExportExcel?: (itemsToExport: InventoryItem[]) => Promise<void>;
   onImportExcel?: () => void;
   onOpenAiInvoice?: () => void;
+  onOpenAiFinder?: (initialQuery?: string) => void;
   onOpenBulkTransfer?: () => void;
 }
 
@@ -104,6 +106,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onExportExcel,
   onImportExcel,
   onOpenAiInvoice,
+  onOpenAiFinder,
   onOpenBulkTransfer,
 }) => {
   const [categoryFilter, setCategoryFilter] = useState<'all' | ItemCategory>('all');
@@ -412,12 +415,32 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   canEdit ? 'left-0 sm:left-auto sm:right-0' : 'right-0'
                 } top-full mt-2 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] p-1.5 shadow-xl anim-popover-in`}
               >
-                {canEdit && (onOpenBulkTransfer || onOpenAiInvoice) && (
+                {(onOpenAiFinder || (canEdit && (onOpenBulkTransfer || onOpenAiInvoice))) && (
                   <div className="pb-1.5 mb-1.5 border-b border-[var(--color-border-default)]">
                     <p className="px-2.5 pt-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
                       Operasional
                     </p>
-                    {onOpenBulkTransfer && (
+                    {onOpenAiFinder && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setActionsOpen(false);
+                          onOpenAiFinder(searchQuery.trim() || undefined);
+                        }}
+                        data-testid="inventory-ai-finder-button"
+                        className="w-full min-h-[44px] flex items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
+                      >
+                        <ScanSearch className="h-4 w-4 shrink-0 text-[var(--color-primary)]" strokeWidth={1.75} />
+                        <span className="min-w-0">
+                          <span className="block font-semibold leading-tight">Cari Barang AI</span>
+                          <span className="block text-[11px] text-[var(--color-text-muted)]">
+                            Cari dari foto atau tulisan
+                          </span>
+                        </span>
+                      </button>
+                    )}
+                    {canEdit && onOpenBulkTransfer && (
                       <button
                         type="button"
                         role="menuitem"
@@ -437,7 +460,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         </span>
                       </button>
                     )}
-                    {onOpenAiInvoice && (
+                    {canEdit && onOpenAiInvoice && (
                       <button
                         type="button"
                         role="menuitem"
@@ -767,13 +790,27 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           }
           action={
             hasActiveFilters ? (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
-              >
-                Reset filter
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {onOpenAiFinder && searchQuery.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAiFinder(searchQuery.trim())}
+                    data-testid="inventory-empty-ai-finder-button"
+                    className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+                  >
+                    <Sparkles className="h-4 w-4" strokeWidth={2} />
+                    Cari &ldquo;{searchQuery.trim().slice(0, 28)}
+                    {searchQuery.trim().length > 28 ? '…' : ''}&rdquo; dengan AI
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+                >
+                  Reset filter
+                </button>
+              </div>
             ) : (
               canEdit && (
                 <button
