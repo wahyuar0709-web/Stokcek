@@ -31,6 +31,7 @@ import { canWrite, generateIdempotencyKey, isActivePRStatus } from './domain/val
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
 import { buildAppUrl, parseAppUrl } from './utils/urlRoute';
+import { buildPrintPdfTitle } from './utils/printTitle';
 import { playToastFeedback } from './utils/soundFeedback';
 import { authService, AuthServiceError } from './services/authService';
 import { backupService } from './services/backupService';
@@ -1227,18 +1228,40 @@ function StokCekApp() {
     }
   }, [currentUser, db, handleLogout, isOnline, loadWarehouseData, pushToast, qaDemoActive, syncOutbox]);
 
-  // Trigger window.print cleanly once PrintRoot commits
+  const printDbRef = useRef<WarehouseDatabase | null>(db);
+  const originalTitleRef = useRef<string | null>(null);
+  useEffect(() => {
+    printDbRef.current = db;
+  }, [db]);
+
+  // Trigger window.print cleanly once PrintRoot commits, setting document.title so Save as PDF matches the printed code
   useEffect(() => {
     if (!printDoc) return;
+    if (originalTitleRef.current === null) {
+      originalTitleRef.current = document.title;
+    }
+    const nextTitle = buildPrintPdfTitle(printDoc, printDbRef.current);
+    document.title = nextTitle;
+
+    const restoreTitle = () => {
+      if (originalTitleRef.current !== null) {
+        document.title = originalTitleRef.current;
+        originalTitleRef.current = null;
+      }
+    };
+    window.addEventListener('afterprint', restoreTitle, { once: true });
+
     let timer: number | undefined;
     const frame = window.requestAnimationFrame(() => {
       timer = window.setTimeout(() => {
+        document.title = nextTitle;
         window.print();
       }, 120);
     });
     return () => {
       window.cancelAnimationFrame(frame);
       if (timer !== undefined) window.clearTimeout(timer);
+      window.removeEventListener('afterprint', restoreTitle);
     };
   }, [printDoc]);
 
