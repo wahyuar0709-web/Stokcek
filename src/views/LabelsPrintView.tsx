@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { CheckSquare, Download, FileText, Info, Printer, Square } from 'lucide-react';
 import {
   calculateLabelSheets,
+  formatRackLabelSubtitle,
+  formatRackZoneBadge,
   isValidLabelFormat,
   LABEL_FORMAT_LIST,
   LABEL_FORMAT_META,
@@ -556,32 +558,47 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
           </p>
         ) : (
           <div className={`grid gap-3 ${formatMeta.previewGridCls}`}>
-            {previewLocs.map((loc) => (
-              <div
-                key={loc.code}
-                className="rounded-lg border border-slate-900 bg-white text-black p-3 flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wide border-b border-black pb-1">
-                    <span className="truncate">{companyName}</span>
-                    <span className="font-mono shrink-0 ml-1">ZONA {loc.zone}</span>
+            {previewLocs.map((loc) => {
+              const isLong = loc.code.length > 5;
+              const codeSizeCls = formatMeta.compact
+                ? isLong
+                  ? 'text-xl'
+                  : 'text-3xl'
+                : isLong
+                  ? 'text-2xl sm:text-3xl'
+                  : 'text-[42px] sm:text-[46px]';
+              return (
+                <div
+                  key={loc.code}
+                  className="rounded-lg border-2 border-slate-900 bg-white text-black p-3 flex flex-col justify-between text-center"
+                >
+                  <div>
+                    <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wide border-b border-black pb-1 text-left">
+                      <span className="truncate">{companyName}</span>
+                      <span className="font-mono shrink-0 ml-1">
+                        {formatRackZoneBadge(loc.zone)}
+                      </span>
+                    </div>
+                    <p
+                      className={`mt-2.5 font-mono font-black tracking-tight leading-none text-black ${codeSizeCls}`}
+                    >
+                      {loc.code}
+                    </p>
+                    <p className="mt-1.5 text-[11px] font-semibold text-neutral-900 line-clamp-1">
+                      {formatRackLabelSubtitle(loc)}
+                    </p>
                   </div>
-                  <p className="mt-1.5 font-mono text-lg font-bold tracking-tight text-black">
-                    {loc.code}
-                  </p>
-                  <p className="mt-0.5 text-[10px] text-neutral-700 line-clamp-2">
-                    {loc.description || `Rak ${loc.rack || '—'} · Bin ${loc.bin || '—'}`}
-                  </p>
+                  <div className="mt-2.5">
+                    <BarcodeSvg
+                      value={loc.code}
+                      height={formatMeta.previewBarcodeHeight + 6}
+                      showText={false}
+                      className="w-full"
+                    />
+                  </div>
                 </div>
-                <div className="mt-2.5">
-                  <BarcodeSvg
-                    value={loc.code}
-                    height={formatMeta.previewBarcodeHeight}
-                    className="w-full"
-                  />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
         {currentCount > 6 && (

@@ -5,7 +5,13 @@ import type {
 } from '../types/inventory';
 import { CATEGORY_LABELS } from '../types/inventory';
 import { formatQty } from '../domain/qty';
-import { LABEL_FORMAT_META, type LabelFormat, type LabelInfoMode } from '../domain/labelFormats';
+import {
+  formatRackLabelSubtitle,
+  formatRackZoneBadge,
+  LABEL_FORMAT_META,
+  type LabelFormat,
+  type LabelInfoMode,
+} from '../domain/labelFormats';
 import { buildPrintPdfTitle } from './printTitle';
 import {
   PdfDocumentBuilder,
@@ -160,10 +166,9 @@ export function buildRackLabelsPdfBlob(params: {
   }
 
   const perPage = geo.cols * geo.rows;
-  const headerFontPt = isNarrowA5 ? 5.6 : meta.compact ? 6.4 : 7.2;
-  const codeFontPt = isNarrowA5 ? 12 : meta.compact ? 14 : 18;
-  const descFontPt = isNarrowA5 ? 5.8 : meta.compact ? 6.5 : 7.8;
-  const barcodeLabelPt = isNarrowA5 ? 6.0 : meta.compact ? 6.6 : 7.8;
+  const headerFontPt = isNarrowA5 ? 5.6 : meta.compact ? 6.4 : 7.4;
+  const baseCodeFontPt = isNarrowA5 ? 22 : format === 'a4-24' ? 22 : meta.isThermal ? 42 : 36;
+  const descFontPt = isNarrowA5 ? 6.8 : meta.compact ? 7.6 : 9.2;
 
   let pageIndex = -1;
   expanded.forEach((loc, idx) => {
@@ -172,14 +177,15 @@ export function buildRackLabelsPdfBlob(params: {
     const rect = cardRect(geo, slot);
     const innerX = rect.x + geo.pad;
     const innerW = rect.w - geo.pad * 2;
+    const centerX = rect.x + rect.w / 2;
 
     pdf.drawRectTop(pageIndex, rect.x, rect.y, rect.w, rect.h, {
-      strokeWidthPt: 0.7,
+      strokeWidthPt: 1.0,
       strokeGray: 0,
       fillGray: 1,
     });
 
-    const zoneText = `ZONA ${loc.zone}`;
+    const zoneText = formatRackZoneBadge(loc.zone);
     const zoneW = estimateTextWidthMm(zoneText, headerFontPt, 'F4') + 1.5;
     const headerBaseline = rect.y + geo.pad + 2.2;
     pdf.drawTextTop(
@@ -195,31 +201,41 @@ export function buildRackLabelsPdfBlob(params: {
     });
 
     const lineY = headerBaseline + 1.1;
-    pdf.drawLineTop(pageIndex, innerX, lineY, innerX + innerW, lineY, 0.6, 0);
+    pdf.drawLineTop(pageIndex, innerX, lineY, innerX + innerW, lineY, 0.7, 0);
 
-    // Big rack location code
-    const codeBaseline = lineY + (isNarrowA5 ? 5.2 : meta.compact ? 5.8 : 7.2);
+    // Auto-fit giant centered rack location code so long codes never clip
+    let codeFontPt = baseCodeFontPt;
+    while (codeFontPt > 12 && estimateTextWidthMm(loc.code, codeFontPt, 'F4') > innerW - 2) {
+      codeFontPt -= 1;
+    }
+    const codeHeightMm = (codeFontPt * 0.72) / 2.83464567;
+    const barcodeReserveMm = isNarrowA5 ? 15 : format === 'a4-24' ? 11.5 : 15;
+    const descReserveMm = (descFontPt * 1.4) / 2.83464567;
+    const freeBandMm = rect.y + rect.h - geo.pad - barcodeReserveMm - lineY;
+    const blockH = codeHeightMm + 1.6 + descReserveMm;
+    const blockTop = lineY + Math.max(1.5, (freeBandMm - blockH) / 2);
+
+    const codeBaseline = blockTop + codeHeightMm;
+    pdf.drawTextTop(pageIndex, loc.code, centerX, codeBaseline, 'F4', codeFontPt, {
+      align: 'center',
+      gray: 0,
+    });
+
+    const subtitle = formatRackLabelSubtitle(loc);
+    const descBaseline = codeBaseline + (isNarrowA5 ? 3.0 : format === 'a4-24' ? 3.1 : 3.9);
     pdf.drawTextTop(
       pageIndex,
-      truncatePdfText(loc.code, innerW, codeFontPt, 'F4'),
-      innerX,
-      codeBaseline,
-      'F4',
-      codeFontPt
+      truncatePdfText(subtitle, innerW, descFontPt, 'F2'),
+      centerX,
+      descBaseline,
+      'F2',
+      descFontPt,
+      { align: 'center', gray: 0.08 }
     );
 
-    const descRaw = loc.description || `Rak ${loc.rack || '-'} · Bin ${loc.bin || '-'}`;
-    const descLines = wrapPdfText(descRaw, innerW, descFontPt, 'F1', 2);
-    const descStepMm = isNarrowA5 ? 2.5 : meta.compact ? 2.8 : 3.3;
-    let cursorY = codeBaseline + (isNarrowA5 ? 2.8 : 3.2);
-    for (const line of descLines) {
-      pdf.drawTextTop(pageIndex, line, innerX, cursorY, 'F1', descFontPt, { gray: 0.25 });
-      cursorY += descStepMm;
-    }
-
-    const barcodeTop = Math.max(cursorY + 0.6, rect.y + rect.h - geo.pad - (isNarrowA5 ? 16 : meta.compact ? 12.5 : 18));
+    const barcodeTop = Math.max(descBaseline + 1.4, rect.y + rect.h - geo.pad - barcodeReserveMm);
     const barcodeH = Math.max(8, rect.y + rect.h - geo.pad - barcodeTop);
-    pdf.drawBarcodeTop(pageIndex, loc.code, innerX, barcodeTop, innerW, barcodeH, barcodeLabelPt);
+    pdf.drawBarcodeTop(pageIndex, loc.code, innerX, barcodeTop, innerW, barcodeH, 0);
   });
 
   return pdf.toBlob();

@@ -267,20 +267,22 @@ export class PdfDocumentBuilder {
     labelFontSizePt = 7.5
   ): void {
     if (!isCode128BSafe(value.trim())) {
+      const fallbackPt = labelFontSizePt > 0 ? labelFontSizePt : 7.5;
       this.drawTextTop(
         pageIndex,
-        truncatePdfText(value, wMm, labelFontSizePt, 'F4'),
+        truncatePdfText(value, wMm, fallbackPt, 'F4'),
         xMm + wMm / 2,
         yTopMm + hMm / 2,
         'F4',
-        labelFontSizePt,
+        fallbackPt,
         { align: 'center' }
       );
       return;
     }
 
     const encoded = encodeCode128B(value, 10);
-    const labelReserveMm = (labelFontSizePt * 1.35) / MM_TO_PT;
+    const showLabel = labelFontSizePt > 0;
+    const labelReserveMm = showLabel ? (labelFontSizePt * 1.35) / MM_TO_PT : 0;
     const barAreaHeightMm = Math.max(4, hMm - labelReserveMm);
     const unitWidthMm = wMm / encoded.totalWidth;
 
@@ -300,15 +302,17 @@ export class PdfDocumentBuilder {
     }
     s.push('Q');
 
-    this.drawTextTop(
-      pageIndex,
-      encoded.text,
-      xMm + wMm / 2,
-      yTopMm + barAreaHeightMm + labelFontSizePt / MM_TO_PT * 1.05,
-      'F4',
-      labelFontSizePt,
-      { align: 'center', gray: 0 }
-    );
+    if (showLabel) {
+      this.drawTextTop(
+        pageIndex,
+        encoded.text,
+        xMm + wMm / 2,
+        yTopMm + barAreaHeightMm + labelFontSizePt / MM_TO_PT * 1.05,
+        'F4',
+        labelFontSizePt,
+        { align: 'center', gray: 0 }
+      );
+    }
   }
 
   buildBytes(): Uint8Array {

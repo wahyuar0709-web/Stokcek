@@ -142,3 +142,24 @@ export function calculateLabelSheets(
   const leftoverSlots = sheetsNeeded * meta.perSheet - totalLabels;
   return { sheetsNeeded, leftoverSlots };
 }
+
+export function formatRackZoneBadge(zone: string): string {
+  const clean = zone.trim().toUpperCase();
+  if (!clean) return 'RAK';
+  if (/^(RAK|ZONA)\b/.test(clean)) return clean;
+  return `ZONA ${clean}`;
+}
+
+export function formatRackLabelSubtitle(loc: {
+  description?: string | null;
+  rack?: string | null;
+  bin?: string | null;
+}): string {
+  const cleanedDesc = (loc.description ?? '')
+    .replace(/\s*\(asal:\s*[^)]*\)\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleanedDesc) return cleanedDesc;
+  return `Rak ${loc.rack || '—'} · Bin ${loc.bin || '—'}`;
+}
+

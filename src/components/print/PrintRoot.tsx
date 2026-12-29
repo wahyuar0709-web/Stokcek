@@ -2,7 +2,11 @@ import React from 'react';
 import { formatDateID, formatDateTimeID } from '../../domain/dates';
 import { calculateStockCard, sortPositionsFEFO, type StockCardSummary } from '../../domain/fefo';
 import { formatCurrencyIDR, formatQty } from '../../domain/qty';
-import { LABEL_FORMAT_META } from '../../domain/labelFormats';
+import {
+  formatRackLabelSubtitle,
+  formatRackZoneBadge,
+  LABEL_FORMAT_META,
+} from '../../domain/labelFormats';
 import type {
   InventoryItem,
   InventoryTransaction,
@@ -617,46 +621,65 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
       <div id="print-root" data-label-format={doc.format} className="bg-white text-black">
         <style>{meta.pageCss}</style>
         <div className={`grid ${meta.printGridCls}`}>
-          {expanded.map((loc, idx) => (
-            <div
-              key={`${loc.code}-${idx}`}
-              className={`print-avoid-break border border-black rounded ${
-                isNarrowA5 ? 'p-1.5' : 'p-2.5'
-              } flex flex-col justify-between bg-white overflow-hidden ${meta.printCardHeightCls}`}
-            >
-              <div className="min-w-0">
-                <div
-                  className={`flex items-center justify-between ${
-                    isNarrowA5 ? 'text-[7px]' : 'text-[9px]'
-                  } font-semibold uppercase tracking-wide border-b border-black pb-0.5`}
-                >
-                  <span className="truncate">{settings.companyName}</span>
-                  <span className="font-mono shrink-0 ml-1">ZONA {loc.zone}</span>
+          {expanded.map((loc, idx) => {
+            const isLong = loc.code.length > 5;
+            const codeSizeCls = isNarrowA5
+              ? isLong
+                ? 'text-lg'
+                : 'text-2xl'
+              : meta.compact
+                ? isLong
+                  ? 'text-xl'
+                  : 'text-[28px]'
+                : meta.isThermal
+                  ? isLong
+                    ? 'text-3xl'
+                    : 'text-[46px]'
+                  : isLong
+                    ? 'text-2xl'
+                    : 'text-[38px]';
+            return (
+              <div
+                key={`${loc.code}-${idx}`}
+                className={`print-avoid-break border-[1.5px] border-black rounded ${
+                  isNarrowA5 ? 'p-1.5' : 'p-2'
+                } flex flex-col justify-between bg-white overflow-hidden text-center ${meta.printCardHeightCls}`}
+              >
+                <div className="min-w-0">
+                  <div
+                    className={`flex items-center justify-between ${
+                      isNarrowA5 ? 'text-[6.5px]' : 'text-[8.5px]'
+                    } font-bold uppercase tracking-wide border-b border-black pb-0.5 text-left`}
+                  >
+                    <span className="truncate">{settings.companyName}</span>
+                    <span className="font-mono shrink-0 ml-1">
+                      {formatRackZoneBadge(loc.zone)}
+                    </span>
+                  </div>
+                  <p
+                    className={`mt-1.5 font-mono font-black tracking-tight leading-none text-black truncate ${codeSizeCls}`}
+                  >
+                    {loc.code}
+                  </p>
+                  <p
+                    className={`${
+                      isNarrowA5 ? 'text-[7.5px]' : meta.compact ? 'text-[8.5px]' : 'text-[10.5px]'
+                    } font-semibold text-black mt-0.5 leading-tight truncate`}
+                  >
+                    {formatRackLabelSubtitle(loc)}
+                  </p>
                 </div>
-                <p
-                  className={`mt-1 font-mono font-bold tracking-tight truncate ${
-                    isNarrowA5 ? 'text-sm' : meta.compact ? 'text-base' : 'text-xl'
-                  }`}
-                >
-                  {loc.code}
-                </p>
-                <p
-                  className={`${
-                    isNarrowA5 ? 'text-[7px]' : 'text-[9px]'
-                  } text-neutral-700 mt-0.5 leading-tight line-clamp-2`}
-                >
-                  {loc.description || `Rak ${loc.rack || '—'} · Bin ${loc.bin || '—'}`}
-                </p>
+                <div className={`${isNarrowA5 ? 'mt-0.5' : 'mt-1'}`}>
+                  <BarcodeSvg
+                    value={loc.code}
+                    height={meta.barcodeHeight + (isNarrowA5 ? 4 : 8)}
+                    showText={false}
+                    className="w-full"
+                  />
+                </div>
               </div>
-              <div className={`${isNarrowA5 ? 'mt-1' : 'mt-1.5'} pt-0.5`}>
-                <BarcodeSvg
-                  value={loc.code}
-                  height={meta.barcodeHeight}
-                  className="w-full"
-                />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     );
