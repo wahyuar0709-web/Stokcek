@@ -61,6 +61,7 @@ import type {
   PrintDocument,
   PurchaseRequest,
   PurchaseRequestStatus,
+  StockCardTemplate,
   SyncQueueItem,
   TransactionType,
   WarehouseDatabase,
@@ -538,7 +539,8 @@ function StokCekApp() {
       itemIds: string[],
       startDate: string,
       endDate: string,
-      paperSize: 'A4' | 'A5'
+      paperSize: 'A4' | 'A5',
+      template: StockCardTemplate = 'bin-card'
     ) => {
       if (stockCardBatchBusyRef.current) return;
       const uniqueIds = Array.from(new Set(itemIds.filter(Boolean)));
@@ -563,6 +565,7 @@ function StokCekApp() {
             startDate,
             endDate,
             paperSize,
+            template,
           });
           return;
         }
@@ -582,8 +585,8 @@ function StokCekApp() {
         setStockCardBatchSummaries(map);
         setPrintDoc(
           uniqueIds.length === 1
-            ? { kind: 'stock-card', itemId: uniqueIds[0], startDate, endDate, paperSize }
-            : { kind: 'stock-cards', itemIds: uniqueIds, startDate, endDate, paperSize }
+            ? { kind: 'stock-card', itemId: uniqueIds[0], startDate, endDate, paperSize, template }
+            : { kind: 'stock-cards', itemIds: uniqueIds, startDate, endDate, paperSize, template }
         );
         return;
       }
@@ -660,6 +663,7 @@ function StokCekApp() {
                 startDate,
                 endDate,
                 paperSize,
+                template,
               }
             : {
                 kind: 'stock-cards',
@@ -667,6 +671,7 @@ function StokCekApp() {
                 startDate,
                 endDate,
                 paperSize,
+                template,
               }
         );
       } finally {
@@ -2688,8 +2693,8 @@ function StokCekApp() {
             remoteError={stockCardError}
             batchPrinting={stockCardBatchPrinting}
             onQueryChange={handleStockCardQueryChange}
-            onPrintBatch={(itemIds, startDate, endDate, paperSize) =>
-              void handlePrintStockCardsBatch(itemIds, startDate, endDate, paperSize)
+            onPrintBatch={(itemIds, startDate, endDate, paperSize, template) =>
+              void handlePrintStockCardsBatch(itemIds, startDate, endDate, paperSize, template)
             }
           />
         )}

@@ -9,11 +9,18 @@ import type {
   PrintDocument,
   PurchaseRequest,
   StockBatch,
+  StockCardTemplate,
   WarehouseLocation,
   WarehouseSettings,
 } from '../../types/inventory';
 import { CATEGORY_LABELS, PR_STATUS_LABELS, TX_TYPE_LABELS } from '../../types/inventory';
 import { BarcodeSvg } from '../ui/BarcodeSvg';
+
+const BIN_CARD_TOTAL_ROWS: Record<'A4' | 'A5', number> = {
+  A4: 24,
+  A5: 16,
+};
+const BIN_CARD_MIN_BLANK_ROWS = 8;
 
 interface PrintRootProps {
   doc: PrintDocument | null;
@@ -36,8 +43,200 @@ interface StockCardSheetProps {
   endDate: string;
   printedAt: string;
   paperSize: 'A4' | 'A5';
+  template: StockCardTemplate;
   pageBreakBefore?: boolean;
 }
+
+const BinCardSheet: React.FC<{
+  item: InventoryItem;
+  summary: StockCardSummary;
+  settings: WarehouseSettings;
+  startDate: string;
+  endDate: string;
+  paperSize: 'A4' | 'A5';
+  pageBreakBefore?: boolean;
+}> = ({
+  item,
+  summary,
+  settings,
+  startDate,
+  endDate,
+  paperSize,
+  pageBreakBefore = false,
+}) => {
+  const isA5 = paperSize === 'A5';
+  const metaCellCls = isA5 ? 'border border-black px-1.5 py-0.5' : 'border border-black px-2 py-1';
+  const metaLabelCls = isA5
+    ? 'border border-black px-1.5 py-0.5 font-semibold bg-neutral-100 w-[68px]'
+    : 'border border-black px-2 py-1 font-semibold bg-neutral-100 w-24';
+  const headCls = isA5
+    ? 'border border-black px-1 py-1 text-[8.5px] font-bold bg-neutral-100'
+    : 'border border-black px-2 py-1.5 text-[10.5px] font-bold bg-neutral-100';
+  const rowHeightCls = isA5 ? 'h-[8.1mm]' : 'h-[8.5mm]';
+  const cellCls = isA5
+    ? 'border border-black px-1 py-0.5 text-[8.5px] leading-tight align-middle'
+    : 'border border-black px-2 py-1 text-[10.5px] leading-tight align-middle';
+
+  // Determine pre-filled rows so the printed card starts accurately with IN/saldo awal
+  type FilledRow = {
+    key: string;
+    dateLabel: string;
+    desc: string;
+    subRef?: string;
+    inText: string;
+    outText: string;
+    balanceText: string;
+  };
+
+  const filledRows: FilledRow[] = [];
+  if (summary.rows.length === 0) {
+    const refDate = item.lastInAt ? formatDateID(item.lastInAt) : formatDateID(endDate);
+    filledRows.push({
+      key: 'init-stock',
+      dateLabel: refDate,
+      desc: `Stok Awal Kartu${item.defaultLocationCode ? ` · Rak ${item.defaultLocationCode}` : ''}`,
+      subRef: item.lastInAt ? 'Tgl masuk terakhir' : 'Posisi saat cetak',
+      inText: '',
+      outText: '',
+      balanceText: formatQty(summary.openingBalance),
+    });
+  } else {
+    if (summary.openingBalance !== 0) {
+      filledRows.push({
+        key: 'opening',
+        dateLabel: formatDateID(startDate),
+        desc: 'Saldo Awal Periode',
+        inText: '',
+        outText: '',
+        balanceText: formatQty(summary.openingBalance),
+      });
+    }
+    for (const tx of summary.rows) {
+      const party = [tx.counterparty, tx.reason].filter(Boolean).join(' · ');
+      const docPart = tx.referenceDoc && tx.referenceDoc !== '—' ? tx.referenceDoc : '';
+      filledRows.push({
+        key: tx.id,
+        dateLabel: formatDateID(tx.createdAt),
+        desc: `${TX_TYPE_LABELS[tx.type]}${docPart ? ` · ${docPart}` : ''}`,
+        subRef: party || (tx.lotNumber && tx.lotNumber !== 'STD' ? `Lot ${tx.lotNumber}` : undefined),
+        inText: tx.signedDelta > 0 ? formatQty(tx.signedDelta) : '',
+        outText: tx.signedDelta < 0 ? formatQty(Math.abs(tx.signedDelta)) : '',
+        balanceText: formatQty(tx.balanceAfter),
+      });
+    }
+  }
+
+  const targetTotal = BIN_CARD_TOTAL_ROWS[paperSize];
+  const blankRowCount = Math.max(BIN_CARD_MIN_BLANK_ROWS, targetTotal - filledRows.length);
+
+  return (
+    <section className={pageBreakBefore ? 'print-page-break' : undefined}>
+      {/* Compact Bin Card Header */}
+      <div
+        className={`flex items-start justify-between gap-2 border-b-2 border-black ${
+          isA5 ? 'pb-1.5 mb-2' : 'pb-2 mb-2.5'
+        }`}
+      >
+        <div className="min-w-0">
+          <p className={`${isA5 ? 'text-[9px]' : 'text-[11px]'} font-bold uppercase tracking-wider`}>
+            {settings.companyName}
+          </p>
+          <h1 className={`${isA5 ? 'text-sm' : 'text-lg'} font-bold leading-tight mt-0.5`}>
+            KARTU STOK BARANG (BIN CARD)
+          </h1>
+          <p className={`${isA5 ? 'text-[8px]' : 'text-[10px]'} mt-0.5 text-neutral-700`}>
+            Kode SKU: <span className="font-mono font-bold text-black">{item.sku}</span> · Satuan:{' '}
+            <span className="font-semibold text-black">{item.unit}</span> · Lembar ke: <span className="inline-block border-b border-black w-8" />
+          </p>
+        </div>
+        <div className={`${isA5 ? 'w-28' : 'w-36'} shrink-0`}>
+          <BarcodeSvg value={item.sku} height={isA5 ? 26 : 32} />
+        </div>
+      </div>
+
+      {/* Item Identity Box */}
+      <table
+        className={`w-full ${isA5 ? 'text-[8.5px] mb-2' : 'text-[10.5px] mb-2.5'} border border-black border-collapse`}
+      >
+        <tbody>
+          <tr>
+            <td className={metaLabelCls}>Nama Barang</td>
+            <td colSpan={3} className={`${metaCellCls} font-bold`}>
+              {item.name}
+              {item.specification ? (
+                <span className="font-normal text-neutral-800"> — {item.specification}</span>
+              ) : null}
+            </td>
+          </tr>
+          <tr>
+            <td className={metaLabelCls}>Lokasi Rak</td>
+            <td className={`${metaCellCls} font-mono font-bold`}>
+              {item.defaultLocationCode || '—'}
+            </td>
+            <td className={metaLabelCls}>Min / ROP / Max</td>
+            <td className={`${metaCellCls} font-mono tabular-nums`}>
+              {formatQty(item.minStock)} / {formatQty(item.reorderPoint)} / {formatQty(item.maxStock)} {item.unit}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      {/* Classic Bin Card Write-in Table */}
+      <table className="w-full border border-black border-collapse table-fixed">
+        <thead>
+          <tr>
+            <th className={`${headCls} text-center ${isA5 ? 'w-[54px]' : 'w-[74px]'}`}>Tanggal</th>
+            <th className={`${headCls} text-left`}>Uraian / No. Dok. / Penerima</th>
+            <th className={`${headCls} text-right ${isA5 ? 'w-[42px]' : 'w-[58px]'}`}>Masuk</th>
+            <th className={`${headCls} text-right ${isA5 ? 'w-[42px]' : 'w-[58px]'}`}>Keluar</th>
+            <th className={`${headCls} text-right ${isA5 ? 'w-[44px]' : 'w-[60px]'}`}>Sisa</th>
+            <th className={`${headCls} text-center ${isA5 ? 'w-[40px]' : 'w-[56px]'}`}>Paraf</th>
+          </tr>
+        </thead>
+        <tbody>
+          {filledRows.map((row) => (
+            <tr key={row.key} className={`${rowHeightCls} bg-neutral-50/60`}>
+              <td className={`${cellCls} text-center font-mono whitespace-nowrap`}>
+                {row.dateLabel}
+              </td>
+              <td className={`${cellCls} break-words`}>
+                <span className="font-semibold">{row.desc}</span>
+                {row.subRef ? (
+                  <span className="text-neutral-700"> · {row.subRef}</span>
+                ) : null}
+              </td>
+              <td className={`${cellCls} text-right font-mono tabular-nums whitespace-nowrap`}>
+                {row.inText}
+              </td>
+              <td className={`${cellCls} text-right font-mono tabular-nums whitespace-nowrap`}>
+                {row.outText}
+              </td>
+              <td className={`${cellCls} text-right font-mono tabular-nums font-bold whitespace-nowrap`}>
+                {row.balanceText}
+              </td>
+              <td className={cellCls} />
+            </tr>
+          ))}
+          {Array.from({ length: blankRowCount }).map((_, idx) => (
+            <tr key={`blank-${idx}`} className={rowHeightCls}>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <p className={`${isA5 ? 'text-[7.5px] mt-1.5' : 'text-[9px] mt-2'} text-neutral-700 flex items-center justify-between gap-2`}>
+        <span>Jika lembar penuh, salin angka Sisa terakhir ke baris paling atas lembar berikutnya.</span>
+        <span className="font-mono shrink-0">{CATEGORY_LABELS[item.category]}</span>
+      </p>
+    </section>
+  );
+};
 
 const StockCardSheet: React.FC<StockCardSheetProps> = ({
   item,
@@ -48,8 +247,23 @@ const StockCardSheet: React.FC<StockCardSheetProps> = ({
   endDate,
   printedAt,
   paperSize,
+  template,
   pageBreakBefore = false,
 }) => {
+  if (template === 'bin-card') {
+    return (
+      <BinCardSheet
+        item={item}
+        summary={summary}
+        settings={settings}
+        startDate={startDate}
+        endDate={endDate}
+        paperSize={paperSize}
+        pageBreakBefore={pageBreakBefore}
+      />
+    );
+  }
+
   const isA5 = paperSize === 'A5';
   const metaCellCls = isA5 ? 'border border-black px-1.5 py-1' : 'border border-black px-2 py-1.5';
   const metaLabelCls = isA5
@@ -71,7 +285,7 @@ const StockCardSheet: React.FC<StockCardSheetProps> = ({
             {settings.companyName}
           </p>
           <h1 className={`${isA5 ? 'text-base' : 'text-xl'} font-bold mt-0.5 leading-tight`}>
-            KARTU STOK BARANG GUDANG
+            LAPORAN MUTASI KARTU STOK
           </h1>
           <p className={`${isA5 ? 'text-[9px]' : 'text-xs'} mt-1`}>
             Periode: {formatDateID(startDate)} s.d. {formatDateID(endDate)} · Dicetak: {printedAt}
@@ -207,7 +421,7 @@ const StockCardSheet: React.FC<StockCardSheetProps> = ({
 
       {/* Active Positions Summary */}
       {activeBatches.length > 0 && (
-        <div className={`print-avoid-break ${isA5 ? 'mb-3.5' : 'mb-6'}`}>
+        <div className="print-avoid-break">
           <p className={`${isA5 ? 'text-[9.5px]' : 'text-xs'} font-bold mb-1`}>
             Rincian Posisi Lot / Bin Aktif Saat Cetak
           </p>
@@ -241,28 +455,6 @@ const StockCardSheet: React.FC<StockCardSheetProps> = ({
           </table>
         </div>
       )}
-
-      {/* Signature Block */}
-      <div
-        className={`print-avoid-break grid grid-cols-2 ${
-          isA5 ? 'gap-6 mt-5 text-[9.5px]' : 'gap-12 mt-10 text-xs'
-        } text-center`}
-      >
-        <div>
-          <p>Disiapkan oleh,</p>
-          <div className={isA5 ? 'h-11' : 'h-16'} />
-          <p className="border-t border-black pt-1 font-semibold">
-            {settings.activeOperatorName} (Petugas Gudang)
-          </p>
-        </div>
-        <div>
-          <p>Diperiksa &amp; Disetujui oleh,</p>
-          <div className={isA5 ? 'h-11' : 'h-16'} />
-          <p className="border-t border-black pt-1 font-semibold">
-            Supervisor / Manajer Gudang
-          </p>
-        </div>
-      </div>
     </section>
   );
 };
@@ -293,14 +485,20 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
     if (targetItems.length === 0) return <div id="print-root" />;
 
     const paperSize = doc.paperSize ?? 'A4';
+    const template: StockCardTemplate = doc.template ?? 'bin-card';
     const isA5 = paperSize === 'A5';
 
     return (
-      <div id="print-root" data-paper-size={paperSize} className="text-black bg-white">
+      <div
+        id="print-root"
+        data-paper-size={paperSize}
+        data-stockcard-template={template}
+        className="text-black bg-white"
+      >
         <style>{
           isA5
             ? '@media print { @page { size: A5 portrait; margin: 7mm; } }'
-            : '@media print { @page { size: A4 portrait; margin: 12mm; } }'
+            : '@media print { @page { size: A4 portrait; margin: 10mm; } }'
         }</style>
 
         {targetItems.map((item, idx) => {
@@ -325,6 +523,7 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
               endDate={doc.endDate}
               printedAt={printedAt}
               paperSize={paperSize}
+              template={template}
               pageBreakBefore={idx > 0}
             />
           );

@@ -230,6 +230,8 @@ export type AppRoute =
   | 'labels'
   | 'settings';
 
+export type StockCardTemplate = 'bin-card' | 'ledger';
+
 export type PrintDocument =
   | {
       kind: 'stock-card';
@@ -237,6 +239,7 @@ export type PrintDocument =
       startDate: string;
       endDate: string;
       paperSize?: 'A4' | 'A5';
+      template?: StockCardTemplate;
     }
   | {
       kind: 'stock-cards';
@@ -244,6 +247,7 @@ export type PrintDocument =
       startDate: string;
       endDate: string;
       paperSize?: 'A4' | 'A5';
+      template?: StockCardTemplate;
     }
   | {
       kind: 'labels';

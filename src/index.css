@@ -370,4 +370,9 @@
   #print-root thead {
     display: table-header-group !important;
   }
+
+  #print-root .print-page-break {
+    break-after: page !important;
+    page-break-after: always !important;
+  }
 }

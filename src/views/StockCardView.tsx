@@ -20,6 +20,7 @@ import type {
   InventoryTransaction,
   ItemCategory,
   StockBatch,
+  StockCardTemplate,
   WarehouseLocation,
 } from '../types/inventory';
 import { CATEGORY_LABELS } from '../types/inventory';
@@ -37,6 +38,7 @@ export interface BatchPrintProgress {
 }
 
 const STOCK_CARD_PAPER_STORAGE_KEY = 'stokcek_stockcard_paper';
+const STOCK_CARD_TEMPLATE_STORAGE_KEY = 'stokcek_stockcard_template';
 
 function loadSavedPaperSize(): StockCardPaperSize {
   try {
@@ -44,6 +46,15 @@ function loadSavedPaperSize(): StockCardPaperSize {
     return raw === 'A5' ? 'A5' : 'A4';
   } catch {
     return 'A4';
+  }
+}
+
+function loadSavedTemplate(): StockCardTemplate {
+  try {
+    const raw = window.localStorage.getItem(STOCK_CARD_TEMPLATE_STORAGE_KEY);
+    return raw === 'ledger' ? 'ledger' : 'bin-card';
+  } catch {
+    return 'bin-card';
   }
 }
 
@@ -64,7 +75,8 @@ interface StockCardViewProps {
     itemIds: string[],
     startDate: string,
     endDate: string,
-    paperSize: StockCardPaperSize
+    paperSize: StockCardPaperSize,
+    template: StockCardTemplate
   ) => void;
 }
 
@@ -108,6 +120,9 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
   const [paperSize, setPaperSize] = useState<StockCardPaperSize>(() =>
     typeof window !== 'undefined' ? loadSavedPaperSize() : 'A4'
   );
+  const [template, setTemplate] = useState<StockCardTemplate>(() =>
+    typeof window !== 'undefined' ? loadSavedTemplate() : 'bin-card'
+  );
 
   const hasInactiveItems = useMemo(() => items.some((i) => !i.isActive), [items]);
 
@@ -115,6 +130,15 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
     setPaperSize(next);
     try {
       window.localStorage.setItem(STOCK_CARD_PAPER_STORAGE_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleTemplateChange = (next: StockCardTemplate) => {
+    setTemplate(next);
+    try {
+      window.localStorage.setItem(STOCK_CARD_TEMPLATE_STORAGE_KEY, next);
     } catch {
       // Ignore storage errors
     }
@@ -512,6 +536,42 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
 
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
+              Format Kartu Stok
+            </span>
+            <div
+              role="group"
+              aria-label="Pilih format cetak kartu stok"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] p-1"
+            >
+              {(
+                [
+                  { id: 'bin-card', label: 'Kartu Rak (Tulis Tangan)' },
+                  { id: 'ledger', label: 'Laporan Mutasi' },
+                ] as const
+              ).map((opt) => {
+                const active = template === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`stockcard-template-${opt.id}`}
+                    onClick={() => handleTemplateChange(opt.id)}
+                    className={`min-h-[44px] sm:min-h-[34px] rounded-lg px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] shadow-sm ring-1 ring-[var(--color-primary)]/30'
+                        : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
               Ukuran Kertas
             </span>
             <div
@@ -557,8 +617,9 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
                     </span>
                   </p>
                   <p className="text-[var(--color-text-secondary)]">
-                    Setiap barang dimulai pada halaman baru. Jika mutasi panjang, tabel otomatis
-                    berlanjut ke halaman berikutnya.
+                    {template === 'bin-card'
+                      ? `Format Kartu Rak: baris awal/IN terisi otomatis lalu ditambah baris kosong siap tulis tangan (${paperSize === 'A4' ? '24' : '16'} baris/lembar, min. 8 baris kosong) + kolom Paraf, tanpa tanda tangan SPV.`
+                      : 'Format Laporan Mutasi: rekap lengkap saldo awal, mutasi periode, dan rincian lot/bin aktif (tanpa blok tanda tangan SPV).'}
                   </p>
                   {validSelectedIds.length > 30 && (
                     <p className="text-[var(--color-warning)] font-medium">
@@ -581,7 +642,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
           type="button"
           disabled={invalidRange || validSelectedIds.length === 0 || isBatchBusy}
           aria-busy={isBatchBusy}
-          onClick={() => onPrintBatch(validSelectedIds, startDate, endDate, paperSize)}
+          onClick={() => onPrintBatch(validSelectedIds, startDate, endDate, paperSize, template)}
           className="w-full min-h-[48px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-45"
         >
           {batchPrinting ? (
@@ -594,7 +655,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
               <Printer className="h-4 w-4" strokeWidth={2} />
               {validSelectedIds.length === 0
                 ? 'Pilih Barang untuk Cetak'
-                : `Cetak ${validSelectedIds.length} Kartu Stok (${paperSize})`}
+                : `Cetak ${validSelectedIds.length} ${template === 'bin-card' ? 'Kartu Rak' : 'Laporan Mutasi'} (${paperSize})`}
             </>
           )}
         </button>
@@ -806,6 +867,11 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
               {formatQty(summary.closingBalance, selectedItem.unit)}
             </span>
           </div>
+          {template === 'bin-card' && (
+            <div className="px-3.5 py-2.5 bg-[var(--color-bg-subtle)]/50 text-[11px] text-[var(--color-text-secondary)] text-center">
+              + Baris kosong siap tulis tangan &amp; kolom Paraf dicetak penuh di kertas {paperSize} ({paperSize === 'A4' ? '24' : '16'} baris/lembar)
+            </div>
+          )}
         </div>
 
         {/* Ledger — Desktop Table */}
@@ -814,68 +880,121 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
             <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm">
               <tr className="border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                 <th className="py-2.5 pl-3.5 pr-3">Tanggal</th>
-                <th className="py-2.5 px-3">Jenis</th>
-                <th className="py-2.5 px-3">Lot / Lokasi</th>
-                <th className="py-2.5 px-3">Dokumen &amp; Keterangan</th>
+                {template === 'bin-card' ? (
+                  <th className="py-2.5 px-3">Uraian / No. Dok. / Penerima</th>
+                ) : (
+                  <>
+                    <th className="py-2.5 px-3">Jenis</th>
+                    <th className="py-2.5 px-3">Lot / Lokasi</th>
+                    <th className="py-2.5 px-3">Dokumen &amp; Keterangan</th>
+                  </>
+                )}
                 <th className="py-2.5 px-3 text-right">Masuk</th>
                 <th className="py-2.5 px-3 text-right">Keluar</th>
-                <th className="py-2.5 pl-3 pr-3.5 text-right">Saldo</th>
+                <th className={`py-2.5 px-3 text-right ${template === 'ledger' ? 'pr-3.5' : ''}`}>
+                  {template === 'bin-card' ? 'Sisa' : 'Saldo'}
+                </th>
+                {template === 'bin-card' && (
+                  <th className="py-2.5 pl-3 pr-3.5 text-center w-16">Paraf</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--color-border-default)]">
               <tr className="bg-[var(--color-bg-subtle)]/50 text-xs font-semibold">
-                <td colSpan={6} className="py-2.5 pl-3.5 pr-3">
-                  Saldo Awal per {formatDateID(startDate)}
+                <td colSpan={template === 'bin-card' ? 4 : 6} className="py-2.5 pl-3.5 pr-3">
+                  {template === 'bin-card' && summary.rows.length === 0
+                    ? `Stok Awal Kartu (Rak ${selectedItem.defaultLocationCode || '—'})`
+                    : `Saldo Awal per ${formatDateID(startDate)}`}
                 </td>
-                <td className="py-2.5 pl-3 pr-3.5 text-right font-mono tabular-nums">
+                <td
+                  className={`py-2.5 px-3 text-right font-mono tabular-nums ${
+                    template === 'ledger' ? 'pr-3.5' : ''
+                  }`}
+                >
                   {formatQty(summary.openingBalance)}
                 </td>
+                {template === 'bin-card' && <td className="py-2.5 pl-3 pr-3.5" />}
               </tr>
               {summary.rows.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={7}
-                    className="py-6 text-center text-sm text-[var(--color-text-muted)]"
-                  >
-                    Tidak ada pergerakan pada rentang tanggal ini.
-                  </td>
-                </tr>
+                template === 'ledger' ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="py-6 text-center text-sm text-[var(--color-text-muted)]"
+                    >
+                      Tidak ada pergerakan pada rentang tanggal ini.
+                    </td>
+                  </tr>
+                ) : null
               ) : (
                 summary.rows.map((tx) => (
                   <tr key={tx.id}>
                     <td className="py-2.5 pl-3.5 pr-3 text-xs whitespace-nowrap">
                       {formatDateID(tx.createdAt)}
                     </td>
-                    <td className="py-2.5 px-3">
-                      <TxTypeText type={tx.type} />
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap text-[var(--color-text-secondary)]">
-                      {tx.lotNumber} ·{' '}
-                      {tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
-                        ? `${tx.fromLocation} → ${tx.toLocation}`
-                        : tx.toLocation || tx.fromLocation || '—'}
-                    </td>
-                    <td className="py-2.5 px-3 text-xs text-[var(--color-text-secondary)]">
-                      <span className="font-mono text-[var(--color-text-primary)]">
-                        {tx.referenceDoc}
-                      </span>{' '}
-                      · {tx.counterparty}
-                      {tx.reason ? ` (${tx.reason})` : ''}
-                    </td>
+                    {template === 'bin-card' ? (
+                      <td className="py-2.5 px-3 text-xs text-[var(--color-text-secondary)]">
+                        <span className="font-semibold text-[var(--color-text-primary)]">
+                          {tx.referenceDoc}
+                        </span>{' '}
+                        · {tx.counterparty}
+                        {tx.reason ? ` (${tx.reason})` : ''}
+                      </td>
+                    ) : (
+                      <>
+                        <td className="py-2.5 px-3">
+                          <TxTypeText type={tx.type} />
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap text-[var(--color-text-secondary)]">
+                          {tx.lotNumber} ·{' '}
+                          {tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
+                            ? `${tx.fromLocation} → ${tx.toLocation}`
+                            : tx.toLocation || tx.fromLocation || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-xs text-[var(--color-text-secondary)]">
+                          <span className="font-mono text-[var(--color-text-primary)]">
+                            {tx.referenceDoc}
+                          </span>{' '}
+                          · {tx.counterparty}
+                          {tx.reason ? ` (${tx.reason})` : ''}
+                        </td>
+                      </>
+                    )}
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--color-success)]">
                       {tx.signedDelta > 0 ? `+${formatQty(tx.signedDelta)}` : '—'}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--color-danger)]">
                       {tx.signedDelta < 0 ? `−${formatQty(Math.abs(tx.signedDelta))}` : '—'}
                     </td>
-                    <td className="py-2.5 pl-3 pr-3.5 text-right font-mono tabular-nums font-semibold">
+                    <td
+                      className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
+                        template === 'ledger' ? 'pr-3.5' : ''
+                      }`}
+                    >
                       {formatQty(tx.balanceAfter)}
                     </td>
+                    {template === 'bin-card' && <td className="py-2.5 pl-3 pr-3.5" />}
                   </tr>
                 ))
               )}
+              {template === 'bin-card' &&
+                Array.from({ length: 5 }).map((_, idx) => (
+                  <tr key={`preview-blank-${idx}`} className="h-9 bg-[var(--color-bg-surface)]">
+                    <td className="px-3 text-[10px] text-[var(--color-text-muted)]/40">&nbsp;</td>
+                    <td className="px-3">&nbsp;</td>
+                    <td className="px-3">&nbsp;</td>
+                    <td className="px-3">&nbsp;</td>
+                    <td className="px-3">&nbsp;</td>
+                    <td className="px-3">&nbsp;</td>
+                  </tr>
+                ))}
             </tbody>
           </table>
+          {template === 'bin-card' && (
+            <div className="border-t border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40 px-3.5 py-2 text-[11px] text-[var(--color-text-muted)]">
+              Pratinjau menampilkan 5 contoh baris kosong. Saat dicetak di {paperSize}, tabel terisi otomatis dengan baris kosong hingga {paperSize === 'A4' ? '24' : '16'} baris total (minimal 8 baris kosong) — tanpa tanda tangan SPV.
+            </div>
+          )}
         </div>
 
         {/* Active Positions Snapshot */}
