@@ -67,8 +67,8 @@ const BinCardSheet: React.FC<{
   const isA5 = paperSize === 'A5';
   const metaCellCls = isA5 ? 'border border-black px-1.5 py-0.5' : 'border border-black px-2 py-1';
   const metaLabelCls = isA5
-    ? 'border border-black px-1.5 py-0.5 font-semibold bg-neutral-100 w-[68px]'
-    : 'border border-black px-2 py-1 font-semibold bg-neutral-100 w-24';
+    ? 'border border-black px-1.5 py-0.5 font-semibold bg-neutral-100 w-[88px] whitespace-nowrap'
+    : 'border border-black px-2 py-1 font-semibold bg-neutral-100 w-[116px] whitespace-nowrap';
   const headCls = isA5
     ? 'border border-black px-1 py-1 text-[8.5px] font-bold bg-neutral-100'
     : 'border border-black px-2 py-1.5 text-[10.5px] font-bold bg-neutral-100';
@@ -113,11 +113,15 @@ const BinCardSheet: React.FC<{
     }
     for (const tx of summary.rows) {
       const party = [tx.counterparty, tx.reason].filter(Boolean).join(' · ');
-      const docPart = tx.referenceDoc && tx.referenceDoc !== '—' ? tx.referenceDoc : '';
+      const typeLabel = TX_TYPE_LABELS[tx.type];
+      const docPart =
+        tx.referenceDoc && tx.referenceDoc !== '—' && tx.referenceDoc !== typeLabel
+          ? tx.referenceDoc
+          : '';
       filledRows.push({
         key: tx.id,
         dateLabel: formatDateID(tx.createdAt),
-        desc: `${TX_TYPE_LABELS[tx.type]}${docPart ? ` · ${docPart}` : ''}`,
+        desc: `${typeLabel}${docPart ? ` · ${docPart}` : ''}`,
         subRef: party || (tx.lotNumber && tx.lotNumber !== 'STD' ? `Lot ${tx.lotNumber}` : undefined),
         inText: tx.signedDelta > 0 ? formatQty(tx.signedDelta) : '',
         outText: tx.signedDelta < 0 ? formatQty(Math.abs(tx.signedDelta)) : '',
@@ -185,7 +189,7 @@ const BinCardSheet: React.FC<{
       <table className="w-full border border-black border-collapse table-fixed">
         <thead>
           <tr>
-            <th className={`${headCls} text-center ${isA5 ? 'w-[54px]' : 'w-[74px]'}`}>Tanggal</th>
+            <th className={`${headCls} text-center ${isA5 ? 'w-[76px]' : 'w-[98px]'}`}>Tanggal</th>
             <th className={`${headCls} text-left`}>Uraian / No. Dok. / Penerima</th>
             <th className={`${headCls} text-right ${isA5 ? 'w-[42px]' : 'w-[58px]'}`}>Masuk</th>
             <th className={`${headCls} text-right ${isA5 ? 'w-[42px]' : 'w-[58px]'}`}>Keluar</th>
