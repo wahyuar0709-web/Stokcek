@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckSquare, FileText, Info, Printer, Square } from 'lucide-react';
+import { CheckSquare, Download, FileText, Info, Printer, Square } from 'lucide-react';
 import {
   calculateLabelSheets,
   isValidLabelFormat,
@@ -12,6 +12,7 @@ import { formatQty } from '../domain/qty';
 import type { InventoryItem, WarehouseLocation } from '../types/inventory';
 import { CATEGORY_LABELS } from '../types/inventory';
 import { BarcodeSvg } from '../components/ui/BarcodeSvg';
+import { buildPrintPdfTitle } from '../utils/printTitle';
 
 const LABEL_FORMAT_STORAGE_KEY = 'stokcek_label_format';
 const LABEL_INFO_MODE_STORAGE_KEY = 'stokcek_label_info_mode';
@@ -50,6 +51,17 @@ interface LabelsPrintViewProps {
     format: LabelFormat,
     copies: number
   ) => void;
+  onDownloadLabelsPdf?: (
+    itemIds: string[],
+    format: LabelFormat,
+    copies: number,
+    infoMode: LabelInfoMode
+  ) => void;
+  onDownloadRackLabelsPdf?: (
+    locationCodes: string[],
+    format: LabelFormat,
+    copies: number
+  ) => void;
   onOpenStockCard?: (itemId?: string) => void;
 }
 
@@ -60,6 +72,8 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
   initialItemId,
   onPrintLabels,
   onPrintRackLabels,
+  onDownloadLabelsPdf,
+  onDownloadRackLabelsPdf,
   onOpenStockCard,
 }) => {
   const activeItems = useMemo(() => items.filter((i) => i.isActive), [items]);
@@ -425,6 +439,37 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
         </div>
 
         <div className="space-y-2">
+          {(onDownloadLabelsPdf || onDownloadRackLabelsPdf) && (
+            <button
+              type="button"
+              disabled={currentCount === 0}
+              onClick={() =>
+                labelType === 'sku'
+                  ? onDownloadLabelsPdf?.(selectedIds, format, copies, infoMode)
+                  : onDownloadRackLabelsPdf?.(selectedLocCodes, format, copies)
+              }
+              className="w-full min-h-[48px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-40"
+            >
+              <Download className="h-4 w-4 shrink-0" strokeWidth={2} />
+              <span className="truncate">
+                Unduh PDF ({totalLabels} {labelType === 'sku' ? 'Label Barcode' : 'Label Rak'} · {formatMeta.paperShort})
+              </span>
+            </button>
+          )}
+
+          {currentCount > 0 && (onDownloadLabelsPdf || onDownloadRackLabelsPdf) && (
+            <p className="text-[11px] text-[var(--color-text-muted)] text-center font-mono truncate px-1">
+              Nama file:{' '}
+              {buildPrintPdfTitle(
+                labelType === 'sku'
+                  ? { kind: 'labels', itemIds: selectedIds, format, copies, infoMode }
+                  : { kind: 'rack-labels', locationCodes: selectedLocCodes, format, copies },
+                { items, purchaseRequests: [] }
+              )}
+              .pdf
+            </p>
+          )}
+
           <button
             type="button"
             disabled={currentCount === 0}
@@ -433,10 +478,14 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
                 ? onPrintLabels(selectedIds, format, copies, infoMode)
                 : onPrintRackLabels(selectedLocCodes, format, copies)
             }
-            className="w-full min-h-[48px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-40"
+            className={`w-full min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors disabled:opacity-40 ${
+              onDownloadLabelsPdf || onDownloadRackLabelsPdf
+                ? 'border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'
+                : 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:opacity-95'
+            }`}
           >
-            <Printer className="h-4 w-4" strokeWidth={2} />
-            Cetak {totalLabels} {labelType === 'sku' ? 'Label Barcode' : 'Label Lokasi Rak'} ({formatMeta.paperShort})
+            <Printer className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            Cetak Langsung {totalLabels} {labelType === 'sku' ? 'Label Barcode' : 'Label Lokasi Rak'}
           </button>
 
           {onOpenStockCard && (
@@ -445,7 +494,7 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
               onClick={() => onOpenStockCard(stockCardTargetId)}
               className="w-full min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
             >
-              <FileText className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+              <FileText className="h-4 w-4 text-[var(--color-primary)] shrink-0" strokeWidth={1.75} />
               Cetak Kartu Stok (A4 / A5)
             </button>
           )}

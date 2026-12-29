@@ -32,6 +32,7 @@ import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
 import { buildAppUrl, parseAppUrl } from './utils/urlRoute';
 import { buildPrintPdfTitle } from './utils/printTitle';
+import { downloadRackLabelsPdf, downloadSkuLabelsPdf } from './utils/labelPdfExport';
 import { playToastFeedback } from './utils/soundFeedback';
 import { authService, AuthServiceError } from './services/authService';
 import { backupService } from './services/backupService';
@@ -2735,6 +2736,33 @@ function StokCekApp() {
             onPrintRackLabels={(locationCodes, format, copies) =>
               setPrintDoc({ kind: 'rack-labels', locationCodes, format, copies })
             }
+            onDownloadLabelsPdf={(itemIds, format, copies, infoMode) => {
+              const selected = itemIds
+                .map((id) => db.items.find((i) => i.id === id))
+                .filter((it): it is InventoryItem => Boolean(it));
+              if (selected.length === 0) return;
+              const filename = downloadSkuLabelsPdf({
+                items: selected,
+                format,
+                copies,
+                infoMode,
+                settings: effectiveSettings,
+              });
+              pushToast('success', `PDF label tersimpan: ${filename}`);
+            }}
+            onDownloadRackLabelsPdf={(locationCodes, format, copies) => {
+              const selected = locationCodes
+                .map((code) => db.locations.find((l) => l.code === code))
+                .filter((loc): loc is WarehouseLocation => Boolean(loc));
+              if (selected.length === 0) return;
+              const filename = downloadRackLabelsPdf({
+                locations: selected,
+                format,
+                copies,
+                settings: effectiveSettings,
+              });
+              pushToast('success', `PDF label rak tersimpan: ${filename}`);
+            }}
             onOpenStockCard={(itemId) => {
               if (itemId) openStockCardFor(itemId);
               else setRoute('stock-card');
