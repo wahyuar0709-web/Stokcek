@@ -178,9 +178,19 @@ function StokCekApp() {
   const [txLoading, setTxLoading] = useState(false);
 
   const [stockCardSummary, setStockCardSummary] = useState<StockCardSummary | null>(null);
+  const [stockCardSummaryKey, setStockCardSummaryKey] = useState<string | null>(null);
+  const [stockCardBatchSummaries, setStockCardBatchSummaries] = useState<Record<
+    string,
+    StockCardSummary
+  > | null>(null);
+  const [stockCardBatchPrinting, setStockCardBatchPrinting] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
   const [stockCardLoading, setStockCardLoading] = useState(false);
   const [stockCardError, setStockCardError] = useState<string | null>(null);
   const stockCardReqSeqRef = useRef(0);
+  const stockCardBatchBusyRef = useRef(false);
   const txReqSeqRef = useRef(0);
   const refreshSeqRef = useRef(0);
   const bootSeqRef = useRef(0);
@@ -474,6 +484,7 @@ function StokCekApp() {
 
   const handleStockCardQueryChange = useCallback(
     (itemId: string, startDate: string, endDate: string) => {
+      const key = `${itemId}|${startDate}|${endDate}`;
       if (qaDemoDbRef.current && qaDemoModRef.current) {
         setStockCardError(null);
         setStockCardLoading(false);
@@ -485,6 +496,7 @@ function StokCekApp() {
             endDate
           )
         );
+        setStockCardSummaryKey(key);
         return;
       }
       const seq = ++stockCardReqSeqRef.current;
@@ -497,12 +509,15 @@ function StokCekApp() {
           if (res.rpcMissing) {
             setReadRpcMissing(true);
             setStockCardSummary(null);
+            setStockCardSummaryKey(null);
           } else {
             setStockCardSummary(res.summary);
+            setStockCardSummaryKey(res.summary ? key : null);
           }
         } catch (err) {
           if (seq !== stockCardReqSeqRef.current) return;
           setStockCardSummary(null);
+          setStockCardSummaryKey(null);
           setStockCardError(
             err instanceof Error
               ? err.message
@@ -516,6 +531,150 @@ function StokCekApp() {
       })();
     },
     []
+  );
+
+  const handlePrintStockCardsBatch = useCallback(
+    async (
+      itemIds: string[],
+      startDate: string,
+      endDate: string,
+      paperSize: 'A4' | 'A5'
+    ) => {
+      if (stockCardBatchBusyRef.current) return;
+      const uniqueIds = Array.from(new Set(itemIds.filter(Boolean)));
+      if (uniqueIds.length === 0) {
+        pushToast('warning', 'Pilih minimal satu barang untuk mencetak kartu stok.');
+        return;
+      }
+      if (!startDate || !endDate || startDate > endDate) {
+        pushToast('warning', 'Rentang tanggal tidak valid.');
+        return;
+      }
+
+      // Fast path: single item already loaded in preview state
+      if (uniqueIds.length === 1) {
+        const singleId = uniqueIds[0];
+        const expectedKey = `${singleId}|${startDate}|${endDate}`;
+        if (stockCardSummary && stockCardSummaryKey === expectedKey) {
+          setStockCardBatchSummaries({ [singleId]: stockCardSummary });
+          setPrintDoc({
+            kind: 'stock-card',
+            itemId: singleId,
+            startDate,
+            endDate,
+            paperSize,
+          });
+          return;
+        }
+      }
+
+      // QA Demo mode: compute all summaries synchronously from local synthetic dataset
+      if (qaDemoDbRef.current && qaDemoModRef.current) {
+        const map: Record<string, StockCardSummary> = {};
+        for (const id of uniqueIds) {
+          map[id] = qaDemoModRef.current.calculateQaDemoStockCard(
+            qaDemoDbRef.current,
+            id,
+            startDate,
+            endDate
+          );
+        }
+        setStockCardBatchSummaries(map);
+        setPrintDoc(
+          uniqueIds.length === 1
+            ? { kind: 'stock-card', itemId: uniqueIds[0], startDate, endDate, paperSize }
+            : { kind: 'stock-cards', itemIds: uniqueIds, startDate, endDate, paperSize }
+        );
+        return;
+      }
+
+      // Live Supabase mode: fetch stock card summaries in bounded parallel batches
+      stockCardBatchBusyRef.current = true;
+      setStockCardBatchPrinting({ done: 0, total: uniqueIds.length });
+      const map: Record<string, StockCardSummary> = {};
+      const succeededIds: string[] = [];
+      let failedCount = 0;
+      let missingRpc = false;
+      let done = 0;
+
+      try {
+        const CONCURRENCY = 5;
+        for (let i = 0; i < uniqueIds.length; i += CONCURRENCY) {
+          const chunk = uniqueIds.slice(i, i + CONCURRENCY);
+          await Promise.all(
+            chunk.map(async (id) => {
+              try {
+                const expectedKey = `${id}|${startDate}|${endDate}`;
+                if (stockCardSummary && stockCardSummaryKey === expectedKey) {
+                  map[id] = stockCardSummary;
+                  succeededIds.push(id);
+                  return;
+                }
+                const res = await dataService.fetchStockCard(id, startDate, endDate);
+                if (res.rpcMissing) {
+                  missingRpc = true;
+                  succeededIds.push(id);
+                } else if (res.summary) {
+                  map[id] = res.summary;
+                  succeededIds.push(id);
+                } else {
+                  failedCount++;
+                }
+              } catch {
+                failedCount++;
+              } finally {
+                done += 1;
+                setStockCardBatchPrinting({ done, total: uniqueIds.length });
+              }
+            })
+          );
+        }
+
+        if (missingRpc) {
+          setReadRpcMissing(true);
+          pushToast(
+            'warning',
+            'RPC rpc_stock_card belum aktif; menggunakan transaksi yang sudah dimuat di layar.'
+          );
+        }
+
+        if (succeededIds.length === 0) {
+          pushToast('error', 'Gagal memuat data kartu stok dari server. Coba lagi.');
+          return;
+        }
+
+        if (failedCount > 0) {
+          pushToast(
+            'warning',
+            `${failedCount} kartu stok gagal dimuat dan dilewati. Mencetak ${succeededIds.length} kartu stok.`
+          );
+        }
+
+        const orderedSucceeded = uniqueIds.filter((id) => succeededIds.includes(id));
+        setStockCardBatchSummaries(map);
+        setPrintDoc(
+          orderedSucceeded.length === 1
+            ? {
+                kind: 'stock-card',
+                itemId: orderedSucceeded[0],
+                startDate,
+                endDate,
+                paperSize,
+              }
+            : {
+                kind: 'stock-cards',
+                itemIds: orderedSucceeded,
+                startDate,
+                endDate,
+                paperSize,
+              }
+        );
+      } finally {
+        stockCardBatchBusyRef.current = false;
+        setStockCardBatchPrinting(null);
+      }
+    },
+    [pushToast, stockCardSummary, stockCardSummaryKey]
   );
 
   const handleAuthenticated = useCallback(
@@ -2519,15 +2678,18 @@ function StokCekApp() {
             key={stockCardItemId ?? 'default'}
             items={db.items}
             batches={db.batches}
+            locations={db.locations}
             transactions={txRows}
             companyName={effectiveSettings.companyName}
             initialItemId={stockCardItemId}
             remoteSummary={stockCardSummary}
+            remoteSummaryKey={stockCardSummaryKey}
             remoteLoading={stockCardLoading}
             remoteError={stockCardError}
+            batchPrinting={stockCardBatchPrinting}
             onQueryChange={handleStockCardQueryChange}
-            onPrint={(itemId, startDate, endDate, paperSize) =>
-              setPrintDoc({ kind: 'stock-card', itemId, startDate, endDate, paperSize })
+            onPrintBatch={(itemIds, startDate, endDate, paperSize) =>
+              void handlePrintStockCardsBatch(itemIds, startDate, endDate, paperSize)
             }
           />
         )}
@@ -3226,7 +3388,12 @@ function StokCekApp() {
         transactions={txRows}
         purchaseRequests={db.purchaseRequests}
         stockCardSummaryOverride={
-          printDoc?.kind === 'stock-card' ? stockCardSummary : null
+          printDoc?.kind === 'stock-card'
+            ? (stockCardBatchSummaries?.[printDoc.itemId] ?? stockCardSummary)
+            : null
+        }
+        stockCardBatchSummaries={
+          printDoc?.kind === 'stock-cards' ? stockCardBatchSummaries : null
         }
       />
 

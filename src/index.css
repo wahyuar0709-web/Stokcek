@@ -362,6 +362,11 @@
     page-break-inside: avoid !important;
   }
 
+  #print-root .print-page-break {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+
   #print-root thead {
     display: table-header-group !important;
   }

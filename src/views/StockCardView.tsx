@@ -1,12 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, FileText, Printer } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Info,
+  Loader2,
+  Printer,
+  Search,
+  Square,
+  X,
+} from 'lucide-react';
 import { addDaysISO, formatDateID, getTodayWIB } from '../domain/dates';
 import { calculateStockCard, sortPositionsFEFO, type StockCardSummary } from '../domain/fefo';
 import { formatQty } from '../domain/qty';
 import type {
   InventoryItem,
   InventoryTransaction,
+  ItemCategory,
   StockBatch,
+  WarehouseLocation,
 } from '../types/inventory';
 import { CATEGORY_LABELS } from '../types/inventory';
 import { BarcodeSvg } from '../components/ui/BarcodeSvg';
@@ -14,6 +28,13 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { TxTypeText } from '../components/ui/StatusIndicators';
 
 export type StockCardPaperSize = 'A4' | 'A5';
+
+type StockStatusFilter = 'all' | 'in_stock' | 'out' | 'low';
+
+export interface BatchPrintProgress {
+  done: number;
+  total: number;
+}
 
 const STOCK_CARD_PAPER_STORAGE_KEY = 'stokcek_stockcard_paper';
 
@@ -29,15 +50,18 @@ function loadSavedPaperSize(): StockCardPaperSize {
 interface StockCardViewProps {
   items: InventoryItem[];
   batches: StockBatch[];
+  locations: WarehouseLocation[];
   transactions: InventoryTransaction[];
   companyName: string;
   initialItemId?: string;
   remoteSummary?: StockCardSummary | null;
+  remoteSummaryKey?: string | null;
   remoteLoading?: boolean;
   remoteError?: string | null;
+  batchPrinting?: BatchPrintProgress | null;
   onQueryChange?: (itemId: string, startDate: string, endDate: string) => void;
-  onPrint: (
-    itemId: string,
+  onPrintBatch: (
+    itemIds: string[],
     startDate: string,
     endDate: string,
     paperSize: StockCardPaperSize
@@ -47,22 +71,45 @@ interface StockCardViewProps {
 export const StockCardView: React.FC<StockCardViewProps> = ({
   items,
   batches,
+  locations,
   transactions,
   companyName,
   initialItemId,
   remoteSummary,
+  remoteSummaryKey,
   remoteLoading,
   remoteError,
+  batchPrinting,
   onQueryChange,
-  onPrint,
+  onPrintBatch,
 }) => {
   const today = getTodayWIB();
-  const [itemId, setItemId] = useState(initialItemId || items[0]?.id || '');
+  const initialDefaultId = useMemo(() => {
+    if (initialItemId && items.some((i) => i.id === initialItemId)) {
+      return initialItemId;
+    }
+    return items.find((i) => i.isActive)?.id ?? items[0]?.id ?? '';
+  }, [initialItemId, items]);
+
+  const [previewItemId, setPreviewItemId] = useState(initialDefaultId);
+  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+    initialDefaultId ? [initialDefaultId] : []
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [zoneFilter, setZoneFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | ItemCategory>('all');
+  const [stockFilter, setStockFilter] = useState<StockStatusFilter>('all');
+  const [showInactive, setShowInactive] = useState(() =>
+    Boolean(initialItemId && items.some((i) => i.id === initialItemId && !i.isActive))
+  );
+
   const [startDate, setStartDate] = useState(addDaysISO(today, -30));
   const [endDate, setEndDate] = useState(today);
   const [paperSize, setPaperSize] = useState<StockCardPaperSize>(() =>
     typeof window !== 'undefined' ? loadSavedPaperSize() : 'A4'
   );
+
+  const hasInactiveItems = useMemo(() => items.some((i) => !i.isActive), [items]);
 
   const handlePaperSizeChange = (next: StockCardPaperSize) => {
     setPaperSize(next);
@@ -73,12 +120,108 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
     }
   };
 
-  const selectedItem = useMemo(
-    () => items.find((i) => i.id === itemId) ?? items[0] ?? null,
-    [items, itemId]
+  const zones = useMemo(
+    () => Array.from(new Set(locations.map((l) => l.zone))).sort(),
+    [locations]
   );
 
+  const locZoneMap = useMemo(
+    () => new Map(locations.map((l) => [l.code, l.zone])),
+    [locations]
+  );
+
+  const visibleItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((it) => {
+      if (!showInactive && !it.isActive) return false;
+      if (zoneFilter !== 'all' && locZoneMap.get(it.defaultLocationCode) !== zoneFilter) {
+        return false;
+      }
+      if (categoryFilter !== 'all' && it.category !== categoryFilter) {
+        return false;
+      }
+      if (stockFilter === 'in_stock' && it.currentStock <= 0) return false;
+      if (stockFilter === 'out' && it.currentStock > 0) return false;
+      if (stockFilter === 'low' && it.currentStock > it.reorderPoint) return false;
+      if (q) {
+        const haystack = `${it.sku} ${it.name} ${it.defaultLocationCode} ${it.subCategory}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, showInactive, zoneFilter, categoryFilter, stockFilter, searchQuery, locZoneMap]);
+
+  const visibleIdSet = useMemo(
+    () => new Set(visibleItems.map((i) => i.id)),
+    [visibleItems]
+  );
+
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+
+  const hiddenSelectedCount = useMemo(
+    () => selectedIds.filter((id) => !visibleIdSet.has(id)).length,
+    [selectedIds, visibleIdSet]
+  );
+
+  const hasActiveFilters =
+    Boolean(searchQuery.trim()) ||
+    zoneFilter !== 'all' ||
+    categoryFilter !== 'all' ||
+    stockFilter !== 'all' ||
+    showInactive;
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setZoneFilter('all');
+    setCategoryFilter('all');
+    setStockFilter('all');
+    setShowInactive(false);
+  };
+
+  const toggleId = (id: string) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) {
+        return prev.filter((x) => x !== id);
+      }
+      return [...prev, id];
+    });
+  };
+
+  const selectAllVisible = () => {
+    const visibleIds = visibleItems.map((i) => i.id);
+    setSelectedIds(visibleIds);
+    if (visibleIds.length > 0 && !visibleIds.includes(previewItemId)) {
+      setPreviewItemId(visibleIds[0]);
+    }
+  };
+
+  const clearSelection = () => {
+    setSelectedIds([]);
+  };
+
+  const selectedItem = useMemo(
+    () =>
+      items.find((i) => i.id === previewItemId) ??
+      visibleItems[0] ??
+      items[0] ??
+      null,
+    [items, visibleItems, previewItemId]
+  );
+
+  const previewIndexInSelection = useMemo(() => {
+    if (!selectedItem) return -1;
+    return selectedIds.indexOf(selectedItem.id);
+  }, [selectedIds, selectedItem]);
+
+  const handleStepPreview = (delta: -1 | 1) => {
+    if (selectedIds.length === 0) return;
+    const currentIdx = previewIndexInSelection >= 0 ? previewIndexInSelection : 0;
+    const nextIdx = (currentIdx + delta + selectedIds.length) % selectedIds.length;
+    setPreviewItemId(selectedIds[nextIdx]);
+  };
+
   const invalidRange = Boolean(startDate && endDate && startDate > endDate);
+  const isBatchBusy = Boolean(batchPrinting);
 
   useEffect(() => {
     if (!onQueryChange || !selectedItem || !startDate || !endDate || invalidRange) return;
@@ -87,9 +230,12 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
 
   const summary = useMemo(() => {
     if (!selectedItem) return null;
-    if (remoteSummary) return remoteSummary;
+    const expectedKey = `${selectedItem.id}|${startDate}|${endDate}`;
+    if (remoteSummary && (!remoteSummaryKey || remoteSummaryKey === expectedKey)) {
+      return remoteSummary;
+    }
     return calculateStockCard(transactions, selectedItem.id, startDate, endDate);
-  }, [remoteSummary, transactions, selectedItem, startDate, endDate]);
+  }, [remoteSummary, remoteSummaryKey, transactions, selectedItem, startDate, endDate]);
 
   const activePositions = useMemo(() => {
     if (!selectedItem) return [];
@@ -112,61 +258,266 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
 
   const inputCls =
     'mt-1 w-full min-h-[44px] sm:min-h-[38px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none transition-colors';
+  const selectCls =
+    'min-h-[44px] sm:min-h-[38px] w-full rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-base sm:text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none transition-colors';
+  const isPreviewChecked = selectedIdSet.has(selectedItem.id);
+  const validSelectedIds = selectedIds.filter((id) => items.some((it) => it.id === id));
 
   return (
-    <div className="space-y-5">
-      {/* Controls */}
-      <div className="card-surface rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4 items-end">
-        <div className="sm:col-span-2 lg:col-span-6">
-          <label htmlFor="sc-item" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-            Pilih Barang
-          </label>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      {/* Selector & Filters Column */}
+      <div className="lg:col-span-5 card-surface rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
+            Pilih Barang untuk Kartu Stok
+          </h2>
+          <span className="font-mono text-xs tabular-nums text-[var(--color-text-muted)]">
+            {validSelectedIds.length} dipilih
+          </span>
+        </div>
+
+        {/* Search Input */}
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            aria-label="Cari barang untuk kartu stok"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Cari SKU, nama barang, atau rak..."
+            className="w-full min-h-[44px] sm:min-h-[38px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] pl-9 pr-9 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-primary)] focus:outline-none transition-colors"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label="Bersihkan pencarian"
+              className="absolute right-1 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+            >
+              <X className="h-4 w-4" strokeWidth={2} />
+            </button>
+          )}
+        </div>
+
+        {/* Filter Controls */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <select
-            id="sc-item"
-            value={selectedItem.id}
-            onChange={(e) => setItemId(e.target.value)}
-            className={inputCls}
+            aria-label="Filter zona rak kartu stok"
+            value={zoneFilter}
+            onChange={(e) => setZoneFilter(e.target.value)}
+            className={selectCls}
           >
-            {items.map((it) => (
-              <option key={it.id} value={it.id}>
-                {it.sku} — {it.name}
+            <option value="all">Semua Zona</option>
+            {zones.map((z) => (
+              <option key={z} value={z}>
+                Zona {z}
               </option>
             ))}
           </select>
+
+          <select
+            aria-label="Filter kategori barang kartu stok"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value as 'all' | ItemCategory)}
+            className={selectCls}
+          >
+            <option value="all">Semua Kategori</option>
+            <option value="raw_material">{CATEGORY_LABELS.raw_material}</option>
+            <option value="spare_part">{CATEGORY_LABELS.spare_part}</option>
+            <option value="tools_indirect">{CATEGORY_LABELS.tools_indirect}</option>
+          </select>
+
+          <select
+            aria-label="Filter status stok kartu stok"
+            value={stockFilter}
+            onChange={(e) => setStockFilter(e.target.value as StockStatusFilter)}
+            className={`${selectCls} sm:col-span-2`}
+          >
+            <option value="all">Semua Status Stok</option>
+            <option value="in_stock">Ada Stok (&gt; 0)</option>
+            <option value="low">Stok Rendah (&le; ROP)</option>
+            <option value="out">Stok Kosong (0)</option>
+          </select>
         </div>
-        <div className="lg:col-span-3">
-          <label htmlFor="sc-start" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-            Dari Tanggal
-          </label>
-          <input
-            id="sc-start"
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            className={`${inputCls} font-mono`}
-          />
+
+        {/* Bulk Selection Actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={visibleItems.length === 0 || isBatchBusy}
+              onClick={selectAllVisible}
+              className="min-h-[44px] sm:min-h-[36px] rounded-xl border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] transition-colors disabled:opacity-45"
+            >
+              Pilih Semua ({visibleItems.length})
+            </button>
+            <button
+              type="button"
+              disabled={validSelectedIds.length === 0 || isBatchBusy}
+              onClick={clearSelection}
+              className="min-h-[44px] sm:min-h-[36px] rounded-xl border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] transition-colors disabled:opacity-45"
+            >
+              Kosongkan
+            </button>
+          </div>
+          {hasInactiveItems && (
+            <label className="inline-flex items-center gap-1.5 text-xs text-[var(--color-text-secondary)] cursor-pointer select-none min-h-[36px]">
+              <input
+                type="checkbox"
+                checked={showInactive}
+                onChange={(e) => setShowInactive(e.target.checked)}
+                className="h-4 w-4 rounded border-[var(--color-border-strong)] accent-[var(--color-primary)]"
+              />
+              <span>Nonaktif</span>
+            </label>
+          )}
         </div>
-        <div className="lg:col-span-3">
-          <label htmlFor="sc-end" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
-            Sampai Tanggal
-          </label>
-          <input
-            id="sc-end"
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            className={`${inputCls} font-mono`}
-          />
+
+        {hiddenSelectedCount > 0 && (
+          <p className="text-[11px] text-[var(--color-text-secondary)]">
+            <span className="font-mono font-semibold text-[var(--color-primary)]">
+              {hiddenSelectedCount}
+            </span>{' '}
+            barang terpilih berada di luar filter saat ini dan tetap ikut dicetak.
+          </p>
+        )}
+
+        {/* Item Checklist */}
+        <div className="max-h-72 overflow-y-auto divide-y divide-[var(--color-border-default)] rounded-xl border border-[var(--color-border-default)]">
+          {visibleItems.length === 0 ? (
+            <div className="p-5 text-center space-y-2">
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                Tidak ada barang yang cocok dengan filter saat ini.
+              </p>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="min-h-[36px] rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-semibold text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
+                >
+                  Reset Filter
+                </button>
+              )}
+            </div>
+          ) : (
+            visibleItems.map((it) => {
+              const checked = selectedIdSet.has(it.id);
+              const isPreviewing = selectedItem.id === it.id;
+              return (
+                <div
+                  key={it.id}
+                  className={`flex items-center transition-colors ${
+                    isPreviewing
+                      ? 'bg-[var(--color-primary-soft)]/55'
+                      : 'hover:bg-[var(--color-bg-subtle)]/60'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={checked}
+                    aria-label={`${checked ? 'Batal pilih' : 'Pilih'} ${it.name} untuk cetak kartu stok`}
+                    disabled={isBatchBusy}
+                    onClick={() => {
+                      toggleId(it.id);
+                      if (!checked) {
+                        setPreviewItemId(it.id);
+                      }
+                    }}
+                    className="flex h-12 w-11 shrink-0 items-center justify-center disabled:opacity-50"
+                  >
+                    {checked ? (
+                      <CheckSquare
+                        className="h-4 w-4 text-[var(--color-primary)]"
+                        strokeWidth={2}
+                      />
+                    ) : (
+                      <Square
+                        className="h-4 w-4 text-[var(--color-text-muted)]"
+                        strokeWidth={1.75}
+                      />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewItemId(it.id)}
+                    className="min-w-0 flex-1 py-2.5 pr-3 text-left"
+                  >
+                    <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">
+                      {it.name}
+                      {!it.isActive && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-[var(--color-text-muted)]">
+                          (Nonaktif)
+                        </span>
+                      )}
+                    </p>
+                    <p className="font-mono text-xs text-[var(--color-text-muted)] truncate">
+                      {it.sku} · {it.defaultLocationCode || '—'} · Stok{' '}
+                      {formatQty(it.currentStock)} {it.unit}
+                    </p>
+                  </button>
+                </div>
+              );
+            })
+          )}
         </div>
-        <div className="sm:col-span-2 lg:col-span-12 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-[var(--color-border-default)] pt-3.5">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+
+        {/* Date Range & Paper Size */}
+        <div className="space-y-3 pt-2 border-t border-[var(--color-border-default)]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="sc-start"
+                className="block text-xs font-semibold text-[var(--color-text-secondary)]"
+              >
+                Dari Tanggal
+              </label>
+              <input
+                id="sc-start"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className={`${inputCls} font-mono`}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="sc-end"
+                className="block text-xs font-semibold text-[var(--color-text-secondary)]"
+              >
+                Sampai Tanggal
+              </label>
+              <input
+                id="sc-end"
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className={`${inputCls} font-mono`}
+              />
+            </div>
+          </div>
+
+          {invalidRange && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} />
+              &ldquo;Dari Tanggal&rdquo; tidak boleh lebih baru dari &ldquo;Sampai Tanggal&rdquo;.
+            </div>
+          )}
+
+          <div className="flex flex-col gap-1.5">
             <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
               Ukuran Kertas
             </span>
             <div
               role="group"
               aria-label="Pilih ukuran kertas cetak kartu stok"
-              className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] p-1 sm:inline-flex"
+              className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] p-1"
             >
               {(['A4', 'A5'] as const).map((size) => {
                 const active = paperSize === size;
@@ -176,7 +527,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
                     type="button"
                     aria-pressed={active}
                     onClick={() => handlePaperSizeChange(size)}
-                    className={`min-h-[44px] sm:min-h-[34px] rounded-lg px-3.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                    className={`min-h-[44px] sm:min-h-[34px] rounded-lg px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
                       active
                         ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] shadow-sm ring-1 ring-[var(--color-primary)]/30'
                         : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
@@ -188,93 +539,192 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
               })}
             </div>
           </div>
-          <button
-            type="button"
-            disabled={invalidRange}
-            onClick={() => onPrint(selectedItem.id, startDate, endDate, paperSize)}
-            className="w-full sm:w-auto min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-45 whitespace-nowrap"
-          >
-            <Printer className="h-4 w-4" strokeWidth={2} />
-            Cetak / Simpan PDF ({paperSize})
-          </button>
+
+          {/* Sheet Calculation Info Box */}
+          <div className="flex items-start gap-2 rounded-xl border border-[var(--color-primary)]/25 bg-[var(--color-primary-soft)]/70 px-3 py-2.5 text-xs text-[var(--color-text-primary)]">
+            <Info
+              className="h-4 w-4 shrink-0 text-[var(--color-primary)] mt-0.5"
+              strokeWidth={1.75}
+            />
+            <div className="space-y-0.5">
+              {validSelectedIds.length > 0 ? (
+                <>
+                  <p className="font-semibold">
+                    <span className="font-mono">{validSelectedIds.length}</span> kartu stok dipilih
+                    → minimal{' '}
+                    <span className="font-mono text-[var(--color-primary)]">
+                      {validSelectedIds.length} lembar {paperSize}
+                    </span>
+                  </p>
+                  <p className="text-[var(--color-text-secondary)]">
+                    Setiap barang dimulai pada halaman baru. Jika mutasi panjang, tabel otomatis
+                    berlanjut ke halaman berikutnya.
+                  </p>
+                  {validSelectedIds.length > 30 && (
+                    <p className="text-[var(--color-warning)] font-medium">
+                      Jumlah cetak besar — menyiapkan {validSelectedIds.length} kartu stok dapat
+                      memerlukan beberapa detik.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-[var(--color-text-secondary)]">
+                  Centang minimal satu barang untuk mencetak kartu stok secara satuan atau massal.
+                </p>
+              )}
+            </div>
+          </div>
         </div>
-        {invalidRange && (
-          <div
-            role="alert"
-            className="sm:col-span-2 lg:col-span-12 flex items-center gap-2 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} />
-            Rentang tanggal tidak valid: "Dari Tanggal" tidak boleh lebih baru dari "Sampai Tanggal".
-          </div>
-        )}
-        {remoteError && !invalidRange && (
-          <div
-            role="alert"
-            className="sm:col-span-2 lg:col-span-12 flex items-center gap-2 rounded-lg border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--color-warning)]"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} />
-            {remoteError}
-          </div>
-        )}
-        {remoteLoading && !invalidRange && (
-          <div className="sm:col-span-2 lg:col-span-12 text-xs text-[var(--color-text-secondary)]">
-            Menghitung saldo awal &amp; mutasi dari Supabase...
-          </div>
-        )}
+
+        {/* Primary Batch Print Button */}
+        <button
+          type="button"
+          disabled={invalidRange || validSelectedIds.length === 0 || isBatchBusy}
+          aria-busy={isBatchBusy}
+          onClick={() => onPrintBatch(validSelectedIds, startDate, endDate, paperSize)}
+          className="w-full min-h-[48px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-45"
+        >
+          {batchPrinting ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+              Menyiapkan {batchPrinting.done}/{batchPrinting.total} Kartu Stok...
+            </>
+          ) : (
+            <>
+              <Printer className="h-4 w-4" strokeWidth={2} />
+              {validSelectedIds.length === 0
+                ? 'Pilih Barang untuk Cetak'
+                : `Cetak ${validSelectedIds.length} Kartu Stok (${paperSize})`}
+            </>
+          )}
+        </button>
       </div>
 
-      {/* Preview Sheet */}
-      <div className="card-surface rounded-2xl p-5 sm:p-6 space-y-5">
+      {/* Live Preview Sheet */}
+      <div className="lg:col-span-7 card-surface rounded-2xl p-4 sm:p-6 space-y-5">
+        {validSelectedIds.length > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] px-3 py-2 text-xs">
+            <span className="text-[var(--color-text-secondary)]">
+              {previewIndexInSelection >= 0 ? (
+                <>
+                  Pratinjau barang terpilih{' '}
+                  <span className="font-mono font-semibold text-[var(--color-text-primary)]">
+                    {previewIndexInSelection + 1} / {validSelectedIds.length}
+                  </span>
+                </>
+              ) : (
+                <>
+                  Menampilkan pratinjau di luar daftar cetak ({validSelectedIds.length} barang
+                  terpilih).
+                </>
+              )}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleStepPreview(-1)}
+                aria-label="Pratinjau barang terpilih sebelumnya"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold hover:bg-[var(--color-bg-canvas)]"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2} />
+                Prev
+              </button>
+              <button
+                type="button"
+                onClick={() => handleStepPreview(1)}
+                aria-label="Pratinjau barang terpilih berikutnya"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold hover:bg-[var(--color-bg-canvas)]"
+              >
+                Next
+                <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} />
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-[var(--color-border-default)] pb-4">
-          <div>
-            <p className="text-xs font-semibold text-[var(--color-text-muted)]">
-              {companyName}
-            </p>
-            <h2 className="mt-0.5 text-lg font-bold text-[var(--color-text-primary)]">
+          <div className="min-w-0 space-y-1">
+            <p className="text-xs font-semibold text-[var(--color-text-muted)]">{companyName}</p>
+            <h2 className="text-lg font-bold text-[var(--color-text-primary)] break-words">
               Kartu Stok — {selectedItem.name}
             </h2>
-            <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+            <p className="text-xs text-[var(--color-text-secondary)]">
               <span className="font-mono font-semibold">{selectedItem.sku}</span> ·{' '}
               {CATEGORY_LABELS[selectedItem.category]} · Rak{' '}
               <span className="font-mono">{selectedItem.defaultLocationCode}</span> · Satuan{' '}
               {selectedItem.unit}
             </p>
+            <div className="pt-1">
+              <button
+                type="button"
+                aria-pressed={isPreviewChecked}
+                disabled={isBatchBusy}
+                onClick={() => toggleId(selectedItem.id)}
+                className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                  isPreviewChecked
+                    ? 'border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+                    : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                }`}
+              >
+                {isPreviewChecked ? (
+                  <CheckSquare className="h-3.5 w-3.5" strokeWidth={2} />
+                ) : (
+                  <Square className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
+                {isPreviewChecked ? 'Ikut Dicetak' : 'Centang untuk Cetak'}
+              </button>
+            </div>
           </div>
           <div className="w-40 rounded-xl border border-[var(--color-border-default)] bg-white p-2 shrink-0">
             <BarcodeSvg value={selectedItem.sku} height={36} />
           </div>
         </div>
 
+        {remoteError && !invalidRange && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-lg border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--color-warning)]"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" strokeWidth={2} />
+            {remoteError}
+          </div>
+        )}
+        {remoteLoading && !invalidRange && (
+          <div className="text-xs text-[var(--color-text-secondary)]">
+            Menghitung saldo awal &amp; mutasi dari Supabase...
+          </div>
+        )}
+
         {/* Summary KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-sm">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3 text-sm">
           <div className="rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-text-secondary)]">Saldo Awal</p>
-            <p className="mt-1 font-mono text-lg font-bold tabular-nums">
+            <p className="mt-1 font-mono text-base sm:text-lg font-bold tabular-nums">
               {formatQty(summary.openingBalance, selectedItem.unit)}
             </p>
           </div>
           <div className="rounded-xl border border-[var(--color-success)]/20 bg-[var(--color-success-soft)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-success)]">Total Masuk</p>
-            <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-success)]">
+            <p className="mt-1 font-mono text-base sm:text-lg font-bold tabular-nums text-[var(--color-success)]">
               +{formatQty(summary.totalIn)}
             </p>
           </div>
           <div className="rounded-xl border border-[var(--color-danger)]/20 bg-[var(--color-danger-soft)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-danger)]">Total Keluar</p>
-            <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-danger)]">
+            <p className="mt-1 font-mono text-base sm:text-lg font-bold tabular-nums text-[var(--color-danger)]">
               −{formatQty(summary.totalOut)}
             </p>
           </div>
           <div className="rounded-xl border border-[var(--color-warning)]/20 bg-[var(--color-warning-soft)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-warning)]">Penyesuaian</p>
-            <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-warning)]">
+            <p className="mt-1 font-mono text-base sm:text-lg font-bold tabular-nums text-[var(--color-warning)]">
               {summary.totalAdjustNet > 0 ? '+' : summary.totalAdjustNet < 0 ? '−' : ''}
               {formatQty(Math.abs(summary.totalAdjustNet))}
             </p>
           </div>
           <div className="col-span-2 sm:col-span-1 rounded-xl border border-[var(--color-primary)]/20 bg-[var(--color-primary-soft)] p-3.5">
             <p className="text-[11px] font-medium text-[var(--color-primary)]">Saldo Akhir</p>
-            <p className="mt-1 font-mono text-lg font-bold tabular-nums text-[var(--color-primary)]">
+            <p className="mt-1 font-mono text-base sm:text-lg font-bold tabular-nums text-[var(--color-primary)]">
               {formatQty(summary.closingBalance, selectedItem.unit)}
             </p>
           </div>
@@ -301,7 +751,10 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
                   ? `${tx.fromLocation} → ${tx.toLocation}`
                   : tx.toLocation || tx.fromLocation || '—';
               return (
-                <div key={tx.id} className="bg-[var(--color-bg-surface)] px-3.5 py-3 space-y-1.5">
+                <div
+                  key={tx.id}
+                  className="bg-[var(--color-bg-surface)] px-3.5 py-3 space-y-1.5"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
                       <span className="text-xs font-medium text-[var(--color-text-secondary)] whitespace-nowrap">
@@ -380,7 +833,10 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
               </tr>
               {summary.rows.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-6 text-center text-sm text-[var(--color-text-muted)]">
+                  <td
+                    colSpan={7}
+                    className="py-6 text-center text-sm text-[var(--color-text-muted)]"
+                  >
                     Tidak ada pergerakan pada rentang tanggal ini.
                   </td>
                 </tr>
@@ -400,7 +856,10 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
                         : tx.toLocation || tx.fromLocation || '—'}
                     </td>
                     <td className="py-2.5 px-3 text-xs text-[var(--color-text-secondary)]">
-                      <span className="font-mono text-[var(--color-text-primary)]">{tx.referenceDoc}</span> · {tx.counterparty}
+                      <span className="font-mono text-[var(--color-text-primary)]">
+                        {tx.referenceDoc}
+                      </span>{' '}
+                      · {tx.counterparty}
                       {tx.reason ? ` (${tx.reason})` : ''}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[var(--color-success)]">
@@ -425,7 +884,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
             <h3 className="text-xs font-semibold text-[var(--color-text-secondary)] mb-2">
               Posisi Lot / Bin Aktif Saat Ini (Urutan FEFO)
             </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {activePositions.map((pos) => (
                 <div
                   key={pos.id}

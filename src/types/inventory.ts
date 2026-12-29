@@ -239,6 +239,13 @@ export type PrintDocument =
       paperSize?: 'A4' | 'A5';
     }
   | {
+      kind: 'stock-cards';
+      itemIds: string[];
+      startDate: string;
+      endDate: string;
+      paperSize?: 'A4' | 'A5';
+    }
+  | {
       kind: 'labels';
       itemIds: string[];
       format: import('../domain/labelFormats').LabelFormat;
