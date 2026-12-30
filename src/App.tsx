@@ -33,6 +33,7 @@ import { useTheme } from './hooks/useTheme';
 import { buildAppUrl, parseAppUrl } from './utils/urlRoute';
 import { buildPrintPdfTitle } from './utils/printTitle';
 import { downloadRackLabelsPdf, downloadSkuLabelsPdf } from './utils/labelPdfExport';
+import { downloadRackListsPdf } from './utils/rackListPdfExport';
 import { playToastFeedback } from './utils/soundFeedback';
 import { authService, AuthServiceError } from './services/authService';
 import { backupService } from './services/backupService';
@@ -2720,6 +2721,25 @@ function StokCekApp() {
             onPrintBatch={(itemIds, startDate, endDate, paperSize, template) =>
               void handlePrintStockCardsBatch(itemIds, startDate, endDate, paperSize, template)
             }
+            onPrintRackLists={({ locationCodes, paperSize, onlyLowQty, includeZeroDefault }) =>
+              setPrintDoc({
+                kind: 'rack-lists',
+                locationCodes,
+                paperSize,
+                onlyLowQty,
+                includeZeroDefault,
+              })
+            }
+            onDownloadRackListsPdf={(manifests, paperSize) => {
+              if (manifests.length === 0) return;
+              const filename = downloadRackListsPdf({
+                manifests,
+                settings: effectiveSettings,
+                paperSize,
+                printedDateISO: getTodayWIB(),
+              });
+              pushToast('success', `PDF daftar isi rak tersimpan: ${filename}`);
+            }}
           />
         )}
 

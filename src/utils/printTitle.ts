@@ -41,6 +41,11 @@ export function buildPrintPdfTitle(
       return range ? `${prefix}_${range}` : prefix;
     }
 
+    case 'rack-lists': {
+      const range = formatCodeRange(doc.locationCodes, 'rak');
+      return range ? `Daftar-Rak_${range}` : 'Daftar-Rak';
+    }
+
     case 'labels': {
       const skus = doc.itemIds.map((id) => itemsById.get(id)?.sku ?? id);
       const range = formatCodeRange(skus, 'item');

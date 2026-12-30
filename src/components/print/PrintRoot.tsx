@@ -7,6 +7,7 @@ import {
   formatRackZoneBadge,
   LABEL_FORMAT_META,
 } from '../../domain/labelFormats';
+import { buildRackManifests, type RackManifest } from '../../domain/rackList';
 import type {
   InventoryItem,
   InventoryTransaction,
@@ -241,6 +242,108 @@ const BinCardSheet: React.FC<{
       <p className={`${isA5 ? 'text-[7.5px] mt-1.5' : 'text-[9px] mt-2'} text-neutral-700 flex items-center justify-between gap-2`}>
         <span>Jika lembar penuh, salin angka Sisa terakhir ke baris paling atas lembar berikutnya.</span>
         <span className="font-mono shrink-0">{CATEGORY_LABELS[item.category]}</span>
+      </p>
+    </section>
+  );
+};
+
+const RackListSheet: React.FC<{
+  manifest: RackManifest;
+  settings: WarehouseSettings;
+  printedAt: string;
+  paperSize: 'A4' | 'A5';
+  pageBreakBefore?: boolean;
+}> = ({ manifest, settings, printedAt, paperSize, pageBreakBefore = false }) => {
+  const isA5 = paperSize === 'A5';
+  const headCls = isA5
+    ? 'border border-black px-1 py-1 text-[8px] font-bold bg-neutral-100'
+    : 'border border-black px-1.5 py-1.5 text-[10px] font-bold bg-neutral-100';
+  const cellCls = isA5
+    ? 'border border-black px-1 py-0.5 text-[8px] leading-tight align-middle'
+    : 'border border-black px-1.5 py-1 text-[9.5px] leading-tight align-middle';
+  const rowHeightCls = isA5 ? 'h-[8.5mm]' : 'h-[10mm]';
+  const zoneBadge = formatRackZoneBadge(manifest.zone);
+  const subtitle = formatRackLabelSubtitle(manifest);
+
+  return (
+    <section className={pageBreakBefore ? 'print-page-break' : undefined}>
+      <div
+        className={`flex items-start justify-between gap-2 border-b-2 border-black ${
+          isA5 ? 'pb-1.5 mb-2' : 'pb-2 mb-2.5'
+        }`}
+      >
+        <div className="min-w-0">
+          <p className={`${isA5 ? 'text-[9px]' : 'text-[11px]'} font-bold uppercase tracking-wider`}>
+            {settings.companyName}
+          </p>
+          <h1 className={`${isA5 ? 'text-sm' : 'text-lg'} font-bold leading-tight mt-0.5`}>
+            DAFTAR ISI RAK: <span className="font-mono">{manifest.locationCode}</span>
+          </h1>
+          <p className={`${isA5 ? 'text-[8px]' : 'text-[10px]'} mt-0.5 text-neutral-800`}>
+            {zoneBadge} · {subtitle} ·{' '}
+            <span className="font-semibold">{manifest.items.length} SKU</span> · Dicetak: {printedAt}
+          </p>
+          <p className={`${isA5 ? 'text-[7px]' : 'text-[9px]'} text-neutral-600`}>
+            Log Ambil Cepat (Model B) — Khusus Sparepart &amp; Slow-Moving
+          </p>
+        </div>
+        <div className={`${isA5 ? 'w-28' : 'w-36'} shrink-0`}>
+          <BarcodeSvg value={manifest.locationCode} height={isA5 ? 24 : 30} />
+        </div>
+      </div>
+
+      <table className="w-full border border-black border-collapse table-fixed">
+        <thead>
+          <tr>
+            <th className={`${headCls} text-center ${isA5 ? 'w-[22px]' : 'w-[28px]'}`}>No</th>
+            <th className={`${headCls} text-left ${isA5 ? 'w-[72px]' : 'w-[96px]'}`}>SKU</th>
+            <th className={`${headCls} text-left`}>Nama Barang</th>
+            <th className={`${headCls} text-right ${isA5 ? 'w-[42px]' : 'w-[56px]'}`}>Stok</th>
+            <th className={`${headCls} text-center ${isA5 ? 'w-[48px]' : 'w-[66px]'}`}>Tgl Ambil</th>
+            <th className={`${headCls} text-center ${isA5 ? 'w-[28px]' : 'w-[36px]'}`}>Qty</th>
+            <th className={`${headCls} text-center ${isA5 ? 'w-[58px]' : 'w-[86px]'}`}>Penerima / Mesin</th>
+            <th className={`${headCls} text-center ${isA5 ? 'w-[32px]' : 'w-[44px]'}`}>Paraf</th>
+          </tr>
+        </thead>
+        <tbody>
+          {manifest.items.map((it, idx) => (
+            <tr key={it.itemId} className={`${rowHeightCls} print-avoid-break`}>
+              <td className={`${cellCls} text-center font-mono text-neutral-600`}>{idx + 1}</td>
+              <td className={`${cellCls} font-mono font-bold break-all`}>{it.sku}</td>
+              <td className={`${cellCls} break-words`}>
+                <span className="font-semibold">{it.name}</span>
+                {it.specification ? (
+                  <span className="text-neutral-700"> — {it.specification}</span>
+                ) : null}
+              </td>
+              <td className={`${cellCls} text-right font-mono tabular-nums font-bold whitespace-nowrap`}>
+                {formatQty(it.qtyInRack)} {it.unit}
+              </td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+            </tr>
+          ))}
+          {[0, 1].map((blankIdx) => (
+            <tr key={`blank-${blankIdx}`} className={`${rowHeightCls} print-avoid-break`}>
+              <td className={`${cellCls} text-center font-mono text-neutral-400`}>
+                {manifest.items.length + blankIdx + 1}
+              </td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+              <td className={cellCls}>&nbsp;</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <p className={`${isA5 ? 'text-[7px] mt-1.5' : 'text-[9px] mt-2'} text-neutral-700`}>
+        Saat mengambil barang, catat Tgl Ambil, Qty, Penerima/Mesin &amp; Paraf (atau scan barcode rak di atas).
       </p>
     </section>
   );
@@ -536,6 +639,43 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
             />
           );
         })}
+      </div>
+    );
+  }
+
+  if (doc.kind === 'rack-lists') {
+    const paperSize = doc.paperSize ?? 'A4';
+    const isA5 = paperSize === 'A5';
+    const manifests = buildRackManifests(items, batches, locations, {
+      locationCodes: doc.locationCodes,
+      onlyLowQty: doc.onlyLowQty,
+      includeZeroDefault: doc.includeZeroDefault,
+    });
+    if (manifests.length === 0) return <div id="print-root" />;
+
+    return (
+      <div
+        id="print-root"
+        data-paper-size={paperSize}
+        data-stockcard-template="rack-list"
+        className="text-black bg-white"
+      >
+        <style>{
+          isA5
+            ? '@media print { @page { size: A5 portrait; margin: 7mm; } }'
+            : '@media print { @page { size: A4 portrait; margin: 10mm; } }'
+        }</style>
+
+        {manifests.map((manifest, idx) => (
+          <RackListSheet
+            key={manifest.locationCode}
+            manifest={manifest}
+            settings={settings}
+            printedAt={printedAt}
+            paperSize={paperSize}
+            pageBreakBefore={idx > 0}
+          />
+        ))}
       </div>
     );
   }

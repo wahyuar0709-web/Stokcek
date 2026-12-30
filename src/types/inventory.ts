@@ -230,7 +230,7 @@ export type AppRoute =
   | 'labels'
   | 'settings';
 
-export type StockCardTemplate = 'bin-card' | 'ledger';
+export type StockCardTemplate = 'bin-card' | 'ledger' | 'rack-list';
 
 export type PrintDocument =
   | {
@@ -248,6 +248,13 @@ export type PrintDocument =
       endDate: string;
       paperSize?: 'A4' | 'A5';
       template?: StockCardTemplate;
+    }
+  | {
+      kind: 'rack-lists';
+      locationCodes: string[];
+      paperSize?: 'A4' | 'A5';
+      onlyLowQty?: boolean;
+      includeZeroDefault?: boolean;
     }
   | {
       kind: 'labels';

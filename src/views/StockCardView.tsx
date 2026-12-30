@@ -27,6 +27,11 @@ import { CATEGORY_LABELS } from '../types/inventory';
 import { BarcodeSvg } from '../components/ui/BarcodeSvg';
 import { EmptyState } from '../components/ui/EmptyState';
 import { TxTypeText } from '../components/ui/StatusIndicators';
+import {
+  RackListPanel,
+  type RackListPrintOptions,
+} from '../components/stockcard/RackListPanel';
+import type { RackManifest } from '../domain/rackList';
 
 export type StockCardPaperSize = 'A4' | 'A5';
 
@@ -52,7 +57,9 @@ function loadSavedPaperSize(): StockCardPaperSize {
 function loadSavedTemplate(): StockCardTemplate {
   try {
     const raw = window.localStorage.getItem(STOCK_CARD_TEMPLATE_STORAGE_KEY);
-    return raw === 'ledger' ? 'ledger' : 'bin-card';
+    if (raw === 'ledger') return 'ledger';
+    if (raw === 'rack-list') return 'rack-list';
+    return 'bin-card';
   } catch {
     return 'bin-card';
   }
@@ -78,6 +85,8 @@ interface StockCardViewProps {
     paperSize: StockCardPaperSize,
     template: StockCardTemplate
   ) => void;
+  onPrintRackLists?: (options: RackListPrintOptions) => void;
+  onDownloadRackListsPdf?: (manifests: RackManifest[], paperSize: StockCardPaperSize) => void;
 }
 
 export const StockCardView: React.FC<StockCardViewProps> = ({
@@ -94,6 +103,8 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
   batchPrinting,
   onQueryChange,
   onPrintBatch,
+  onPrintRackLists,
+  onDownloadRackListsPdf,
 }) => {
   const today = getTodayWIB();
   const initialDefaultId = useMemo(() => {
@@ -120,9 +131,11 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
   const [paperSize, setPaperSize] = useState<StockCardPaperSize>(() =>
     typeof window !== 'undefined' ? loadSavedPaperSize() : 'A4'
   );
-  const [template, setTemplate] = useState<StockCardTemplate>(() =>
-    typeof window !== 'undefined' ? loadSavedTemplate() : 'bin-card'
-  );
+  const [template, setTemplate] = useState<StockCardTemplate>(() => {
+    if (typeof window === 'undefined') return 'bin-card';
+    const saved = loadSavedTemplate();
+    return initialItemId && saved === 'rack-list' ? 'bin-card' : saved;
+  });
 
   const hasInactiveItems = useMemo(() => items.some((i) => !i.isActive), [items]);
 
@@ -286,6 +299,56 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
     'min-h-[44px] sm:min-h-[38px] w-full rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-base sm:text-sm text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none transition-colors';
   const isPreviewChecked = selectedIdSet.has(selectedItem.id);
   const validSelectedIds = selectedIds.filter((id) => items.some((it) => it.id === id));
+
+  const templateSelector = (
+    <div
+      role="group"
+      aria-label="Pilih format cetak kartu stok atau daftar isi rak"
+      className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] p-1"
+    >
+      {(
+        [
+          { id: 'bin-card', label: 'Kartu Rak' },
+          { id: 'ledger', label: 'Laporan Mutasi' },
+          { id: 'rack-list', label: 'Daftar Isi Rak' },
+        ] as const
+      ).map((opt) => {
+        const active = template === opt.id;
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            aria-pressed={active}
+            data-testid={`stockcard-template-${opt.id}`}
+            onClick={() => handleTemplateChange(opt.id)}
+            className={`min-h-[44px] sm:min-h-[34px] rounded-lg px-2 text-xs font-semibold transition-all whitespace-nowrap ${
+              active
+                ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] shadow-sm ring-1 ring-[var(--color-primary)]/30'
+                : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+            }`}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (template === 'rack-list' && onPrintRackLists && onDownloadRackListsPdf) {
+    return (
+      <RackListPanel
+        items={items}
+        batches={batches}
+        locations={locations}
+        companyName={companyName}
+        paperSize={paperSize}
+        onPaperSizeChange={handlePaperSizeChange}
+        templateSelector={templateSelector}
+        onPrintRackLists={onPrintRackLists}
+        onDownloadRackListsPdf={onDownloadRackListsPdf}
+      />
+    );
+  }
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -536,38 +599,9 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
 
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-semibold text-[var(--color-text-secondary)]">
-              Format Kartu Stok
+              Format Dokumen Cetak
             </span>
-            <div
-              role="group"
-              aria-label="Pilih format cetak kartu stok"
-              className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] p-1"
-            >
-              {(
-                [
-                  { id: 'bin-card', label: 'Kartu Rak (Tulis Tangan)' },
-                  { id: 'ledger', label: 'Laporan Mutasi' },
-                ] as const
-              ).map((opt) => {
-                const active = template === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={active}
-                    data-testid={`stockcard-template-${opt.id}`}
-                    onClick={() => handleTemplateChange(opt.id)}
-                    className={`min-h-[44px] sm:min-h-[34px] rounded-lg px-2.5 text-xs font-semibold transition-all whitespace-nowrap ${
-                      active
-                        ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] shadow-sm ring-1 ring-[var(--color-primary)]/30'
-                        : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+            {templateSelector}
           </div>
 
           <div className="flex flex-col gap-1.5">
