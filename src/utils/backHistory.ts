@@ -19,6 +19,8 @@ const closedAwaitingBack = new Set<string>();
 let flushTimer: number | null = null;
 /** Counts in-flight programmatic history.go(-n) calls so popstate ignores them. */
 let pendingSyntheticBacks = 0;
+/** Latest same-path URL written via replaceState while an overlay was open/closing. */
+let pendingRestoreUrl: string | null = null;
 
 function readHistoryOverlayId(): string | null {
   if (typeof window === 'undefined') return null;
@@ -56,6 +58,7 @@ function flushClosedOverlays() {
   if (!currentId || !closedAwaitingBack.has(currentId)) {
     // Route change, logout, or another overlay replaced the top history entry.
     closedAwaitingBack.clear();
+    pendingRestoreUrl = null;
     return;
   }
 
@@ -73,6 +76,8 @@ function flushClosedOverlays() {
   if (popCount > 0) {
     pendingSyntheticBacks++;
     window.history.go(-popCount);
+  } else {
+    pendingRestoreUrl = null;
   }
 }
 
@@ -91,6 +96,22 @@ export function notifyRoutePushed() {
   cancelFlush();
   closedAwaitingBack.clear();
   pushedHistoryIds = [];
+  pendingRestoreUrl = null;
+}
+
+/**
+ * Call after a same-path `history.replaceState` URL update (e.g. `?loc=` from a
+ * scan that also closes the scanner modal) so popping the closing overlay entry
+ * does not revert the address bar to the pre-scan query string.
+ */
+export function notifyRouteQueryUpdated(nextUrl: string) {
+  if (
+    closedAwaitingBack.size > 0 ||
+    pendingSyntheticBacks > 0 ||
+    pushedHistoryIds.length > 0
+  ) {
+    pendingRestoreUrl = nextUrl;
+  }
 }
 
 /**
@@ -102,6 +123,7 @@ export function resetOverlayHistory() {
   pushedHistoryIds = [];
   overlayStack.length = 0;
   pendingSyntheticBacks = 0;
+  pendingRestoreUrl = null;
 }
 
 /**
@@ -111,6 +133,16 @@ export function resetOverlayHistory() {
 export function handleOverlayPopState(): boolean {
   if (pendingSyntheticBacks > 0) {
     pendingSyntheticBacks--;
+    if (pendingRestoreUrl) {
+      const restoreUrl = pendingRestoreUrl;
+      pendingRestoreUrl = null;
+      if (
+        typeof window !== 'undefined' &&
+        restoreUrl.split('?')[0] === window.location.pathname
+      ) {
+        window.history.replaceState(window.history.state ?? null, '', restoreUrl);
+      }
+    }
     return true;
   }
 
@@ -140,6 +172,7 @@ export function handleOverlayPopState(): boolean {
     pushedHistoryIds = pushedHistoryIds.filter((pid) => pid !== top.id);
   }
   closedAwaitingBack.delete(top.id);
+  pendingRestoreUrl = null;
   top.onClose();
   return true;
 }
@@ -166,6 +199,7 @@ function registerOverlay(onClose: () => void, isDisabled: () => boolean): Overla
       pushedHistoryIds.push(id);
     }
     closedAwaitingBack.delete(currentId);
+    pendingRestoreUrl = null;
     writeHistoryOverlay('replace', id);
   } else {
     pushedHistoryIds.push(id);

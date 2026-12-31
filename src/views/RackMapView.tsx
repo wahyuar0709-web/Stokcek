@@ -169,6 +169,7 @@ interface RackMapViewProps {
   onPlaceFromLocation?: (fromLocationCode: string) => void;
   onOpenScanner?: () => void;
   scannedLocationSignal?: { locationCode: string; seq: number } | null;
+  scannedItemSignal?: { itemId: string; seq: number } | null;
   onBinReceive?: (rawLocationCode: string, itemId?: string) => void;
   onBinIssue?: (itemId: string, rawLocationCodes: string[], binLabel?: string) => void;
   onBinTransfer?: (rawLocationCodes: string[], positions: StockBatch[]) => void;
@@ -198,6 +199,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
   onPlaceFromLocation,
   onOpenScanner,
   scannedLocationSignal,
+  scannedItemSignal,
   onBinReceive,
   onBinIssue,
   onBinTransfer,
@@ -380,6 +382,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
 
   const rackBtnRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const lastScanLocSeqRef = useRef(scannedLocationSignal?.seq ?? 0);
+  const lastScanItemSeqRef = useRef(scannedItemSignal?.seq ?? 0);
   const prevInitialLocRef = useRef<string | undefined>(initialLocationCode?.trim().toUpperCase());
   const prevInitialItemRef = useRef<string | undefined>(initialItemId);
 
@@ -449,6 +452,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     if (!raw) return;
 
     prevInitialLocRef.current = raw;
+    prevInitialItemRef.current = undefined;
     setFocusedItemId(null);
     setSearchQuery('');
     setSearchFocused(false);
@@ -465,6 +469,40 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     }
     setAnimNonce((n) => n + 1);
   }, [scannedLocationSignal]);
+
+  // Highlight scanned SKU repeatedly even if the same SKU was already selected
+  useEffect(() => {
+    if (
+      !scannedItemSignal ||
+      scannedItemSignal.seq === lastScanItemSeqRef.current
+    ) {
+      return;
+    }
+    lastScanItemSeqRef.current = scannedItemSignal.seq;
+    const item = activeItems.find((i) => i.id === scannedItemSignal.itemId);
+    if (!item) return;
+
+    prevInitialItemRef.current = item.id;
+    prevInitialLocRef.current = undefined;
+    setFocusedItemId(item.id);
+    setSearchQuery(`${item.sku} — ${item.name}`);
+    setSearchFocused(false);
+    setPanelTab('item');
+    setIssuePickerOpen(false);
+
+    const placements = getItemMapPlacements(item, batches);
+    if (placements.length > 0) {
+      const first = placements[0];
+      if (first.slot) {
+        setSelectedOtherArea(null);
+        setSelectedRack(first.slot.rackNumber);
+        setSelectedBinCode(first.slot.canonicalCode);
+      } else {
+        setSelectedOtherArea(first.rawCode);
+      }
+    }
+    setAnimNonce((n) => n + 1);
+  }, [scannedItemSignal, activeItems, batches]);
 
   // Close issue item picker whenever active bin changes
   useEffect(() => {

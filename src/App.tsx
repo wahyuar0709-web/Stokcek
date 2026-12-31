@@ -77,6 +77,7 @@ import { AppShell } from './components/layout/AppShell';
 import {
   handleOverlayPopState,
   notifyRoutePushed,
+  notifyRouteQueryUpdated,
   resetOverlayHistory,
 } from './utils/backHistory';
 import { ItemDetailDrawer } from './components/modals/ItemDetailDrawer';
@@ -273,6 +274,10 @@ function StokCekApp() {
   } | null>(null);
   const [rackMapLocScanSignal, setRackMapLocScanSignal] = useState<{
     locationCode: string;
+    seq: number;
+  } | null>(null);
+  const [rackMapItemScanSignal, setRackMapItemScanSignal] = useState<{
+    itemId: string;
     seq: number;
   } | null>(null);
   const [bulkTransferOpen, setBulkTransferOpen] = useState(false);
@@ -943,6 +948,7 @@ function StokCekApp() {
         notifyRoutePushed();
       } else {
         window.history.replaceState(window.history.state ?? null, '', nextUrl);
+        notifyRouteQueryUpdated(nextUrl);
       }
     }
   }, [
@@ -1465,6 +1471,10 @@ function StokCekApp() {
       if (itemMatch) {
         setRackMapLocationCode(undefined);
         setRackMapItemId(itemMatch.id);
+        setRackMapItemScanSignal((prev) => ({
+          itemId: itemMatch.id,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
         pushToast('success', `Menyorot barang ${itemMatch.sku} di peta rak.`);
         return;
       }
@@ -2906,6 +2916,7 @@ function StokCekApp() {
               setScannerOpen(true);
             }}
             scannedLocationSignal={rackMapLocScanSignal}
+            scannedItemSignal={rackMapItemScanSignal}
             onPlaceFromLocation={
               canEdit && !qaDemoActive
                 ? (fromLocation) => {

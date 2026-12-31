@@ -179,7 +179,7 @@ export const PickListPanel: React.FC<PickListPanelProps> = ({
           <input
             id="pick-item-qty"
             type="number"
-            min="0.001"
+            min={selectedItem?.allowDecimal ? '0.001' : '1'}
             step={selectedItem?.allowDecimal ? '0.001' : '1'}
             value={qtyDraft}
             onChange={(e) => setQtyDraft(e.target.value)}
