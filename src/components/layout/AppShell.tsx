@@ -28,6 +28,7 @@ import {
 import type { ThemeMode } from '../../hooks/useTheme';
 import type { AppNotification, AppRoute, AuthUser } from '../../types/inventory';
 import { ROLE_LABELS } from '../../types/inventory';
+import { APP_VERSION } from '../../utils/appVersion';
 import { NotificationPopover } from '../ui/NotificationPopover';
 import { PWAInstallButton } from '../ui/PWAInstallButton';
 
@@ -127,14 +128,46 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   useEffect(() => {
     if (!moreOpen) return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevDocOverflow = document.documentElement.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    const prevDocOverscroll = document.documentElement.style.overscrollBehavior;
     const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+    document.documentElement.style.overscrollBehavior = 'none';
+
     moreSheetRef.current?.focus();
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMoreOpen(false);
     };
+    const onTouchMove = (e: TouchEvent) => {
+      const sheet = moreSheetRef.current;
+      if (!sheet) return;
+      const target = e.target instanceof Node ? e.target : null;
+      // Block background page scroll/rubber-banding on touch devices (especially iOS Safari)
+      if (!target || !sheet.contains(target)) {
+        e.preventDefault();
+        return;
+      }
+      // Also prevent scroll chaining when the sheet itself does not overflow vertically
+      if (sheet.scrollHeight <= sheet.clientHeight) {
+        e.preventDefault();
+      }
+    };
+
     window.addEventListener('keydown', onKey);
+    document.addEventListener('touchmove', onTouchMove, { passive: false });
     return () => {
       window.removeEventListener('keydown', onKey);
+      document.removeEventListener('touchmove', onTouchMove);
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevDocOverflow;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
+      document.documentElement.style.overscrollBehavior = prevDocOverscroll;
       if (prevFocused && document.contains(prevFocused)) {
         prevFocused.focus();
       }
@@ -352,6 +385,12 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} />
                 Keluar
               </button>
+              <p
+                data-testid="app-version-sidebar"
+                className="text-center font-mono text-[10px] text-[var(--color-text-muted)]"
+              >
+                StokCek v{APP_VERSION}
+              </p>
             </div>
           )}
         </div>
@@ -696,7 +735,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Menu Lainnya"
-          className="lg:hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-end anim-fade-in"
+          className="lg:hidden fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-[2px] flex items-end overscroll-contain anim-fade-in"
           onClick={(e) => {
             if (e.target === e.currentTarget) setMoreOpen(false);
           }}
@@ -704,7 +743,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <div
             ref={moreSheetRef}
             tabIndex={-1}
-            className="w-full max-h-[85vh] overflow-y-auto rounded-t-3xl border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 pt-2 pb-[calc(2rem+env(safe-area-inset-bottom))] shadow-2xl anim-sheet-in focus:outline-none"
+            className="w-full max-h-[85vh] overflow-y-auto overscroll-contain touch-pan-y rounded-t-3xl border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-4 pt-2 pb-[calc(2rem+env(safe-area-inset-bottom))] shadow-2xl anim-sheet-in focus:outline-none"
           >
             <div
               aria-hidden="true"
@@ -795,6 +834,13 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <LogOut className="h-5 w-5 shrink-0" strokeWidth={1.75} />
                 <span className="flex-1 text-left">Keluar</span>
               </button>
+
+              <p
+                data-testid="app-version-mobile"
+                className="pt-2 text-center font-mono text-[11px] text-[var(--color-text-muted)]"
+              >
+                StokCek v{APP_VERSION}
+              </p>
             </div>
           </div>
         </div>

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { sortLocationsNatural } from '../domain/locations';
+import { APP_SW_CACHE, APP_VERSION } from '../utils/appVersion';
 import {
   isSoundEnabled,
   playTestSound,
@@ -100,6 +101,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [pendingImportRaw, setPendingImportRaw] = useState<string | null>(null);
   const [pendingImportName, setPendingImportName] = useState('');
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+
+  const handleCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      if (!('serviceWorker' in navigator)) {
+        onNotify('info', `Anda memakai StokCek v${APP_VERSION}. Pembaruan otomatis tidak tersedia di browser ini.`);
+        return;
+      }
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) {
+        onNotify('info', `StokCek v${APP_VERSION} aktif (mode non-cache). Muat ulang halaman untuk versi terbaru.`);
+        return;
+      }
+      await reg.update();
+      if (reg.waiting || reg.installing) {
+        onNotify('success', 'Pembaruan ditemukan dan sedang dipasang. Muat ulang halaman setelah selesai.');
+      } else {
+        onNotify('info', `Versi terbaru sudah aktif (StokCek v${APP_VERSION}).`);
+      }
+    } catch {
+      onNotify('error', 'Gagal memeriksa pembaruan. Periksa koneksi internet Anda.');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
 
   const sortedLocations = useMemo(() => sortLocationsNatural(locations), [locations]);
   const locationZones = useMemo(
@@ -670,6 +698,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </section>
       )}
+
+      {/* App Version & Update Check */}
+      <section
+        aria-label="Versi aplikasi"
+        className="card-surface rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
+        <div className="space-y-0.5">
+          <h3 className="text-sm font-semibold text-[var(--color-text-primary)]">
+            Versi Aplikasi
+          </h3>
+          <p
+            data-testid="app-version-settings"
+            className="text-xs text-[var(--color-text-secondary)]"
+          >
+            StokCek <span className="font-mono font-semibold text-[var(--color-text-primary)]">v{APP_VERSION}</span>{' '}
+            &middot; Cache <span className="font-mono">{APP_SW_CACHE}</span>
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={checkingUpdate}
+          data-testid="check-app-update-button"
+          onClick={() => void handleCheckUpdate()}
+          className="min-h-[48px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-55 shrink-0"
+        >
+          {checkingUpdate ? (
+            <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.75} />
+          ) : (
+            <RefreshCw className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+          )}
+          {checkingUpdate ? 'Memeriksa...' : 'Cek Pembaruan'}
+        </button>
+      </section>
 
       <ConfirmModal
         open={Boolean(pendingImportRaw)}
