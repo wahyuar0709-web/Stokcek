@@ -11,6 +11,7 @@ import {
   FileText,
   LayoutDashboard,
   LogOut,
+  MapPin,
   MoreHorizontal,
   Moon,
   PanelLeftClose,
@@ -60,6 +61,7 @@ interface AppShellProps {
 const ROUTE_TITLES: Record<AppRoute, string> = {
   dashboard: 'Ringkasan Gudang',
   inventory: 'Stok Barang',
+  'rack-map': 'Peta Rak Gudang',
   transactions: 'Riwayat Transaksi',
   opname: 'Stock Opname',
   reorder: 'Reorder & PR',
@@ -102,6 +104,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     try {
       const saved = window.localStorage.getItem('stokcek_last_secondary_route');
       if (
+        saved === 'rack-map' ||
         saved === 'transactions' ||
         saved === 'reorder' ||
         saved === 'stock-card' ||
@@ -148,6 +151,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   }> = [
     { id: 'dashboard', label: 'Ringkasan', shortLabel: 'Beranda', group: 'Operasional', icon: LayoutDashboard },
     { id: 'inventory', label: 'Master Inventaris', shortLabel: 'Stok', group: 'Operasional', icon: Boxes },
+    { id: 'rack-map', label: 'Peta Rak', shortLabel: 'Peta', group: 'Operasional', icon: MapPin },
     { id: 'transactions', label: 'Transaksi', shortLabel: 'Transaksi', group: 'Operasional', icon: ArrowLeftRight },
     {
       id: 'opname',
@@ -183,7 +187,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     .map((part) => part[0]?.toUpperCase() ?? '')
     .join('') || 'SC';
 
-  const mobileSecondaryIds: AppRoute[] = ['transactions', 'reorder', 'stock-card', 'labels', 'settings'];
+  const mobileSecondaryIds: AppRoute[] = ['rack-map', 'transactions', 'reorder', 'stock-card', 'labels', 'settings'];
   const mobileSecondary = mobileSecondaryIds
     .map((id) => navItems.find((n) => n.id === id)!)
     .filter(Boolean);

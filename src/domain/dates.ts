@@ -41,6 +41,42 @@ export function getDateKeyWIB(isoTimestamp: string): string {
   return `${y}-${m}-${d}`;
 }
 
+export function toISODateKeyWIB(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (isValidISODate(trimmed)) return trimmed;
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const y = parts.find((p) => p.type === 'year')?.value;
+  const m = parts.find((p) => p.type === 'month')?.value;
+  const d = parts.find((p) => p.type === 'day')?.value;
+  if (!y || !m || !d) return null;
+  return `${y}-${m}-${d}`;
+}
+
+export function isDateInRangeWIB(
+  value: string | null | undefined,
+  fromISO: string,
+  toISO: string
+): boolean {
+  const hasFrom = Boolean(fromISO && isValidISODate(fromISO));
+  const hasTo = Boolean(toISO && isValidISODate(toISO));
+  if (!hasFrom && !hasTo) return true;
+  if (hasFrom && hasTo && fromISO > toISO) return false;
+  const key = toISODateKeyWIB(value);
+  if (!key) return false;
+  if (hasFrom && key < fromISO) return false;
+  if (hasTo && key > toISO) return false;
+  return true;
+}
+
 export function addDaysISO(baseISO: string, days: number): string {
   const [y, m, d] = baseISO.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));

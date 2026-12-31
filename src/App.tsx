@@ -118,6 +118,9 @@ const InventoryView = lazy(() =>
 const LabelsPrintView = lazy(() =>
   import('./views/LabelsPrintView').then((m) => ({ default: m.LabelsPrintView }))
 );
+const RackMapView = lazy(() =>
+  import('./views/RackMapView').then((m) => ({ default: m.RackMapView }))
+);
 const OpnameView = lazy(() =>
   import('./views/OpnameView').then((m) => ({ default: m.OpnameView }))
 );
@@ -226,6 +229,9 @@ function StokCekApp() {
   );
   const [labelsItemId, setLabelsItemId] = useState<string | undefined>(() =>
     initialUrlRef.current.route === 'labels' ? initialUrlRef.current.itemId : undefined
+  );
+  const [rackMapItemId, setRackMapItemId] = useState<string | undefined>(() =>
+    initialUrlRef.current.route === 'rack-map' ? initialUrlRef.current.itemId : undefined
   );
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
@@ -890,7 +896,9 @@ function StokCekApp() {
           ? stockCardItemId
           : route === 'labels'
             ? labelsItemId
-            : undefined,
+            : route === 'rack-map'
+              ? rackMapItemId
+              : undefined,
       txType: route === 'transactions' ? txFilter : undefined,
       txPage: route === 'transactions' ? txPage : undefined,
     });
@@ -911,6 +919,7 @@ function StokCekApp() {
     inventoryStatusPreset,
     stockCardItemId,
     labelsItemId,
+    rackMapItemId,
     txFilter,
     txSearch,
     txPage,
@@ -934,6 +943,8 @@ function StokCekApp() {
         setStockCardItemId(parsed.itemId);
       } else if (parsed.route === 'labels') {
         setLabelsItemId(parsed.itemId);
+      } else if (parsed.route === 'rack-map') {
+        setRackMapItemId(parsed.itemId);
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -2363,6 +2374,11 @@ function StokCekApp() {
     setSelectedItemId(null);
     setRoute('labels');
   };
+  const openRackMapFor = (id: string) => {
+    setRackMapItemId(id);
+    setSelectedItemId(null);
+    setRoute('rack-map');
+  };
 
   const handleExportInventoryExcel = async (itemsToExport: InventoryItem[]) => {
     if (itemsToExport.length === 0) {
@@ -2743,6 +2759,29 @@ function StokCekApp() {
           />
         )}
 
+        {route === 'rack-map' && (
+          <RackMapView
+            key={rackMapItemId ?? 'default'}
+            items={db.items}
+            batches={db.batches}
+            locations={db.locations}
+            initialItemId={rackMapItemId}
+            onSelectItem={setSelectedItemId}
+            onOpenStockCard={(itemId) => {
+              if (itemId) openStockCardFor(itemId);
+              else setRoute('stock-card');
+            }}
+            onOpenAiFinder={
+              !qaDemoActive
+                ? () => {
+                    setAiFinderInitialQuery('');
+                    setAiFinderOpen(true);
+                  }
+                : undefined
+            }
+          />
+        )}
+
         {route === 'labels' && (
           <LabelsPrintView
             key={labelsItemId ?? 'default'}
@@ -2846,6 +2885,7 @@ function StokCekApp() {
         }}
         onOpenStockCard={openStockCardFor}
         onOpenLabels={openLabelsFor}
+        onOpenRackMap={openRackMapFor}
         onUploadItemPhoto={handleUploadItemPhoto}
         onDeleteItemPhoto={handleDeleteItemPhoto}
         onToggleQuarantine={handleToggleQuarantine}
@@ -3038,6 +3078,7 @@ function StokCekApp() {
           canEdit={canEdit}
           isAdmin={Boolean(isAdmin)}
           onSelectItem={(itemId) => setSelectedItemId(itemId)}
+          onOpenRackMap={openRackMapFor}
           onApplySearchFilter={(skuOrQuery) => {
             setGlobalSearch(skuOrQuery);
             setRoute('inventory');

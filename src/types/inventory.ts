@@ -223,6 +223,7 @@ export interface WarehouseDatabase {
 export type AppRoute =
   | 'dashboard'
   | 'inventory'
+  | 'rack-map'
   | 'transactions'
   | 'opname'
   | 'reorder'

@@ -7,6 +7,7 @@ import {
   Edit3,
   FileText,
   Loader2,
+  MapPin,
   Printer,
   ShieldAlert,
   ShieldCheck,
@@ -41,6 +42,7 @@ interface ItemDetailDrawerProps {
   onOpenScrap?: (itemId: string, posId: string) => void;
   onOpenStockCard: (itemId: string) => void;
   onOpenLabels: (itemId: string) => void;
+  onOpenRackMap?: (itemId: string) => void;
   onUploadItemPhoto: (itemId: string, file: File) => Promise<void>;
   onDeleteItemPhoto: (mediaId: string) => Promise<void>;
   onToggleQuarantine: (
@@ -66,6 +68,7 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
   onOpenScrap,
   onOpenStockCard,
   onOpenLabels,
+  onOpenRackMap,
   onUploadItemPhoto,
   onDeleteItemPhoto,
   onToggleQuarantine,
@@ -423,6 +426,16 @@ export const ItemDetailDrawer: React.FC<ItemDetailDrawerProps> = ({
               <Printer className="h-4 w-4" strokeWidth={1.75} />
               Label Barcode
             </button>
+            {onOpenRackMap && (
+              <button
+                type="button"
+                onClick={() => onOpenRackMap(item.id)}
+                className="min-h-[44px] sm:min-h-[38px] inline-flex items-center gap-2 rounded-lg border border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)]/70 px-3.5 text-sm font-semibold text-[var(--color-primary)] hover:opacity-90"
+              >
+                <MapPin className="h-4 w-4" strokeWidth={1.75} />
+                Peta Rak
+              </button>
+            )}
             {canEdit && (
               <button
                 type="button"

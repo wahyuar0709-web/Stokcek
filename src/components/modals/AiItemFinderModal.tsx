@@ -55,6 +55,7 @@ interface AiItemFinderModalProps {
   isAdmin?: boolean;
   onSelectItem: (itemId: string) => void;
   onApplySearchFilter: (skuOrQuery: string) => void;
+  onOpenRackMap?: (itemId: string) => void;
   onCreateItem?: (
     payload: UpsertItemPayload,
     pendingPhoto?: PendingPhotoUpload | null
@@ -95,6 +96,7 @@ export const AiItemFinderModal: React.FC<AiItemFinderModalProps> = ({
   isAdmin = false,
   onSelectItem,
   onApplySearchFilter,
+  onOpenRackMap,
   onCreateItem,
   onNotify,
 }) => {
@@ -612,6 +614,20 @@ export const AiItemFinderModal: React.FC<AiItemFinderModalProps> = ({
                           </div>
 
                           <div className="flex items-center gap-2 w-full sm:w-auto">
+                            {onOpenRackMap && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onOpenRackMap(item.id);
+                                  onClose();
+                                }}
+                                aria-label={`Lihat lokasi ${item.sku} di Peta Rak`}
+                                className="min-h-[40px] sm:min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)]/70 px-2.5 text-xs font-semibold text-[var(--color-primary)] hover:opacity-90"
+                              >
+                                <MapPin className="h-3.5 w-3.5" strokeWidth={1.75} />
+                                Peta
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {

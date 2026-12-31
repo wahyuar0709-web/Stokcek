@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowDownLeft,
   ArrowLeftRight,
@@ -19,8 +20,15 @@ import {
   SlidersHorizontal,
   Sparkles,
   Upload,
+  X,
 } from 'lucide-react';
-import { classifyExpiry, formatDateID, getTodayWIB } from '../domain/dates';
+import {
+  addDaysISO,
+  classifyExpiry,
+  formatDateID,
+  getTodayWIB,
+  isDateInRangeWIB,
+} from '../domain/dates';
 import { sortPositionsFEFO } from '../domain/fefo';
 import { formatQty } from '../domain/qty';
 import type {
@@ -115,6 +123,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   );
   const [critFilter, setCritFilter] = useState<'all' | CriticalityLevel>('all');
   const [zoneFilter, setZoneFilter] = useState('all');
+  const [arrivalFrom, setArrivalFrom] = useState('');
+  const [arrivalTo, setArrivalTo] = useState('');
   const [showInactive, setShowInactive] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -148,10 +158,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     };
   }, [actionsOpen]);
 
+  const hasArrivalFilter = Boolean(arrivalFrom || arrivalTo);
+  const isArrivalRangeInvalid = Boolean(arrivalFrom && arrivalTo && arrivalFrom > arrivalTo);
+
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) +
     (critFilter !== 'all' ? 1 : 0) +
     (zoneFilter !== 'all' ? 1 : 0) +
+    (hasArrivalFilter ? 1 : 0) +
     (showInactive ? 1 : 0);
 
   const mobileActiveFilterCount = activeFilterCount + (categoryFilter !== 'all' ? 1 : 0);
@@ -165,14 +179,47 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     setStatusFilter('all');
     setCritFilter('all');
     setZoneFilter('all');
+    setArrivalFrom('');
+    setArrivalTo('');
     setShowInactive(false);
   };
 
   const today = getTodayWIB();
 
+  const applyArrivalPreset = (days: number) => {
+    const nextFrom = days <= 1 ? today : addDaysISO(today, -(days - 1));
+    if (arrivalFrom === nextFrom && arrivalTo === today) {
+      setArrivalFrom('');
+      setArrivalTo('');
+      return;
+    }
+    setArrivalFrom(nextFrom);
+    setArrivalTo(today);
+  };
+
+  const arrivalPresets = useMemo(
+    () => [
+      { label: 'Hari ini', days: 1, from: today, to: today },
+      { label: '7 hari', days: 7, from: addDaysISO(today, -6), to: today },
+      { label: '30 hari', days: 30, from: addDaysISO(today, -29), to: today },
+    ],
+    [today]
+  );
+
   useEffect(() => {
     setVisibleCount(100);
-  }, [searchQuery, categoryFilter, statusFilter, critFilter, zoneFilter, showInactive, sortKey, sortDir]);
+  }, [
+    searchQuery,
+    categoryFilter,
+    statusFilter,
+    critFilter,
+    zoneFilter,
+    arrivalFrom,
+    arrivalTo,
+    showInactive,
+    sortKey,
+    sortDir,
+  ]);
 
   const handleSort = (key: InventorySortKey) => {
     if (sortKey === key) {
@@ -204,12 +251,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return map;
   }, [batches]);
 
+  const latestArrivalByItem = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const it of items) {
+      if (it.lastInAt) {
+        map.set(it.id, it.lastInAt);
+      }
+    }
+    return map;
+  }, [items]);
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return items.filter((it) => {
       if (!showInactive && !it.isActive) return false;
       if (categoryFilter !== 'all' && it.category !== categoryFilter) return false;
       if (critFilter !== 'all' && it.criticality !== critFilter) return false;
+      if (hasArrivalFilter && !isDateInRangeWIB(latestArrivalByItem.get(it.id), arrivalFrom, arrivalTo)) {
+        return false;
+      }
       if (statusFilter !== 'all') {
         const st = getItemStockState(it);
         if (statusFilter === 'low' && st !== 'low' && st !== 'out') return false;
@@ -256,27 +316,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   }, [
     items,
     batchesByItem,
+    latestArrivalByItem,
     searchQuery,
     categoryFilter,
     statusFilter,
     critFilter,
     zoneFilter,
+    hasArrivalFilter,
+    arrivalFrom,
+    arrivalTo,
     showInactive,
     locZoneMap,
     today,
     warnDays,
     cautionDays,
   ]);
-
-  const latestArrivalByItem = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const it of items) {
-      if (it.lastInAt) {
-        map.set(it.id, it.lastInAt);
-      }
-    }
-    return map;
-  }, [items]);
 
   const sortedItems = useMemo(() => {
     const dir = sortDir === 'asc' ? 1 : -1;
@@ -735,12 +789,114 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </label>
           </div>
         </div>
+
+        {/* Arrival Date Range Filter */}
+        <div
+          className={`${
+            mobileFiltersOpen ? 'flex flex-col anim-fade-in' : 'hidden'
+          } lg:flex lg:flex-row lg:flex-wrap lg:items-center gap-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-surface)] px-3 py-2.5`}
+        >
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-text-secondary)] whitespace-nowrap shrink-0">
+            <Calendar className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+            <span>Tgl Kedatangan</span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 flex-1 min-w-0">
+            <label className="flex items-center gap-2 min-w-0 sm:flex-initial">
+              <span className="text-xs text-[var(--color-text-muted)] w-12 sm:w-auto shrink-0">
+                Dari
+              </span>
+              <input
+                type="date"
+                value={arrivalFrom}
+                max={arrivalTo || undefined}
+                onChange={(e) => setArrivalFrom(e.target.value)}
+                aria-label="Filter tanggal kedatangan dari"
+                data-testid="arrival-date-from"
+                className={`${controlCls} flex-1 min-w-0 sm:w-[155px] font-mono tabular-nums`}
+              />
+            </label>
+            <span className="hidden sm:inline text-xs text-[var(--color-text-muted)]" aria-hidden="true">
+              s.d.
+            </span>
+            <label className="flex items-center gap-2 min-w-0 sm:flex-initial">
+              <span className="text-xs text-[var(--color-text-muted)] w-12 sm:w-auto shrink-0">
+                Sampai
+              </span>
+              <input
+                type="date"
+                value={arrivalTo}
+                min={arrivalFrom || undefined}
+                onChange={(e) => setArrivalTo(e.target.value)}
+                aria-label="Filter tanggal kedatangan sampai"
+                data-testid="arrival-date-to"
+                className={`${controlCls} flex-1 min-w-0 sm:w-[155px] font-mono tabular-nums`}
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {arrivalPresets.map((preset) => {
+              const active = arrivalFrom === preset.from && arrivalTo === preset.to;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => applyArrivalPreset(preset.days)}
+                  className={`min-h-[48px] sm:min-h-[36px] rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                    active
+                      ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+                      : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            {hasArrivalFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setArrivalFrom('');
+                  setArrivalTo('');
+                }}
+                aria-label="Hapus filter tanggal kedatangan"
+                data-testid="arrival-date-clear"
+                className="min-h-[48px] sm:min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)] whitespace-nowrap transition-colors"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2} />
+                <span>Hapus</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {isArrivalRangeInvalid && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--color-danger)]"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>Tanggal awal melebihi tanggal akhir. Sesuaikan rentang tanggal kedatangan.</span>
+          </div>
+        )}
       </div>
 
       {/* Results Count & Mobile Sort */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-[var(--color-text-muted)]">
           Menampilkan <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{visibleItems.length}</strong> dari <strong className="font-mono tabular-nums text-[var(--color-text-primary)]">{sortedItems.length}</strong> item
+          {hasArrivalFilter && !isArrivalRangeInvalid && (
+            <span className="ml-1.5 text-[var(--color-text-secondary)]">
+              · Kedatangan{' '}
+              <span className="font-mono tabular-nums">
+                {arrivalFrom ? formatDateID(arrivalFrom) : 'awal'}
+                {' – '}
+                {arrivalTo ? formatDateID(arrivalTo) : 'sekarang'}
+              </span>
+            </span>
+          )}
         </p>
         <div className="flex items-center gap-1.5 md:hidden">
           <select

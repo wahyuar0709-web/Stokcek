@@ -36,6 +36,7 @@ function getInitials(name: string): string {
 const ROUTE_LABELS: Record<AppRoute, string> = {
   dashboard: 'Ringkasan',
   inventory: 'Master Inventaris',
+  'rack-map': 'Peta Rak',
   transactions: 'Transaksi',
   opname: 'Stock Opname',
   reorder: 'Reorder & PR',

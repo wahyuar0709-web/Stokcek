@@ -3,6 +3,7 @@ import type { AppRoute, TransactionType } from '../types/inventory';
 const ROUTE_TO_PATH: Record<AppRoute, string> = {
   dashboard: '/dashboard',
   inventory: '/inventory',
+  'rack-map': '/rack-map',
   transactions: '/transactions',
   opname: '/stock-opname',
   reorder: '/purchase-requests',
@@ -18,6 +19,9 @@ const PATH_ALIASES: Record<string, AppRoute> = {
   '/inventory': 'inventory',
   '/inventaris': 'inventory',
   '/stok': 'inventory',
+  '/rack-map': 'rack-map',
+  '/peta-rak': 'rack-map',
+  '/map': 'rack-map',
   '/transactions': 'transactions',
   '/transaksi': 'transactions',
   '/stock-opname': 'opname',
@@ -97,7 +101,10 @@ export function buildAppUrl(state: {
     if (state.search?.trim()) params.set('q', state.search.trim());
     if (state.txType && state.txType !== 'all') params.set('txType', state.txType);
     if (state.txPage && state.txPage > 1) params.set('txPage', String(state.txPage));
-  } else if ((state.route === 'stock-card' || state.route === 'labels') && state.itemId) {
+  } else if (
+    (state.route === 'stock-card' || state.route === 'labels' || state.route === 'rack-map') &&
+    state.itemId
+  ) {
     params.set('item', state.itemId);
   }
 
