@@ -32,7 +32,8 @@ import {
 } from 'lucide-react';
 import { OpnameOverlayControls } from '../components/rackMap/OpnameOverlayControls';
 import { PickListPanel } from '../components/rackMap/PickListPanel';
-import { addDaysISO, getTodayWIB } from '../domain/dates';
+import { Modal } from '../components/ui/Modal';
+import { addDaysISO, formatDateID, getTodayWIB } from '../domain/dates';
 import {
   computeOutActivityStats,
   evaluateBinLayerState,
@@ -169,7 +170,7 @@ interface RackMapViewProps {
   onOpenScanner?: () => void;
   scannedLocationSignal?: { locationCode: string; seq: number } | null;
   onBinReceive?: (rawLocationCode: string, itemId?: string) => void;
-  onBinIssue?: (itemId: string, rawLocationCodes: string[]) => void;
+  onBinIssue?: (itemId: string, rawLocationCodes: string[], binLabel?: string) => void;
   onBinTransfer?: (rawLocationCodes: string[], positions: StockBatch[]) => void;
   onPrintBinLabel?: (rawLocationCodes: string[]) => void;
   onOpenStockCard?: (itemId?: string) => void;
@@ -275,6 +276,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
   const [opnameCreating, setOpnameCreating] = useState(false);
   const [opnameCreateError, setOpnameCreateError] = useState<string | null>(null);
   const [pickRequests, setPickRequests] = useState<PickListRequest[]>([]);
+  const [issuePickerOpen, setIssuePickerOpen] = useState(false);
   const [activityReloadNonce, setActivityReloadNonce] = useState(0);
   const [activityState, setActivityState] = useState<{
     status: 'idle' | 'loading' | 'ready' | 'truncated' | 'error' | 'offline';
@@ -378,6 +380,61 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
 
   const rackBtnRefs = useRef<Record<number, HTMLButtonElement | null>>({});
   const lastScanLocSeqRef = useRef(scannedLocationSignal?.seq ?? 0);
+  const prevInitialLocRef = useRef<string | undefined>(initialLocationCode?.trim().toUpperCase());
+  const prevInitialItemRef = useRef<string | undefined>(initialItemId);
+
+  // Sync ?loc= deep link / browser Back-Forward location changes without remounting
+  // so Daftar Ambil and Opname mode stay preserved.
+  useEffect(() => {
+    const normalized = initialLocationCode?.trim().toUpperCase() || undefined;
+    if (normalized === prevInitialLocRef.current) return;
+    prevInitialLocRef.current = normalized;
+    if (!normalized) return;
+
+    setFocusedItemId(null);
+    setSearchQuery('');
+    setSearchFocused(false);
+    setPanelTab('bin');
+    setIssuePickerOpen(false);
+
+    const slot = parseLocationToRackSlot(normalized);
+    if (slot) {
+      setSelectedOtherArea(null);
+      setSelectedRack(slot.rackNumber);
+      setSelectedBinCode(slot.canonicalCode);
+    } else {
+      setSelectedOtherArea(normalized);
+    }
+    setAnimNonce((n) => n + 1);
+  }, [initialLocationCode]);
+
+  // Sync item focus changes (e.g. from SKU scan or Back/Forward) without remounting
+  useEffect(() => {
+    if (initialItemId === prevInitialItemRef.current) return;
+    prevInitialItemRef.current = initialItemId;
+    if (!initialItemId) return;
+    const item = activeItems.find((i) => i.id === initialItemId);
+    if (!item) return;
+
+    setFocusedItemId(item.id);
+    setSearchQuery(`${item.sku} — ${item.name}`);
+    setSearchFocused(false);
+    setPanelTab('item');
+    setIssuePickerOpen(false);
+
+    const placements = getItemMapPlacements(item, batches);
+    if (placements.length > 0) {
+      const first = placements[0];
+      if (first.slot) {
+        setSelectedOtherArea(null);
+        setSelectedRack(first.slot.rackNumber);
+        setSelectedBinCode(first.slot.canonicalCode);
+      } else {
+        setSelectedOtherArea(first.rawCode);
+      }
+    }
+    setAnimNonce((n) => n + 1);
+  }, [initialItemId, activeItems, batches]);
 
   // Jump directly to scanned bin code (supports grid bins, legacy 3-A..3-O, and non-grid codes)
   useEffect(() => {
@@ -391,10 +448,12 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     const raw = scannedLocationSignal.locationCode.trim().toUpperCase();
     if (!raw) return;
 
+    prevInitialLocRef.current = raw;
     setFocusedItemId(null);
     setSearchQuery('');
     setSearchFocused(false);
     setPanelTab('bin');
+    setIssuePickerOpen(false);
 
     const slot = parseLocationToRackSlot(raw);
     if (slot) {
@@ -406,6 +465,11 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     }
     setAnimNonce((n) => n + 1);
   }, [scannedLocationSignal]);
+
+  // Close issue item picker whenever active bin changes
+  useEffect(() => {
+    setIssuePickerOpen(false);
+  }, [selectedBinCode, selectedOtherArea]);
 
   // Reset Area Lain search & pagination when switching area
   useEffect(() => {
@@ -1933,13 +1997,28 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                         type="button"
                         data-testid="bin-action-out"
                         disabled={selectedBinPickableItemIds.length === 0}
-                        onClick={() =>
-                          onBinIssue(selectedBinPickableItemIds[0], selectedBinRawCodes)
+                        aria-label={
+                          selectedBinPickableItemIds.length > 1
+                            ? `Pilih barang untuk keluar dari bin ${selectedBinCode}`
+                            : `Catat pengeluaran dari bin ${selectedBinCode}`
                         }
+                        onClick={() => {
+                          if (selectedBinPickableItemIds.length === 1) {
+                            onBinIssue(
+                              selectedBinPickableItemIds[0],
+                              selectedBinRawCodes,
+                              selectedBinCode
+                            );
+                          } else if (selectedBinPickableItemIds.length > 1) {
+                            setIssuePickerOpen(true);
+                          }
+                        }}
                         title={
                           selectedBinPickableItemIds.length === 0
                             ? 'Tidak ada stok aktif non-kedaluwarsa yang bisa dikeluarkan lewat FEFO'
-                            : 'Catat pengeluaran mengikuti aturan FEFO'
+                            : selectedBinPickableItemIds.length > 1
+                              ? 'Pilih barang yang akan dikeluarkan (FEFO tetap berlaku)'
+                              : 'Catat pengeluaran mengikuti aturan FEFO'
                         }
                         className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--color-danger)]/45 bg-[var(--color-danger-soft)] px-3 text-xs font-semibold text-[var(--color-danger)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
@@ -2040,6 +2119,75 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
             })}
           </div>
         </section>
+      )}
+
+      {/* Picker modal when bin holds >1 pickable item (never auto-selects) */}
+      {canEdit && onBinIssue && (
+        <Modal
+          open={issuePickerOpen && selectedBinPickableItemIds.length > 1}
+          onClose={() => setIssuePickerOpen(false)}
+          title={`Pilih Barang untuk Keluar — Bin ${selectedBinCode}`}
+          subtitle="Bin ini berisi lebih dari 1 barang siap pakai. Pilih salah satu terlebih dahulu."
+          size="sm"
+        >
+          <div className="space-y-3" data-testid="bin-issue-picker-modal">
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-lg border border-[var(--color-info)]/35 bg-[var(--color-info-soft)] px-3 py-2 text-xs text-[var(--color-info)]"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span>
+                Aturan FEFO tidak diubah: setelah barang dipilih, sistem bisa memotong stok dari{' '}
+                <strong>bin lain</strong> bila ada batch aktif yang lebih dulu kedaluwarsa atau
+                diterima. Pratinjau lokasi yang dipotong ditampilkan sebelum Anda menyimpan.
+              </span>
+            </div>
+
+            <div className="divide-y divide-[var(--color-border-default)] rounded-xl border border-[var(--color-border-default)] overflow-hidden">
+              {selectedBinPickableItemIds.map((itemId) => {
+                const entry = selectedBucket?.entries.find((e) => e.item.id === itemId);
+                const item = entry?.item ?? activeItems.find((i) => i.id === itemId);
+                if (!item) return null;
+                const pickableInBin = selectedBinPositions.filter(
+                  (b) =>
+                    b.itemId === itemId &&
+                    b.status === 'active' &&
+                    (b.expiryDate === null || b.expiryDate >= today)
+                );
+                const binPickableQty = pickableInBin.reduce((sum, b) => sum + b.quantity, 0);
+                const earliestExp = pickableInBin
+                  .map((b) => b.expiryDate)
+                  .filter((d): d is string => Boolean(d))
+                  .sort()[0];
+                return (
+                  <button
+                    key={itemId}
+                    type="button"
+                    data-testid={`bin-issue-pick-${item.sku}`}
+                    onClick={() => {
+                      setIssuePickerOpen(false);
+                      onBinIssue(itemId, selectedBinRawCodes, selectedBinCode);
+                    }}
+                    className="w-full min-h-[56px] flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-[var(--color-bg-subtle)] transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] truncate">
+                        {item.name}
+                      </p>
+                      <p className="text-[11px] font-mono text-[var(--color-text-muted)] truncate">
+                        {item.sku}
+                        {earliestExp ? ` · Exp terdekat ${formatDateID(earliestExp)}` : ''}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-[var(--color-primary)]">
+                      {formatQty(binPickableQty, item.unit)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

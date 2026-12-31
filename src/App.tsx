@@ -259,6 +259,8 @@ function StokCekApp() {
     prId?: string;
     posId?: string;
     locationCode?: string;
+    originLocationCodes?: string[];
+    originLocationLabel?: string;
   }>({ open: false, mode: 'IN' });
 
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -2841,7 +2843,7 @@ function StokCekApp() {
 
         {route === 'rack-map' && (
           <RackMapView
-            key={`${rackMapItemId ?? ''}|${rackMapLocationCode ?? ''}` || 'default'}
+            key="rack-map"
             items={db.items}
             batches={db.batches}
             locations={db.locations}
@@ -2895,12 +2897,14 @@ function StokCekApp() {
             }
             onBinIssue={
               canEdit && !qaDemoActive
-                ? (itemId) => {
+                ? (itemId, rawLocationCodes, binLabel) => {
                     setTxModal({
                       open: true,
                       mode: 'OUT',
                       outSubMode: 'normal_fefo',
                       itemId,
+                      originLocationCodes: rawLocationCodes,
+                      originLocationLabel: binLabel,
                     });
                   }
                 : undefined
@@ -3346,6 +3350,8 @@ function StokCekApp() {
             open: false,
             outSubMode: 'normal_fefo',
             locationCode: undefined,
+            originLocationCodes: undefined,
+            originLocationLabel: undefined,
           }))
         }
         initialMode={txModal.mode}
@@ -3354,6 +3360,8 @@ function StokCekApp() {
         initialPrId={txModal.prId}
         initialPosId={txModal.posId}
         initialLocationCode={txModal.locationCode}
+        originLocationCodes={txModal.originLocationCodes}
+        originLocationLabel={txModal.originLocationLabel}
         items={db.items}
         batches={db.batches}
         locations={db.locations}
@@ -3365,7 +3373,13 @@ function StokCekApp() {
           setScannerOpen(true);
         }}
         onScanNext={() => {
-          setTxModal((prev) => ({ ...prev, open: false, outSubMode: 'normal_fefo' }));
+          setTxModal((prev) => ({
+            ...prev,
+            open: false,
+            outSubMode: 'normal_fefo',
+            originLocationCodes: undefined,
+            originLocationLabel: undefined,
+          }));
           setScannerTarget('global');
           setScannerOpen(true);
         }}

@@ -68,6 +68,8 @@ interface TransactionModalProps {
   initialPrId?: string;
   initialPosId?: string;
   initialLocationCode?: string;
+  originLocationCodes?: string[];
+  originLocationLabel?: string;
   items: InventoryItem[];
   batches: StockBatch[];
   locations: WarehouseLocation[];
@@ -123,6 +125,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   initialPrId,
   initialPosId,
   initialLocationCode,
+  originLocationCodes,
+  originLocationLabel,
   items,
   batches,
   locations,
@@ -1043,10 +1047,43 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         )}
 
         {/* OUT MODE */}
-        {mode === 'OUT' && selectedItem && (
+        {mode === 'OUT' && selectedItem && (() => {
+          const originLocSet = new Set(
+            (originLocationCodes ?? []).map((c) => c.trim().toUpperCase()).filter(Boolean)
+          );
+          const hasOriginContext = originLocSet.size > 0;
+          const originDisplay =
+            originLocationLabel?.trim().toUpperCase() ||
+            Array.from(originLocSet).join(', ');
+          const otherBinLocs =
+            hasOriginContext && fefoPreview
+              ? Array.from(
+                  new Set(
+                    fefoPreview.slices
+                      .map((s) => s.batch.locationCode.trim().toUpperCase())
+                      .filter((loc) => loc && !originLocSet.has(loc))
+                  )
+                )
+              : [];
+
+          return (
           <div className="space-y-3">
             {outSubMode === 'normal_fefo' ? (
               <div className="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/60 p-3.5 text-sm space-y-2">
+                {hasOriginContext && (
+                  <div
+                    role="status"
+                    data-testid="tx-fefo-origin-notice"
+                    className="flex items-start gap-2 rounded-lg border border-[var(--color-info)]/35 bg-[var(--color-info-soft)] px-2.5 py-2 text-xs text-[var(--color-info)]"
+                  >
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.75} />
+                    <span>
+                      Aturan FEFO tetap berlaku (tidak diubah): sistem bisa mengambil stok dari{' '}
+                      <strong>bin lain</strong> di luar <strong className="font-mono">{originDisplay}</strong>{' '}
+                      jika ada batch aktif yang lebih dulu kedaluwarsa atau diterima.
+                    </span>
+                  </div>
+                )}
                 {blockedPositions.length > 0 && (
                   <div className="flex items-start gap-2 text-xs text-[var(--color-danger)]">
                     <Ban className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.75} />
@@ -1071,29 +1108,59 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                       </span>
                     </div>
                   ) : (
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-semibold text-[var(--color-text-secondary)]">
-                        Pratinjau Alokasi FEFO ({fefoPreview.slices.length > 1 ? 'Auto-Split Lintas Batch' : '1 Batch'}):
-                      </p>
-                      {fefoPreview.slices.map((s) => (
+                    <div className="space-y-1.5" data-testid="tx-fefo-preview">
+                      {otherBinLocs.length > 0 && (
                         <div
-                          key={s.batch.id}
-                          className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-[var(--color-text-primary)]"
+                          role="status"
+                          data-testid="tx-fefo-cross-bin-warning"
+                          className="flex items-start gap-2 rounded-lg border border-[var(--color-warning)]/45 bg-[var(--color-warning-soft)] px-2.5 py-2 text-xs font-medium text-[var(--color-warning)]"
                         >
+                          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.75} />
                           <span>
-                            {s.batch.lotNumber} · {s.batch.locationCode}
-                            {s.batch.expiryDate ? ` · Exp ${formatDateID(s.batch.expiryDate)}` : ''}
-                          </span>
-                          <span className="font-semibold text-[var(--color-danger)]">
-                            −{formatQty(s.qty, selectedItem.unit)}
+                            FEFO akan memotong stok dari bin lain:{' '}
+                            <strong className="font-mono">{otherBinLocs.join(', ')}</strong> (di luar{' '}
+                            <strong className="font-mono">{originDisplay}</strong>).
                           </span>
                         </div>
-                      ))}
+                      )}
+                      <p className="text-xs font-semibold text-[var(--color-text-secondary)]">
+                        Lokasi yang akan dipotong (FEFO {fefoPreview.slices.length > 1 ? 'Auto-Split Lintas Batch' : '1 Batch'}):
+                      </p>
+                      {fefoPreview.slices.map((s) => {
+                        const locUpper = s.batch.locationCode.trim().toUpperCase();
+                        const isOtherBin = hasOriginContext && !originLocSet.has(locUpper);
+                        return (
+                          <div
+                            key={s.batch.id}
+                            className={`flex flex-wrap items-center justify-between gap-2 rounded-md px-2 py-1 text-xs font-mono tabular-nums ${
+                              isOtherBin
+                                ? 'border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)]/70 text-[var(--color-text-primary)]'
+                                : 'text-[var(--color-text-primary)]'
+                            }`}
+                          >
+                            <span className="inline-flex flex-wrap items-center gap-1.5">
+                              <span>
+                                {s.batch.lotNumber} · <strong>{s.batch.locationCode}</strong>
+                                {s.batch.expiryDate ? ` · Exp ${formatDateID(s.batch.expiryDate)}` : ''}
+                              </span>
+                              {isOtherBin && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-[var(--color-warning-soft)] px-1.5 py-0.5 font-sans text-[10px] font-semibold text-[var(--color-warning)]">
+                                  <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                                  Bin lain
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-semibold text-[var(--color-danger)]">
+                              −{formatQty(s.qty, selectedItem.unit)}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )
                 ) : (
                   <p className="text-xs text-[var(--color-text-secondary)]">
-                    Masukkan jumlah untuk melihat urutan batch FEFO yang akan diambil otomatis.
+                    Masukkan jumlah untuk melihat urutan batch dan lokasi FEFO yang akan dipotong otomatis.
                   </p>
                 )}
               </div>
@@ -1127,7 +1194,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* TRANSFER MODE */}
         {mode === 'TRANSFER' && selectedItem && (
