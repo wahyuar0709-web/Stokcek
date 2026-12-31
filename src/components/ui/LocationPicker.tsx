@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Clock, MapPin, Search, X } from 'lucide-react';
+import { Camera, ChevronDown, Clock, MapPin, Search, X } from 'lucide-react';
 import { sortLocationsNatural } from '../../domain/locations';
 import type { WarehouseLocation } from '../../types/inventory';
 import { EmptyState } from './EmptyState';
@@ -50,6 +50,7 @@ interface LocationPickerProps {
   ariaDescribedBy?: string;
   triggerRef?: React.Ref<HTMLButtonElement>;
   modalTitle?: string;
+  onOpenScanner?: () => void;
 }
 
 export const LocationPicker: React.FC<LocationPickerProps> = ({
@@ -66,6 +67,7 @@ export const LocationPicker: React.FC<LocationPickerProps> = ({
   ariaDescribedBy,
   triggerRef,
   modalTitle = 'Pilih Lokasi Rak',
+  onOpenScanner,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -218,30 +220,47 @@ export const LocationPicker: React.FC<LocationPickerProps> = ({
         size="md"
       >
         <div className="space-y-4">
-          {/* Search input */}
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]"
-              strokeWidth={1.75}
-            />
-            <input
-              ref={searchRef}
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={handleSearchKeyDown}
-              placeholder="Ketik kode rak, contoh: 6E, 3A, BELUM..."
-              data-testid="location-picker-search"
-              className="w-full min-h-[46px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] pl-9 pr-10 text-base sm:text-sm font-mono text-[var(--color-text-primary)] placeholder:font-sans placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]/40"
-            />
-            {query && (
+          {/* Search input + optional scan button */}
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--color-text-muted)]"
+                strokeWidth={1.75}
+              />
+              <input
+                ref={searchRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Ketik kode rak, contoh: 6E, 3A, BELUM..."
+                data-testid="location-picker-search"
+                className="w-full min-h-[46px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] pl-9 pr-10 text-base sm:text-sm font-mono text-[var(--color-text-primary)] placeholder:font-sans placeholder:text-[var(--color-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]/40"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Bersihkan pencarian rak"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)]"
+                >
+                  <X className="h-4 w-4" strokeWidth={2} />
+                </button>
+              )}
+            </div>
+            {onOpenScanner && (
               <button
                 type="button"
-                onClick={() => setQuery('')}
-                aria-label="Bersihkan pencarian rak"
-                className="absolute right-2 top-1/2 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)]"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenScanner();
+                }}
+                aria-label="Scan barcode lokasi rak"
+                title="Scan Barcode Lokasi Rak"
+                data-testid="location-picker-scan"
+                className="min-h-[48px] min-w-[48px] sm:min-h-[46px] sm:min-w-[46px] shrink-0 inline-flex items-center justify-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
               >
-                <X className="h-4 w-4" strokeWidth={2} />
+                <Camera className="h-5 w-5" strokeWidth={1.75} />
               </button>
             )}
           </div>

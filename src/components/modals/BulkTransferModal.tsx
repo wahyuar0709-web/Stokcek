@@ -645,6 +645,7 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
                     disabled={running}
                     placeholder="Ketuk untuk pilih rak..."
                     modalTitle="Pilih Rak Tujuan Massal"
+                    onOpenScanner={running ? undefined : onOpenScanner}
                   />
                 </div>
                 {onOpenScanner && (

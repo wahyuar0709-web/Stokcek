@@ -265,8 +265,12 @@ function StokCekApp() {
 
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerTarget, setScannerTarget] = useState<
-    'global' | 'tx' | 'bulk_transfer' | 'rack_map'
+    'global' | 'tx' | 'tx_dest' | 'bulk_transfer' | 'rack_map'
   >('global');
+  const [txDestLocScanSignal, setTxDestLocScanSignal] = useState<{
+    locationCode: string;
+    seq: number;
+  } | null>(null);
   const [rackMapLocScanSignal, setRackMapLocScanSignal] = useState<{
     locationCode: string;
     seq: number;
@@ -1465,6 +1469,33 @@ function StokCekApp() {
         return;
       }
       pushToast('warning', `Kode "${code}" tidak cocok dengan lokasi rak atau SKU barang.`);
+      return;
+    }
+
+    if (scannerTarget === 'tx_dest' && txModal.open) {
+      let resolvedLoc = db.locations.find((l) => l.code.trim().toUpperCase() === code);
+      if (!resolvedLoc) {
+        const slotMatch = parseLocationToRackSlot(code);
+        if (slotMatch) {
+          const canon = slotMatch.canonicalCode.toUpperCase();
+          const canonMatches = db.locations.filter((l) => {
+            const locUpper = l.code.trim().toUpperCase();
+            if (locUpper === canon) return true;
+            return parseLocationToRackSlot(locUpper)?.canonicalCode.toUpperCase() === canon;
+          });
+          if (canonMatches.length === 1) {
+            resolvedLoc = canonMatches[0];
+          }
+        }
+      }
+      if (resolvedLoc) {
+        setTxDestLocScanSignal((prev) => ({
+          locationCode: resolvedLoc.code,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+      } else {
+        pushToast('warning', `Kode "${code}" tidak cocok dengan lokasi rak terdaftar.`);
+      }
       return;
     }
 
@@ -3372,6 +3403,12 @@ function StokCekApp() {
           setScannerTarget('tx');
           setScannerOpen(true);
         }}
+        onOpenLocationScanner={() => {
+          setScannerTarget('tx_dest');
+          setScannerOpen(true);
+        }}
+        scannedLocationSignal={txDestLocScanSignal}
+        onNotify={(type, msg) => pushToast(type, msg)}
         onScanNext={() => {
           setTxModal((prev) => ({
             ...prev,
@@ -3394,8 +3431,19 @@ function StokCekApp() {
             open={scannerOpen}
             onClose={() => setScannerOpen(false)}
             onDetected={handleBarcodeDetected}
+            title={scannerTarget === 'tx_dest' ? 'Scan Rak / Bin Tujuan' : undefined}
+            subtitle={
+              scannerTarget === 'tx_dest'
+                ? 'Arahkan kamera ke barcode atau QR label rak tujuan'
+                : undefined
+            }
+            manualPlaceholder={
+              scannerTarget === 'tx_dest'
+                ? 'Contoh: 6E, 3-A, atau BELUM-DIATUR'
+                : undefined
+            }
             onOpenAiFinder={
-              !qaDemoActive
+              !qaDemoActive && scannerTarget !== 'tx_dest'
                 ? () => {
                     setAiFinderInitialQuery('');
                     setAiFinderOpen(true);

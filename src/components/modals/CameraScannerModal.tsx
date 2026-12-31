@@ -8,6 +8,9 @@ interface CameraScannerModalProps {
   onClose: () => void;
   onDetected: (code: string) => void;
   onOpenAiFinder?: () => void;
+  title?: string;
+  subtitle?: string;
+  manualPlaceholder?: string;
 }
 
 export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
@@ -15,6 +18,9 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
   onClose,
   onDetected,
   onOpenAiFinder,
+  title = 'Scan Barcode / Label Rak',
+  subtitle,
+  manualPlaceholder = 'Contoh: RDI-SP-001 atau A-01-B2',
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const manualInputRef = useRef<HTMLInputElement>(null);
@@ -188,8 +194,16 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="Scan Barcode / Label Rak"
-      subtitle={engineLabel ? `Arahkan kamera ke barcode SKU atau lokasi rak (${engineLabel})` : 'Arahkan kamera belakang ke barcode Code-128B'}
+      title={title}
+      subtitle={
+        subtitle
+          ? engineLabel
+            ? `${subtitle} (${engineLabel})`
+            : subtitle
+          : engineLabel
+            ? `Arahkan kamera ke barcode SKU atau lokasi rak (${engineLabel})`
+            : 'Arahkan kamera belakang ke barcode Code-128B'
+      }
       size="md"
     >
       <div className="space-y-4">
@@ -244,7 +258,7 @@ export const CameraScannerModal: React.FC<CameraScannerModalProps> = ({
               type="text"
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value.toUpperCase())}
-              placeholder="Contoh: RDI-SP-001 atau A-01-B2"
+              placeholder={manualPlaceholder}
               className="flex-1 min-h-[48px] sm:min-h-[40px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 font-mono text-base sm:text-sm uppercase"
             />
             <button

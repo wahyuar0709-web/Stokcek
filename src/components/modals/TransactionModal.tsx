@@ -77,6 +77,9 @@ interface TransactionModalProps {
   defaultDepartment: string;
   isOnline?: boolean;
   onOpenScanner?: () => void;
+  onOpenLocationScanner?: () => void;
+  scannedLocationSignal?: { locationCode: string; seq: number } | null;
+  onNotify?: (type: 'success' | 'warning' | 'error' | 'info', msg: string) => void;
   onScanNext?: () => void;
   onReceive: (
     payload: {
@@ -134,6 +137,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   defaultDepartment,
   isOnline = true,
   onOpenScanner,
+  onOpenLocationScanner,
+  scannedLocationSignal,
+  onNotify,
   onScanNext,
   onReceive,
   onIssue,
@@ -186,6 +192,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const prevOpenRef = useRef(false);
   const prevInitialItemIdRef = useRef<string | undefined>(initialItemId);
   const lockedInitialLocationRef = useRef('');
+  const lastScanLocSeqRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -198,6 +205,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     prevOpenRef.current = open;
     if (!justOpened) return;
     prevInitialItemIdRef.current = initialItemId;
+    lastScanLocSeqRef.current = scannedLocationSignal?.seq ?? 0;
 
     submittingRef.current = false;
     setSubmitting(false);
@@ -297,6 +305,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     batches,
     locations,
     purchaseRequests,
+    scannedLocationSignal?.seq,
   ]);
 
   // Update selected item when scanning a barcode while modal is already open
@@ -373,6 +382,39 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setToLocationCode(alt?.code ?? '');
     }
   }, [mode, selectedTransferPos, toLocationCode, locations]);
+
+  // Apply scanned destination rack/bin while TRANSFER mode is open
+  useEffect(() => {
+    if (
+      !open ||
+      mode !== 'TRANSFER' ||
+      !scannedLocationSignal ||
+      scannedLocationSignal.seq === lastScanLocSeqRef.current
+    ) {
+      return;
+    }
+    lastScanLocSeqRef.current = scannedLocationSignal.seq;
+    const scannedNorm = scannedLocationSignal.locationCode.trim().toUpperCase();
+    if (!scannedNorm) return;
+    const matched = locations.find((l) => l.code.trim().toUpperCase() === scannedNorm);
+    if (!matched) {
+      const msg = `Lokasi rak "${scannedNorm}" tidak terdaftar.`;
+      setError(msg);
+      onNotify?.('warning', msg);
+      return;
+    }
+    const originCode = selectedTransferPos?.locationCode.trim().toUpperCase();
+    if (originCode && matched.code.trim().toUpperCase() === originCode) {
+      const msg = `Bin tujuan (${matched.code}) sama dengan bin asal. Scan bin lain.`;
+      setError(msg);
+      onNotify?.('warning', msg);
+      return;
+    }
+    setToLocationCode(matched.code);
+    setUpdateDefaultLocTouched(false);
+    setError(null);
+    onNotify?.('success', `Bin tujuan dipilih dari scan: ${matched.code}`);
+  }, [open, mode, scannedLocationSignal, locations, selectedTransferPos, onNotify]);
 
   const transferDefaultMeta = useMemo(() => {
     if (!selectedItem || !selectedTransferPos || !toLocationCode) {
@@ -1227,15 +1269,33 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <div className="hidden sm:flex h-10 items-center justify-center text-[var(--color-text-muted)]">
                 <ArrowRight className="h-4 w-4" strokeWidth={1.75} />
               </div>
-              <LocationPicker
-                id="tx-dest-loc"
-                label="Lokasi Bin Tujuan *"
-                locations={locations}
-                value={toLocationCode}
-                onChange={setToLocationCode}
-                excludeCode={selectedTransferPos?.locationCode}
-                modalTitle="Pilih Rak / Bin Tujuan"
-              />
+              <div className="flex items-end gap-2 min-w-0">
+                <div className="flex-1 min-w-0">
+                  <LocationPicker
+                    id="tx-dest-loc"
+                    label="Lokasi Bin Tujuan *"
+                    locations={locations}
+                    value={toLocationCode}
+                    onChange={setToLocationCode}
+                    excludeCode={selectedTransferPos?.locationCode}
+                    modalTitle="Pilih Rak / Bin Tujuan"
+                    onOpenScanner={onOpenLocationScanner}
+                  />
+                </div>
+                {onOpenLocationScanner && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={onOpenLocationScanner}
+                    aria-label="Scan barcode rak tujuan"
+                    title="Scan Barcode Rak / Bin Tujuan"
+                    data-testid="tx-transfer-scan-dest"
+                    className="min-h-[48px] min-w-[48px] sm:min-h-[40px] sm:min-w-[40px] shrink-0 inline-flex items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
+                  >
+                    <Camera className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
+                  </button>
+                )}
+              </div>
             </div>
             {transferDefaultMeta.differs && (
               <label className="flex items-start gap-2.5 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/60 px-3 py-2.5 text-xs text-[var(--color-text-primary)] cursor-pointer select-none">
