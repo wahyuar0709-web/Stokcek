@@ -67,6 +67,7 @@ interface TransactionModalProps {
   initialItemId?: string;
   initialPrId?: string;
   initialPosId?: string;
+  initialLocationCode?: string;
   items: InventoryItem[];
   batches: StockBatch[];
   locations: WarehouseLocation[];
@@ -121,6 +122,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   initialItemId,
   initialPrId,
   initialPosId,
+  initialLocationCode,
   items,
   batches,
   locations,
@@ -179,6 +181,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const today = getTodayWIB();
   const prevOpenRef = useRef(false);
   const prevInitialItemIdRef = useRef<string | undefined>(initialItemId);
+  const lockedInitialLocationRef = useRef('');
 
   useEffect(() => {
     return () => {
@@ -212,8 +215,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       : null;
 
     setConfirmDiscardOpen(false);
+    const lockedLoc =
+      initialMode === 'IN' ? initialLocationCode?.trim().toUpperCase() || '' : '';
+    lockedInitialLocationRef.current = lockedLoc;
     const nextItemId = chosenItem?.id ?? '';
-    const nextLoc = chosenItem?.defaultLocationCode ?? '';
+    const nextLoc = lockedLoc || chosenItem?.defaultLocationCode || '';
     const nextOutSub = initialMode === 'OUT' ? initialOutSubMode : 'normal_fefo';
     const nextPosId = initialPosId ?? '';
     const initialSrcLoc =
@@ -282,6 +288,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     initialItemId,
     initialPrId,
     initialPosId,
+    initialLocationCode,
     activeItems,
     batches,
     locations,
@@ -299,7 +306,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       const scanned = activeItems.find((i) => i.id === initialItemId);
       if (scanned) {
         setItemId(scanned.id);
-        setLocationCode(scanned.defaultLocationCode ?? '');
+        setLocationCode(
+          mode === 'IN' && lockedInitialLocationRef.current
+            ? lockedInitialLocationRef.current
+            : scanned.defaultLocationCode ?? ''
+        );
         setManufactureDate('');
         setExpiryDate('');
         setPosId('');
@@ -411,9 +422,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setError(null);
     const nextItem = activeItems.find((i) => i.id === nextId);
     if (nextItem) {
-      setLocationCode(nextItem.defaultLocationCode);
+      setLocationCode(
+        mode === 'IN' && lockedInitialLocationRef.current
+          ? lockedInitialLocationRef.current
+          : nextItem.defaultLocationCode
+      );
     } else {
-      setLocationCode('');
+      setLocationCode(mode === 'IN' ? lockedInitialLocationRef.current : '');
     }
     setManufactureDate('');
     setExpiryDate('');
@@ -922,7 +937,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 label="Lokasi Bin Tujuan *"
                 locations={locations}
                 value={locationCode}
-                onChange={setLocationCode}
+                onChange={(nextCode) => {
+                  lockedInitialLocationRef.current = '';
+                  setLocationCode(nextCode);
+                }}
                 modalTitle="Pilih Lokasi Bin Tujuan"
               />
               {eligiblePrs.length > 0 && (

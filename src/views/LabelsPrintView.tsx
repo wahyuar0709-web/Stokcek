@@ -42,6 +42,8 @@ interface LabelsPrintViewProps {
   locations: WarehouseLocation[];
   companyName: string;
   initialItemId?: string;
+  initialTab?: 'sku' | 'rack';
+  initialLocationCodes?: string[];
   onPrintLabels: (
     itemIds: string[],
     format: LabelFormat,
@@ -72,6 +74,8 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
   locations,
   companyName,
   initialItemId,
+  initialTab = 'sku',
+  initialLocationCodes,
   onPrintLabels,
   onPrintRackLabels,
   onDownloadLabelsPdf,
@@ -79,13 +83,22 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
   onOpenStockCard,
 }) => {
   const activeItems = useMemo(() => items.filter((i) => i.isActive), [items]);
-  const [labelType, setLabelType] = useState<'sku' | 'rack'>('sku');
+  const [labelType, setLabelType] = useState<'sku' | 'rack'>(
+    initialLocationCodes && initialLocationCodes.length > 0 ? 'rack' : initialTab
+  );
   const [selectedIds, setSelectedIds] = useState<string[]>(
     initialItemId ? [initialItemId] : activeItems.slice(0, 6).map((i) => i.id)
   );
-  const [selectedLocCodes, setSelectedLocCodes] = useState<string[]>(
-    locations.slice(0, 6).map((l) => l.code)
-  );
+  const [selectedLocCodes, setSelectedLocCodes] = useState<string[]>(() => {
+    if (initialLocationCodes && initialLocationCodes.length > 0) {
+      const wanted = new Set(initialLocationCodes.map((c) => c.trim().toUpperCase()));
+      const matched = locations
+        .filter((l) => wanted.has(l.code.trim().toUpperCase()))
+        .map((l) => l.code);
+      if (matched.length > 0) return matched;
+    }
+    return locations.slice(0, 6).map((l) => l.code);
+  });
   const [format, setFormat] = useState<LabelFormat>(() =>
     typeof window !== 'undefined' ? loadSavedLabelFormat() : 'a4-24'
   );

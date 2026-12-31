@@ -24,9 +24,11 @@ function sanitizeSnapshotForRole(
     ),
   };
 }
+import { MapPin } from 'lucide-react';
 import { classifyExpiry, formatDateTimeID, getTodayWIB } from './domain/dates';
 import { isPositionExpired, sortPositionsFEFO, type StockCardSummary } from './domain/fefo';
 import { formatQty } from './domain/qty';
+import { parseLocationToRackSlot } from './domain/rackMap';
 import { canWrite, generateIdempotencyKey, isActivePRStatus } from './domain/validation';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
@@ -230,8 +232,16 @@ function StokCekApp() {
   const [labelsItemId, setLabelsItemId] = useState<string | undefined>(() =>
     initialUrlRef.current.route === 'labels' ? initialUrlRef.current.itemId : undefined
   );
+  const [labelsInitialTab, setLabelsInitialTab] = useState<'sku' | 'rack'>('sku');
+  const [labelsLocationCodes, setLabelsLocationCodes] = useState<string[] | undefined>(undefined);
   const [rackMapItemId, setRackMapItemId] = useState<string | undefined>(() =>
     initialUrlRef.current.route === 'rack-map' ? initialUrlRef.current.itemId : undefined
+  );
+  const [rackMapLocationCode, setRackMapLocationCode] = useState<string | undefined>(() =>
+    initialUrlRef.current.route === 'rack-map' ? initialUrlRef.current.locationCode : undefined
+  );
+  const [opnameInitialSessionId, setOpnameInitialSessionId] = useState<string | undefined>(
+    undefined
   );
 
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
@@ -248,13 +258,29 @@ function StokCekApp() {
     itemId?: string;
     prId?: string;
     posId?: string;
+    locationCode?: string;
   }>({ open: false, mode: 'IN' });
 
   const [scannerOpen, setScannerOpen] = useState(false);
-  const [scannerTarget, setScannerTarget] = useState<'global' | 'tx' | 'bulk_transfer'>('global');
+  const [scannerTarget, setScannerTarget] = useState<
+    'global' | 'tx' | 'bulk_transfer' | 'rack_map'
+  >('global');
+  const [rackMapLocScanSignal, setRackMapLocScanSignal] = useState<{
+    locationCode: string;
+    seq: number;
+  } | null>(null);
   const [bulkTransferOpen, setBulkTransferOpen] = useState(false);
+  const [bulkTransferConfig, setBulkTransferConfig] = useState<{
+    fromLocation?: string;
+    fromLocations?: string[];
+    toLocation?: string;
+  }>({});
   const [bulkTransferScanSignal, setBulkTransferScanSignal] = useState<{
     itemId: string;
+    seq: number;
+  } | null>(null);
+  const [bulkTransferLocScanSignal, setBulkTransferLocScanSignal] = useState<{
+    locationCode: string;
     seq: number;
   } | null>(null);
   const [scanResult, setScanResult] = useState<
@@ -899,6 +925,7 @@ function StokCekApp() {
             : route === 'rack-map'
               ? rackMapItemId
               : undefined,
+      locationCode: route === 'rack-map' ? rackMapLocationCode : undefined,
       txType: route === 'transactions' ? txFilter : undefined,
       txPage: route === 'transactions' ? txPage : undefined,
     });
@@ -920,6 +947,7 @@ function StokCekApp() {
     stockCardItemId,
     labelsItemId,
     rackMapItemId,
+    rackMapLocationCode,
     txFilter,
     txSearch,
     txPage,
@@ -945,6 +973,7 @@ function StokCekApp() {
         setLabelsItemId(parsed.itemId);
       } else if (parsed.route === 'rack-map') {
         setRackMapItemId(parsed.itemId);
+        setRackMapLocationCode(parsed.locationCode);
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -1412,6 +1441,31 @@ function StokCekApp() {
     const code = rawCode.trim().toUpperCase();
     if (!code || !db) return;
 
+    if (scannerTarget === 'rack_map' && route === 'rack-map') {
+      const locMatch = db.locations.find((l) => l.code.toUpperCase() === code);
+      const slotMatch = parseLocationToRackSlot(code);
+      if (locMatch || slotMatch) {
+        const chosenCode = locMatch?.code ?? slotMatch!.rawCode;
+        setRackMapItemId(undefined);
+        setRackMapLocationCode(chosenCode);
+        setRackMapLocScanSignal((prev) => ({
+          locationCode: chosenCode,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+        pushToast('success', `Menuju lokasi ${chosenCode} di peta rak.`);
+        return;
+      }
+      const itemMatch = db.items.find((i) => i.sku.toUpperCase() === code);
+      if (itemMatch) {
+        setRackMapLocationCode(undefined);
+        setRackMapItemId(itemMatch.id);
+        pushToast('success', `Menyorot barang ${itemMatch.sku} di peta rak.`);
+        return;
+      }
+      pushToast('warning', `Kode "${code}" tidak cocok dengan lokasi rak atau SKU barang.`);
+      return;
+    }
+
     const matchedItem = db.items.find((i) => i.sku.toUpperCase() === code);
     if (matchedItem) {
       if (scannerTarget === 'tx' && txModal.open) {
@@ -1428,15 +1482,24 @@ function StokCekApp() {
       return;
     }
 
-    if (
-      (scannerTarget === 'tx' && txModal.open) ||
-      (scannerTarget === 'bulk_transfer' && bulkTransferOpen)
-    ) {
+    if (scannerTarget === 'tx' && txModal.open) {
       pushToast('warning', `Kode "${code}" tidak cocok dengan SKU barang.`);
       return;
     }
 
     const matchedLoc = db.locations.find((l) => l.code.toUpperCase() === code);
+    if (scannerTarget === 'bulk_transfer' && bulkTransferOpen) {
+      if (matchedLoc) {
+        setBulkTransferLocScanSignal((prev) => ({
+          locationCode: matchedLoc.code,
+          seq: (prev?.seq ?? 0) + 1,
+        }));
+      } else {
+        pushToast('warning', `Kode "${code}" tidak cocok dengan SKU barang atau lokasi rak.`);
+      }
+      return;
+    }
+
     if (matchedLoc) {
       setScanResult({ kind: 'rack', location: matchedLoc });
       return;
@@ -2371,11 +2434,27 @@ function StokCekApp() {
 
   const openLabelsFor = (id: string) => {
     setLabelsItemId(id);
+    setLabelsInitialTab('sku');
+    setLabelsLocationCodes(undefined);
+    setSelectedItemId(null);
+    setRoute('labels');
+  };
+  const openRackLabelsFor = (codes: string[]) => {
+    setLabelsItemId(undefined);
+    setLabelsInitialTab('rack');
+    setLabelsLocationCodes(codes);
     setSelectedItemId(null);
     setRoute('labels');
   };
   const openRackMapFor = (id: string) => {
+    setRackMapLocationCode(undefined);
     setRackMapItemId(id);
+    setSelectedItemId(null);
+    setRoute('rack-map');
+  };
+  const openRackMapForLocation = (locationCode: string) => {
+    setRackMapItemId(undefined);
+    setRackMapLocationCode(locationCode.trim().toUpperCase());
     setSelectedItemId(null);
     setRoute('rack-map');
   };
@@ -2699,6 +2778,7 @@ function StokCekApp() {
             batches={db.batches}
             locations={db.locations}
             canEdit={canEdit}
+            initialSessionId={opnameInitialSessionId}
             onCreateSession={handleCreateSession}
             onUpdateEntry={handleUpdateOpnameEntry}
             onPostSession={handlePostSession}
@@ -2761,12 +2841,93 @@ function StokCekApp() {
 
         {route === 'rack-map' && (
           <RackMapView
-            key={rackMapItemId ?? 'default'}
+            key={`${rackMapItemId ?? ''}|${rackMapLocationCode ?? ''}` || 'default'}
             items={db.items}
             batches={db.batches}
             locations={db.locations}
+            stockCounts={db.stockCounts}
             initialItemId={rackMapItemId}
+            initialLocationCode={rackMapLocationCode}
+            canEdit={canEdit && !qaDemoActive}
+            warnDays={effectiveSettings.expiryWarnDays}
+            cautionDays={effectiveSettings.expiryCautionDays}
+            isOnline={isOnline}
+            demoTransactions={qaDemoActive ? qaDemoDbRef.current?.transactions : undefined}
+            onOpenOpname={(sessionId) => {
+              setOpnameInitialSessionId(sessionId);
+              setRoute('opname');
+            }}
+            onCreateRackOpname={
+              canEdit && !qaDemoActive
+                ? (rackNumber, zoneValue) =>
+                    handleCreateSession({
+                      title: `Opname Rak ${rackNumber} (${getTodayWIB()})`,
+                      scopeType: 'zone',
+                      scopeValue: zoneValue,
+                    })
+                : undefined
+            }
             onSelectItem={setSelectedItemId}
+            onOpenScanner={() => {
+              setScannerTarget('rack_map');
+              setScannerOpen(true);
+            }}
+            scannedLocationSignal={rackMapLocScanSignal}
+            onPlaceFromLocation={
+              canEdit && !qaDemoActive
+                ? (fromLocation) => {
+                    setBulkTransferConfig({ fromLocation });
+                    setBulkTransferOpen(true);
+                  }
+                : undefined
+            }
+            onBinReceive={
+              canEdit && !qaDemoActive
+                ? (rawLocationCode, itemId) => {
+                    setTxModal({
+                      open: true,
+                      mode: 'IN',
+                      itemId,
+                      locationCode: rawLocationCode,
+                    });
+                  }
+                : undefined
+            }
+            onBinIssue={
+              canEdit && !qaDemoActive
+                ? (itemId) => {
+                    setTxModal({
+                      open: true,
+                      mode: 'OUT',
+                      outSubMode: 'normal_fefo',
+                      itemId,
+                    });
+                  }
+                : undefined
+            }
+            onBinTransfer={
+              canEdit && !qaDemoActive
+                ? (rawLocationCodes, positions) => {
+                    if (positions.length === 1) {
+                      const pos = positions[0];
+                      setTxModal({
+                        open: true,
+                        mode: 'TRANSFER',
+                        itemId: pos.itemId,
+                        posId: pos.id,
+                      });
+                      return;
+                    }
+                    setBulkTransferConfig(
+                      rawLocationCodes.length > 1
+                        ? { fromLocations: rawLocationCodes }
+                        : { fromLocation: rawLocationCodes[0] }
+                    );
+                    setBulkTransferOpen(true);
+                  }
+                : undefined
+            }
+            onPrintBinLabel={(rawLocationCodes) => openRackLabelsFor(rawLocationCodes)}
             onOpenStockCard={(itemId) => {
               if (itemId) openStockCardFor(itemId);
               else setRoute('stock-card');
@@ -2784,11 +2945,13 @@ function StokCekApp() {
 
         {route === 'labels' && (
           <LabelsPrintView
-            key={labelsItemId ?? 'default'}
+            key={`${labelsItemId ?? ''}|${labelsInitialTab}|${(labelsLocationCodes ?? []).join(',')}` || 'default'}
             items={db.items}
             locations={db.locations}
             companyName={effectiveSettings.companyName}
             initialItemId={labelsItemId}
+            initialTab={labelsInitialTab}
+            initialLocationCodes={labelsLocationCodes}
             onPrintLabels={(itemIds, format, copies, infoMode) =>
               setPrintDoc({ kind: 'labels', itemIds, format, copies, infoMode })
             }
@@ -2929,16 +3092,23 @@ function StokCekApp() {
       {canEdit && !qaDemoActive && (
         <BulkTransferModal
           open={bulkTransferOpen}
-          onClose={() => setBulkTransferOpen(false)}
+          onClose={() => {
+            setBulkTransferOpen(false);
+            setBulkTransferConfig({});
+          }}
           items={db.items}
           batches={db.batches}
           locations={db.locations}
           isOnline={isOnline}
+          initialFromLocation={bulkTransferConfig.fromLocation}
+          initialFromLocations={bulkTransferConfig.fromLocations}
+          initialToLocation={bulkTransferConfig.toLocation}
           onOpenScanner={() => {
             setScannerTarget('bulk_transfer');
             setScannerOpen(true);
           }}
           scannedItemSignal={bulkTransferScanSignal}
+          scannedLocationSignal={bulkTransferLocScanSignal}
           onSyncDefaultLocation={handleSyncDefaultLocation}
           onNotify={(type, msg) => pushToast(type, msg)}
           onCompleted={(res) => {
@@ -3170,12 +3340,20 @@ function StokCekApp() {
 
       <TransactionModal
         open={txModal.open}
-        onClose={() => setTxModal((prev) => ({ ...prev, open: false, outSubMode: 'normal_fefo' }))}
+        onClose={() =>
+          setTxModal((prev) => ({
+            ...prev,
+            open: false,
+            outSubMode: 'normal_fefo',
+            locationCode: undefined,
+          }))
+        }
         initialMode={txModal.mode}
         initialOutSubMode={txModal.outSubMode}
         initialItemId={txModal.itemId}
         initialPrId={txModal.prId}
         initialPosId={txModal.posId}
+        initialLocationCode={txModal.locationCode}
         items={db.items}
         batches={db.batches}
         locations={db.locations}
@@ -3346,7 +3524,22 @@ function StokCekApp() {
             size="md"
           >
             <div className="space-y-4">
-              <RackCode code={scanResult.location.code} size="lg" />
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <RackCode code={scanResult.location.code} size="lg" />
+                <button
+                  type="button"
+                  data-testid="scan-rack-open-map-button"
+                  onClick={() => {
+                    const code = scanResult.location.code;
+                    setScanResult(null);
+                    openRackMapForLocation(code);
+                  }}
+                  className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+                >
+                  <MapPin className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  Lihat di Peta
+                </button>
+              </div>
               {rackPositions.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-[var(--color-border-strong)] p-4 text-sm text-[var(--color-text-secondary)]">
                   Tidak ada posisi stok aktif atau karantina di rak ini.

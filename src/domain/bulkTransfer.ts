@@ -19,6 +19,7 @@ export interface BulkTransferCandidate {
 export interface BulkTransferCandidateFilter {
   toLocationCode: string;
   fromLocationFilter?: string;
+  fromLocationCodes?: string[];
   search?: string;
 }
 
@@ -37,6 +38,10 @@ export function buildBulkTransferCandidates(
     filter.fromLocationFilter && filter.fromLocationFilter !== 'ALL'
       ? filter.fromLocationFilter.trim().toUpperCase()
       : '';
+  const fromCodeSet =
+    filter.fromLocationCodes && filter.fromLocationCodes.length > 0
+      ? new Set(filter.fromLocationCodes.map((c) => c.trim().toUpperCase()).filter(Boolean))
+      : null;
   const q = filter.search?.trim().toLowerCase() ?? '';
 
   const itemMap = new Map<string, InventoryItem>();
@@ -51,7 +56,11 @@ export function buildBulkTransferCandidates(
     if (!item) continue;
     const locNorm = b.locationCode.trim().toUpperCase();
     if (destNorm && locNorm === destNorm) continue;
-    if (fromNorm && locNorm !== fromNorm) continue;
+    if (fromCodeSet) {
+      if (!fromCodeSet.has(locNorm)) continue;
+    } else if (fromNorm && locNorm !== fromNorm) {
+      continue;
+    }
     if (q) {
       const hay = `${item.sku} ${item.name} ${b.lotNumber} ${b.locationCode}`.toLowerCase();
       if (!hay.includes(q)) continue;

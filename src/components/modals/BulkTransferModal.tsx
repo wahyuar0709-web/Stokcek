@@ -55,8 +55,12 @@ interface BulkTransferModalProps {
   batches: StockBatch[];
   locations: WarehouseLocation[];
   isOnline: boolean;
+  initialFromLocation?: string;
+  initialFromLocations?: string[];
+  initialToLocation?: string;
   onOpenScanner?: () => void;
   scannedItemSignal?: { itemId: string; seq: number } | null;
+  scannedLocationSignal?: { locationCode: string; seq: number } | null;
   onSyncDefaultLocation: (
     item: InventoryItem,
     nextLocationCode: string,
@@ -73,8 +77,12 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
   batches,
   locations,
   isOnline,
+  initialFromLocation,
+  initialFromLocations,
+  initialToLocation,
   onOpenScanner,
   scannedItemSignal,
+  scannedLocationSignal,
   onSyncDefaultLocation,
   onNotify,
   onCompleted,
@@ -102,18 +110,43 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
   const batchKeyRef = useRef('');
   const prevOpenRef = useRef(false);
   const lastScanSeqRef = useRef(0);
+  const lastScanLocSeqRef = useRef(0);
   const runningRef = useRef(false);
+
+  const normalizedInitialFrom = initialFromLocation?.trim().toUpperCase() || '';
+  const normalizedInitialFromList = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (initialFromLocations ?? [])
+            .map((c) => c.trim().toUpperCase())
+            .filter(Boolean)
+        )
+      ),
+    [initialFromLocations]
+  );
+  const useMultiFromFilter = normalizedInitialFromList.length > 1;
+  const multiFromLabel = normalizedInitialFromList.join(' + ');
+  const normalizedInitialTo = initialToLocation?.trim().toUpperCase() || '';
+  const isPlacementMode = Boolean(normalizedInitialFrom) || normalizedInitialFromList.length > 0;
+  const placementLabel = useMultiFromFilter
+    ? multiFromLabel
+    : normalizedInitialFrom || normalizedInitialFromList[0] || '';
 
   useEffect(() => {
     const justOpened = open && !prevOpenRef.current;
     prevOpenRef.current = open;
     if (!justOpened) return;
-    setToLocationCode('');
-    setFromFilter('ALL');
+    setToLocationCode(normalizedInitialTo);
+    setFromFilter(
+      useMultiFromFilter
+        ? 'MULTI'
+        : normalizedInitialFrom || normalizedInitialFromList[0] || 'ALL'
+    );
     setSearch('');
     setQuickSku('');
     setReferenceDoc('');
-    setNotes('');
+    setNotes(placementLabel ? `Penempatan dari ${placementLabel}` : '');
     setSelectedQtyMap(new Map());
     setSyncOverrideMap(new Map());
     setConfirmOpen(false);
@@ -124,7 +157,17 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
     setLastSummary(null);
     batchKeyRef.current = generateIdempotencyKey('BT').replace(/[^A-Z0-9]/gi, '').slice(0, 12);
     lastScanSeqRef.current = scannedItemSignal?.seq ?? 0;
-  }, [open, scannedItemSignal?.seq]);
+    lastScanLocSeqRef.current = scannedLocationSignal?.seq ?? 0;
+  }, [
+    open,
+    normalizedInitialFrom,
+    normalizedInitialFromList,
+    useMultiFromFilter,
+    placementLabel,
+    normalizedInitialTo,
+    scannedItemSignal?.seq,
+    scannedLocationSignal?.seq,
+  ]);
 
   const itemMap = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
@@ -139,29 +182,40 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
   );
 
   // Source rack chips sorted by number of positions (BELUM-DIATUR & busiest racks first)
+  // Always keep active `fromFilter` visible even if it falls outside the top 8.
   const topSourceRacks = useMemo(() => {
     const counts = new Map<string, number>();
     for (const c of allMovableCandidates) {
       counts.set(c.fromLocationCode, (counts.get(c.fromLocationCode) ?? 0) + 1);
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => {
-        if (a[0] === 'BELUM-DIATUR') return -1;
-        if (b[0] === 'BELUM-DIATUR') return 1;
-        if (b[1] !== a[1]) return b[1] - a[1];
-        return a[0].localeCompare(b[0], 'id', { numeric: true, sensitivity: 'base' });
-      })
-      .slice(0, 8);
-  }, [allMovableCandidates]);
+    const sorted = Array.from(counts.entries()).sort((a, b) => {
+      if (a[0] === 'BELUM-DIATUR') return -1;
+      if (b[0] === 'BELUM-DIATUR') return 1;
+      if (b[1] !== a[1]) return b[1] - a[1];
+      return a[0].localeCompare(b[0], 'id', { numeric: true, sensitivity: 'base' });
+    });
+    const top = sorted.slice(0, 8);
+    if (
+      fromFilter !== 'ALL' &&
+      fromFilter !== 'MULTI' &&
+      !top.some(([code]) => code.toUpperCase() === fromFilter.toUpperCase())
+    ) {
+      const match = sorted.find(([code]) => code.toUpperCase() === fromFilter.toUpperCase());
+      if (match) return [match, ...top.slice(0, 7)];
+      return [[fromFilter, 0] as [string, number], ...top.slice(0, 7)];
+    }
+    return top;
+  }, [allMovableCandidates, fromFilter]);
 
   const filteredCandidates = useMemo(
     () =>
       buildBulkTransferCandidates(items, batches, {
         toLocationCode,
-        fromLocationFilter: fromFilter,
+        fromLocationFilter: fromFilter === 'MULTI' ? undefined : fromFilter,
+        fromLocationCodes: fromFilter === 'MULTI' ? normalizedInitialFromList : undefined,
         search,
       }),
-    [items, batches, toLocationCode, fromFilter, search]
+    [items, batches, toLocationCode, fromFilter, normalizedInitialFromList, search]
   );
 
   const visibleCandidates = useMemo(
@@ -233,7 +287,7 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
     selectedEntries.length > 0 &&
     invalidCount === 0;
 
-  // Handle scanned barcode from App's CameraScannerModal
+  // Handle scanned item barcode from App's CameraScannerModal
   useEffect(() => {
     if (!open || !scannedItemSignal || scannedItemSignal.seq === lastScanSeqRef.current) return;
     lastScanSeqRef.current = scannedItemSignal.seq;
@@ -242,6 +296,23 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
     addItemPositions(item);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, scannedItemSignal]);
+
+  // Handle scanned location barcode from App's CameraScannerModal to fill destination bin
+  useEffect(() => {
+    if (
+      !open ||
+      !scannedLocationSignal ||
+      scannedLocationSignal.seq === lastScanLocSeqRef.current
+    ) {
+      return;
+    }
+    lastScanLocSeqRef.current = scannedLocationSignal.seq;
+    const nextCode = scannedLocationSignal.locationCode.trim().toUpperCase();
+    if (!nextCode) return;
+    handleDestinationChange(nextCode);
+    onNotify('success', `Bin tujuan dipilih dari scan: ${nextCode}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, scannedLocationSignal]);
 
   const addItemPositions = (item: InventoryItem) => {
     const matches = allMovableCandidates.filter((c) => c.itemId === item.id);
@@ -497,8 +568,12 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
           if (!running) onClose();
         }}
         disableClose={running}
-        title="Pindah Rak Massal"
-        subtitle="Pindahkan banyak barang sekaligus ke satu rak tujuan dengan tetap menjaga riwayat & audit."
+        title={isPlacementMode ? `Penempatan dari ${placementLabel}` : 'Pindah Rak Massal'}
+        subtitle={
+          isPlacementMode
+            ? `Pilih barang dari ${placementLabel}, lalu pilih atau scan bin tujuan untuk memindahkan stok.`
+            : 'Pindahkan banyak barang sekaligus ke satu rak tujuan dengan tetap menjaga riwayat & audit.'
+        }
         size="xl"
         footer={
           <div className="w-full flex flex-wrap items-center justify-between gap-3">
@@ -559,16 +634,33 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
               1. Pilih Rak Tujuan (berlaku untuk semua barang)
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <LocationPicker
-                id="bulk-transfer-dest"
-                label="Rak / Bin Tujuan *"
-                locations={locations}
-                value={toLocationCode}
-                onChange={handleDestinationChange}
-                disabled={running}
-                placeholder="Ketuk untuk pilih rak..."
-                modalTitle="Pilih Rak Tujuan Massal"
-              />
+              <div className="flex items-end gap-2">
+                <div className="flex-1 min-w-0">
+                  <LocationPicker
+                    id="bulk-transfer-dest"
+                    label="Rak / Bin Tujuan *"
+                    locations={locations}
+                    value={toLocationCode}
+                    onChange={handleDestinationChange}
+                    disabled={running}
+                    placeholder="Ketuk untuk pilih rak..."
+                    modalTitle="Pilih Rak Tujuan Massal"
+                  />
+                </div>
+                {onOpenScanner && (
+                  <button
+                    type="button"
+                    disabled={running}
+                    onClick={onOpenScanner}
+                    aria-label="Scan barcode bin tujuan atau SKU"
+                    title="Scan Bin Tujuan / SKU"
+                    data-testid="bulk-transfer-scan-dest"
+                    className="min-h-[48px] min-w-[48px] sm:min-h-[40px] sm:min-w-[40px] shrink-0 inline-flex items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-50"
+                  >
+                    <Camera className="h-5 w-5 sm:h-4 sm:w-4" strokeWidth={1.75} />
+                  </button>
+                )}
+              </div>
               <div>
                 <label htmlFor="bulk-transfer-ref" className={labelCls}>
                   No. Dokumen / Ref (Opsional)
@@ -710,8 +802,8 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
                     type="button"
                     disabled={running}
                     onClick={onOpenScanner}
-                    aria-label="Scan barcode SKU untuk ditambah ke daftar pindah"
-                    className="min-h-[42px] min-w-[42px] inline-flex items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
+                    aria-label="Scan barcode SKU atau bin tujuan"
+                    className="min-h-[48px] min-w-[48px] sm:min-h-[42px] sm:min-w-[42px] inline-flex items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-primary)] hover:bg-[var(--color-bg-subtle)]"
                   >
                     <Camera className="h-4 w-4" strokeWidth={1.75} />
                   </button>
@@ -758,6 +850,20 @@ export const BulkTransferModal: React.FC<BulkTransferModalProps> = ({
                 >
                   Semua
                 </button>
+                {useMultiFromFilter && (
+                  <button
+                    type="button"
+                    disabled={running}
+                    onClick={() => setFromFilter('MULTI')}
+                    className={`min-h-[32px] rounded-lg border px-2.5 font-mono text-[11px] font-semibold transition-colors ${
+                      fromFilter === 'MULTI'
+                        ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+                        : 'border-[var(--color-border-default)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)]'
+                    }`}
+                  >
+                    {multiFromLabel}
+                  </button>
+                )}
                 {topSourceRacks.map(([code, count]) => (
                   <button
                     key={code}

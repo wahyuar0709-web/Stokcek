@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { formatDateTimeID } from '../domain/dates';
 import { addQty, formatQty, subQty } from '../domain/qty';
+import { sortOpnameEntriesByRackOrder } from '../domain/rackMapPhase3';
 import type {
   ItemCategory,
   StockBatch,
@@ -26,6 +27,7 @@ interface OpnameViewProps {
   batches: StockBatch[];
   locations: WarehouseLocation[];
   canEdit: boolean;
+  initialSessionId?: string;
   onCreateSession: (payload: {
     title: string;
     scopeType: 'all' | 'zone' | 'category' | 'critical';
@@ -48,12 +50,21 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
   batches,
   locations,
   canEdit,
+  initialSessionId,
   onCreateSession,
   onUpdateEntry,
   onPostSession,
   onCancelSession,
 }) => {
-  const [selectedId, setSelectedId] = useState<string>(sessions[0]?.id ?? '');
+  const [selectedId, setSelectedId] = useState<string>(
+    initialSessionId || sessions[0]?.id || ''
+  );
+
+  useEffect(() => {
+    if (initialSessionId && sessions.some((s) => s.id === initialSessionId)) {
+      setSelectedId(initialSessionId);
+    }
+  }, [initialSessionId, sessions]);
   const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [scopeType, setScopeType] = useState<'all' | 'zone' | 'category' | 'critical'>('zone');
@@ -106,22 +117,20 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
 
   const sortedEntries = useMemo(() => {
     if (!activeSession) return [];
+    // Sort grid rack bins by rack -> column 1..5 -> level 1..4 (bottom -> top)
+    // so opname count order matches the Rack Map grid.
+    const byRackOrder = sortOpnameEntriesByRackOrder(activeSession.entries);
+    if (activeSession.scopeType === 'zone') {
+      return byRackOrder;
+    }
     const cmp = (a: string, b: string) =>
       a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-    return [...activeSession.entries].sort((a, b) => {
+    return byRackOrder.sort((a, b) => {
       const la = locationMap.get(a.locationCode);
       const lb = locationMap.get(b.locationCode);
       const zDiff = cmp(la?.zone ?? a.locationCode, lb?.zone ?? b.locationCode);
       if (zDiff !== 0) return zDiff;
-      const rDiff = cmp(la?.rack ?? '', lb?.rack ?? '');
-      if (rDiff !== 0) return rDiff;
-      const bDiff = cmp(la?.bin ?? '', lb?.bin ?? '');
-      if (bDiff !== 0) return bDiff;
-      const cDiff = cmp(a.locationCode, b.locationCode);
-      if (cDiff !== 0) return cDiff;
-      const sDiff = cmp(a.sku, b.sku);
-      if (sDiff !== 0) return sDiff;
-      return cmp(a.lotNumber, b.lotNumber);
+      return 0;
     });
   }, [activeSession, locationMap]);
 

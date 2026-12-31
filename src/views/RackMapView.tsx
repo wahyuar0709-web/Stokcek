@@ -1,42 +1,183 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUp,
+  ArrowUpRight,
   Boxes,
+  Camera,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  Clock,
   FileText,
+  Flame,
   Layers,
+  Loader2,
   MapPin,
+  PackagePlus,
+  PauseCircle,
+  Printer,
+  Route,
   Search,
+  ShieldAlert,
   Sparkles,
+  TrendingUp,
+  WifiOff,
   X,
+  XCircle,
 } from 'lucide-react';
+import { OpnameOverlayControls } from '../components/rackMap/OpnameOverlayControls';
+import { PickListPanel } from '../components/rackMap/PickListPanel';
+import { addDaysISO, getTodayWIB } from '../domain/dates';
+import {
+  computeOutActivityStats,
+  evaluateBinLayerState,
+  evaluateRackLayerBadge,
+  loadSavedRackMapLayerMode,
+  RACK_MAP_FAST_OUT_HIGH_THRESHOLD,
+  RACK_MAP_LAYER_LABELS,
+  RACK_MAP_LAYER_MODES,
+  saveRackMapLayerMode,
+  type BinLayerIconKind,
+  type BinLayerState,
+  type BinLayerTone,
+  type OutActivityStats,
+  type RackMapLayerMode,
+} from '../domain/rackMapLayers';
+import {
+  buildPickPlan,
+  evaluateOpnameByBin,
+  evaluateRackOpnameBadge,
+  findOpnameSessionsForRack,
+  getBinCountOrderNumber,
+  getZoneLabelForRack,
+  type OpnameBinStatus,
+  type PickListRequest,
+  type PickRouteStop,
+} from '../domain/rackMapPhase3';
+import { dataService } from '../services/dataService';
 import {
   buildRackMapIndex,
   ENTRANCE_AFTER_RACK,
+  filterAndPaginateOtherAreaEntries,
   getBinLetterForSlot,
   getItemMapPlacements,
+  getPickableBinItemIds,
+  getPositionsForBinCodes,
   getSlotPositionText,
+  OTHER_AREA_PAGE_SIZE,
   parseLocationToRackSlot,
   RACK_COLS,
   RACK_LEVELS,
   RACK_NUMBERS,
+  resolveRawLocationCodesForBin,
   type ItemMapPlacement,
 } from '../domain/rackMap';
 import { formatQty } from '../domain/qty';
 import type {
   InventoryItem,
+  InventoryTransaction,
   StockBatch,
+  StockCountSession,
   WarehouseLocation,
 } from '../types/inventory';
+
+function renderLayerIcon(kind: BinLayerIconKind, className = 'h-3 w-3 shrink-0') {
+  switch (kind) {
+    case 'x_circle':
+      return <XCircle className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'alert_triangle':
+      return <AlertTriangle className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'shield_alert':
+      return <ShieldAlert className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'clock':
+      return <Clock className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'pause_circle':
+      return <PauseCircle className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'flame':
+      return <Flame className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'trending_up':
+      return <TrendingUp className={className} strokeWidth={1.75} aria-hidden="true" />;
+    case 'check_circle':
+      return <CheckCircle2 className={className} strokeWidth={1.75} aria-hidden="true" />;
+    default:
+      return null;
+  }
+}
+
+const BIN_TONE_CLASSES: Record<BinLayerTone, string> = {
+  empty:
+    'border-[var(--color-border-default)] bg-[var(--color-bg-surface)]/80 text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)]',
+  neutral:
+    'border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]',
+  danger:
+    'border-[var(--color-danger)]/65 bg-[var(--color-danger-soft)] text-[var(--color-danger)] hover:opacity-95',
+  warning:
+    'border-[var(--color-warning)]/65 bg-[var(--color-warning-soft)] text-[var(--color-warning)] hover:opacity-95',
+  info:
+    'border-[var(--color-info)]/65 bg-[var(--color-info-soft)] text-[var(--color-info)] hover:opacity-95',
+  success:
+    'border-[var(--color-success)]/65 bg-[var(--color-success-soft)] text-[var(--color-success)] hover:opacity-95',
+  primary:
+    'border-[var(--color-primary)]/55 bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:opacity-95',
+};
+
+const RACK_BADGE_TONE_CLASSES: Record<BinLayerTone, string> = {
+  empty: 'text-[var(--color-text-muted)]',
+  neutral: 'text-[var(--color-text-muted)]',
+  danger: 'text-[var(--color-danger)]',
+  warning: 'text-[var(--color-warning)]',
+  info: 'text-[var(--color-info)]',
+  success: 'text-[var(--color-success)]',
+  primary: 'text-[var(--color-primary)]',
+};
+
+const OPNAME_STATUS_TONES: Record<OpnameBinStatus, BinLayerTone> = {
+  none: 'empty',
+  uncounted: 'info',
+  partial: 'warning',
+  completed: 'success',
+  variance: 'danger',
+};
+
+const OPNAME_STATUS_ICONS: Record<OpnameBinStatus, BinLayerIconKind> = {
+  none: 'none',
+  uncounted: 'pause_circle',
+  partial: 'clock',
+  completed: 'check_circle',
+  variance: 'alert_triangle',
+};
 
 interface RackMapViewProps {
   items: InventoryItem[];
   batches: StockBatch[];
   locations: WarehouseLocation[];
+  stockCounts?: StockCountSession[];
   initialItemId?: string;
   initialLocationCode?: string;
+  canEdit?: boolean;
+  warnDays?: number;
+  cautionDays?: number;
+  isOnline?: boolean;
+  demoTransactions?: InventoryTransaction[];
   onSelectItem: (itemId: string) => void;
+  onPlaceFromLocation?: (fromLocationCode: string) => void;
+  onOpenScanner?: () => void;
+  scannedLocationSignal?: { locationCode: string; seq: number } | null;
+  onBinReceive?: (rawLocationCode: string, itemId?: string) => void;
+  onBinIssue?: (itemId: string, rawLocationCodes: string[]) => void;
+  onBinTransfer?: (rawLocationCodes: string[], positions: StockBatch[]) => void;
+  onPrintBinLabel?: (rawLocationCodes: string[]) => void;
   onOpenStockCard?: (itemId?: string) => void;
+  onOpenOpname?: (sessionId?: string) => void;
+  onCreateRackOpname?: (
+    rackNumber: number,
+    zoneValue: string
+  ) => Promise<{ error: string | null; sessionId?: string }>;
   onOpenAiFinder?: () => void;
 }
 
@@ -44,10 +185,25 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
   items,
   batches,
   locations,
+  stockCounts = [],
   initialItemId,
   initialLocationCode,
+  canEdit = false,
+  warnDays = 30,
+  cautionDays = 60,
+  isOnline = true,
+  demoTransactions,
   onSelectItem,
+  onPlaceFromLocation,
+  onOpenScanner,
+  scannedLocationSignal,
+  onBinReceive,
+  onBinIssue,
+  onBinTransfer,
+  onPrintBinLabel,
   onOpenStockCard,
+  onOpenOpname,
+  onCreateRackOpname,
   onOpenAiFinder,
 }) => {
   const index = useMemo(
@@ -111,8 +267,151 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     initialItem ? 'item' : 'bin'
   );
   const [animNonce, setAnimNonce] = useState(1);
+  const [otherSearch, setOtherSearch] = useState('');
+  const [otherPage, setOtherPage] = useState(1);
+  const [layerMode, setLayerMode] = useState<RackMapLayerMode>(() => loadSavedRackMapLayerMode());
+  const [workflowMode, setWorkflowMode] = useState<'normal' | 'opname' | 'pick'>('normal');
+  const [selectedOpnameSessionId, setSelectedOpnameSessionId] = useState<string>('');
+  const [opnameCreating, setOpnameCreating] = useState(false);
+  const [opnameCreateError, setOpnameCreateError] = useState<string | null>(null);
+  const [pickRequests, setPickRequests] = useState<PickListRequest[]>([]);
+  const [activityReloadNonce, setActivityReloadNonce] = useState(0);
+  const [activityState, setActivityState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'truncated' | 'error' | 'offline';
+    stats: OutActivityStats | null;
+    loadedCount: number;
+    totalCount: number;
+    error: string | null;
+  }>({
+    status: 'idle',
+    stats: null,
+    loadedCount: 0,
+    totalCount: 0,
+    error: null,
+  });
+
+  const handleSelectLayerMode = (nextMode: RackMapLayerMode) => {
+    setLayerMode(nextMode);
+    saveRackMapLayerMode(nextMode);
+    setWorkflowMode('normal');
+  };
+
+  const today = getTodayWIB();
+  const since90d = useMemo(() => addDaysISO(today, -89), [today]);
+  const since30d = useMemo(() => addDaysISO(today, -29), [today]);
+  const needsActivityData =
+    workflowMode === 'normal' && (layerMode === 'idle_90d' || layerMode === 'fast_30d');
+
+  // Fetch full 90-day OUT transaction activity only when needed (avoids misleading 50-row bootstrap sample)
+  useEffect(() => {
+    if (!needsActivityData) return;
+
+    if (demoTransactions) {
+      const outRows = demoTransactions
+        .filter((tx) => tx.type === 'OUT')
+        .map((tx) => ({ itemId: tx.itemId, createdAt: tx.createdAt }));
+      setActivityState({
+        status: 'ready',
+        stats: computeOutActivityStats(outRows, since90d, since30d),
+        loadedCount: outRows.length,
+        totalCount: outRows.length,
+        error: null,
+      });
+      return;
+    }
+
+    if (!isOnline) {
+      setActivityState({
+        status: 'offline',
+        stats: null,
+        loadedCount: 0,
+        totalCount: 0,
+        error: null,
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setActivityState((prev) => ({
+      ...prev,
+      status: 'loading',
+      error: null,
+    }));
+
+    dataService
+      .fetchOutTransactionActivity(since90d)
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.complete) {
+          setActivityState({
+            status: 'truncated',
+            stats: null,
+            loadedCount: res.rows.length,
+            totalCount: res.totalCount,
+            error: null,
+          });
+          return;
+        }
+        setActivityState({
+          status: 'ready',
+          stats: computeOutActivityStats(res.rows, since90d, since30d),
+          loadedCount: res.rows.length,
+          totalCount: res.totalCount,
+          error: null,
+        });
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setActivityState({
+          status: 'error',
+          stats: null,
+          loadedCount: 0,
+          totalCount: 0,
+          error: err instanceof Error ? err.message : 'Gagal memuat riwayat transaksi keluar.',
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [needsActivityData, demoTransactions, isOnline, since90d, since30d, activityReloadNonce]);
 
   const rackBtnRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const lastScanLocSeqRef = useRef(scannedLocationSignal?.seq ?? 0);
+
+  // Jump directly to scanned bin code (supports grid bins, legacy 3-A..3-O, and non-grid codes)
+  useEffect(() => {
+    if (
+      !scannedLocationSignal ||
+      scannedLocationSignal.seq === lastScanLocSeqRef.current
+    ) {
+      return;
+    }
+    lastScanLocSeqRef.current = scannedLocationSignal.seq;
+    const raw = scannedLocationSignal.locationCode.trim().toUpperCase();
+    if (!raw) return;
+
+    setFocusedItemId(null);
+    setSearchQuery('');
+    setSearchFocused(false);
+    setPanelTab('bin');
+
+    const slot = parseLocationToRackSlot(raw);
+    if (slot) {
+      setSelectedOtherArea(null);
+      setSelectedRack(slot.rackNumber);
+      setSelectedBinCode(slot.canonicalCode);
+    } else {
+      setSelectedOtherArea(raw);
+    }
+    setAnimNonce((n) => n + 1);
+  }, [scannedLocationSignal]);
+
+  // Reset Area Lain search & pagination when switching area
+  useEffect(() => {
+    setOtherSearch('');
+    setOtherPage(1);
+  }, [selectedOtherArea]);
 
   // Scroll the selected rack button smoothly into view inside the horizontal strip (especially on mobile)
   useEffect(() => {
@@ -168,6 +467,205 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     () => index.otherAreas.find((a) => a.code === selectedOtherArea) ?? null,
     [index.otherAreas, selectedOtherArea]
   );
+
+  const otherAreaPageData = useMemo(
+    () =>
+      selectedOtherBucket
+        ? filterAndPaginateOtherAreaEntries(
+            selectedOtherBucket.entries,
+            otherSearch,
+            otherPage,
+            OTHER_AREA_PAGE_SIZE
+          )
+        : null,
+    [selectedOtherBucket, otherSearch, otherPage]
+  );
+
+  const selectedRackUnbinnedCount = index.rackUnbinnedSkuCounts.get(selectedRack) ?? 0;
+  const selectedRackUnbinnedCode =
+    index.rackUnbinnedCodes.get(selectedRack) ?? `RAK-${selectedRack}`;
+  const canPlace = Boolean(canEdit && onPlaceFromLocation);
+
+  const activityComplete = activityState.status === 'ready' && activityState.stats !== null;
+
+  // Group non-depleted batches by canonical bin code for fast overlay evaluation
+  const positionsByCanonicalBin = useMemo(() => {
+    const map = new Map<string, StockBatch[]>();
+    for (const b of batches) {
+      if (b.status === 'depleted' || b.quantity <= 0) continue;
+      const slot = parseLocationToRackSlot(b.locationCode);
+      if (!slot) continue;
+      const arr = map.get(slot.canonicalCode);
+      if (arr) arr.push(b);
+      else map.set(slot.canonicalCode, [b]);
+    }
+    return map;
+  }, [batches]);
+
+  const binLayerStates = useMemo(() => {
+    const map = new Map<string, BinLayerState>();
+    for (const num of RACK_NUMBERS) {
+      const slotMap = index.racks.get(num);
+      if (!slotMap) continue;
+      for (const bucket of slotMap.values()) {
+        map.set(
+          bucket.canonicalCode,
+          evaluateBinLayerState({
+            bucket,
+            binPositions: positionsByCanonicalBin.get(bucket.canonicalCode) ?? [],
+            mode: layerMode,
+            todayISO: today,
+            warnDays,
+            cautionDays,
+            activityStats: activityState.stats,
+            activityComplete,
+          })
+        );
+      }
+    }
+    return map;
+  }, [
+    index.racks,
+    positionsByCanonicalBin,
+    layerMode,
+    today,
+    warnDays,
+    cautionDays,
+    activityState.stats,
+    activityComplete,
+  ]);
+
+  const rackLayerBadges = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof evaluateRackLayerBadge>>();
+    for (const num of RACK_NUMBERS) {
+      const slotMap = index.racks.get(num);
+      if (!slotMap) continue;
+      const states: BinLayerState[] = [];
+      for (const bucket of slotMap.values()) {
+        const st = binLayerStates.get(bucket.canonicalCode);
+        if (st) states.push(st);
+      }
+      map.set(num, evaluateRackLayerBadge(states, layerMode, activityComplete));
+    }
+    return map;
+  }, [index.racks, binLayerStates, layerMode, activityComplete]);
+
+  // Fase 3: Opname per rack (scopeType: 'zone')
+  const selectedRackZoneLabel = useMemo(
+    () => getZoneLabelForRack(selectedRack, locations),
+    [selectedRack, locations]
+  );
+
+  const opnameSessionsByRack = useMemo(() => {
+    const map = new Map<number, StockCountSession[]>();
+    for (const num of RACK_NUMBERS) {
+      map.set(num, findOpnameSessionsForRack(stockCounts, num, locations));
+    }
+    return map;
+  }, [stockCounts, locations]);
+
+  const selectedRackOpnameSessions = opnameSessionsByRack.get(selectedRack) ?? [];
+  const activeOpnameSessionForRack = useMemo(() => {
+    if (selectedRackOpnameSessions.length === 0) return null;
+    return (
+      selectedRackOpnameSessions.find((s) => s.id === selectedOpnameSessionId) ??
+      selectedRackOpnameSessions[0]
+    );
+  }, [selectedRackOpnameSessions, selectedOpnameSessionId]);
+
+  const opnameEvaluation = useMemo(
+    () => evaluateOpnameByBin(activeOpnameSessionForRack, selectedRack),
+    [activeOpnameSessionForRack, selectedRack]
+  );
+
+  const opnameBadgeByRack = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof evaluateRackOpnameBadge>>();
+    for (const num of RACK_NUMBERS) {
+      const sessions = opnameSessionsByRack.get(num) ?? [];
+      if (sessions.length === 0) {
+        map.set(num, null);
+        continue;
+      }
+      const ev = evaluateOpnameByBin(sessions[0], num);
+      map.set(num, evaluateRackOpnameBadge(ev.summary));
+    }
+    return map;
+  }, [opnameSessionsByRack]);
+
+  // Fase 3: State-only FEFO Pick List (entrance-first routing)
+  const pickPlan = useMemo(
+    () => buildPickPlan(pickRequests, activeItems, batches, today),
+    [pickRequests, activeItems, batches, today]
+  );
+
+  const handleAddPickRequest = (itemId: string, qty: number) => {
+    setPickRequests((prev) => {
+      const existing = prev.find((r) => r.itemId === itemId);
+      if (existing) {
+        return prev.map((r) =>
+          r.itemId === itemId ? { ...r, requestedQty: r.requestedQty + qty } : r
+        );
+      }
+      return [...prev, { itemId, requestedQty: qty }];
+    });
+  };
+
+  const handleRemovePickRequest = (itemId: string) => {
+    setPickRequests((prev) => prev.filter((r) => r.itemId !== itemId));
+  };
+
+  const handleJumpToPickStop = (stop: PickRouteStop) => {
+    setFocusedItemId(null);
+    setPanelTab('bin');
+    if (stop.slot) {
+      setSelectedOtherArea(null);
+      setSelectedRack(stop.slot.rackNumber);
+      setSelectedBinCode(stop.slot.canonicalCode);
+    } else {
+      setSelectedOtherArea(stop.rawLocationCodes[0] ?? stop.canonicalCode);
+    }
+    setAnimNonce((n) => n + 1);
+  };
+
+  const handleCreateSelectedRackOpname = async () => {
+    if (!onCreateRackOpname || opnameCreating) return;
+    setOpnameCreating(true);
+    setOpnameCreateError(null);
+    try {
+      const res = await onCreateRackOpname(selectedRack, selectedRackZoneLabel);
+      if (res.error) {
+        setOpnameCreateError(res.error);
+        return;
+      }
+      if (res.sessionId) {
+        setSelectedOpnameSessionId(res.sessionId);
+      }
+    } finally {
+      setOpnameCreating(false);
+    }
+  };
+
+  const selectedBinRawCodes = useMemo(
+    () => resolveRawLocationCodesForBin(selectedBucket, selectedBinCode),
+    [selectedBucket, selectedBinCode]
+  );
+  const selectedBinPositions = useMemo(
+    () => getPositionsForBinCodes(batches, selectedBinRawCodes),
+    [batches, selectedBinRawCodes]
+  );
+  const selectedBinPickableItemIds = useMemo(
+    () => getPickableBinItemIds(batches, selectedBinRawCodes, today),
+    [batches, selectedBinRawCodes, today]
+  );
+  const primaryReceiveLocationCode =
+    selectedBinRawCodes.length === 1 ? selectedBinRawCodes[0] : selectedBinCode;
+  const singleBinItemId =
+    selectedBucket && selectedBucket.entries.length === 1
+      ? selectedBucket.entries[0].item.id
+      : undefined;
+  const hasAnyBinAction =
+    Boolean(onPrintBinLabel) ||
+    (canEdit && Boolean(onBinReceive || onBinIssue || onBinTransfer));
 
   const searchSuggestions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -352,42 +850,250 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
               )}
           </div>
 
-          {onOpenAiFinder && (
-            <button
-              type="button"
-              onClick={onOpenAiFinder}
-              className="min-h-[48px] sm:min-h-[42px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
-            >
-              <Sparkles className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
-              Cari pakai AI
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenScanner && (
+              <button
+                type="button"
+                onClick={onOpenScanner}
+                aria-label="Scan barcode label bin rak"
+                data-testid="rack-map-scan-button"
+                className="flex-1 sm:flex-initial min-h-[48px] sm:min-h-[42px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-primary)]/45 bg-[var(--color-primary-soft)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-primary)] hover:opacity-90 transition-opacity"
+              >
+                <Camera className="h-4 w-4" strokeWidth={1.75} />
+                Scan
+              </button>
+            )}
+            {onOpenAiFinder && (
+              <button
+                type="button"
+                onClick={onOpenAiFinder}
+                className="flex-1 sm:flex-initial min-h-[48px] sm:min-h-[42px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
+              >
+                <Sparkles className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
+                Cari pakai AI
+              </button>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* Layer Mode & Fase 3 Workflow Selector */}
+      <section
+        aria-label="Lapisan warna dan alur kerja peta rak"
+        className="card-surface rounded-2xl p-3 sm:p-3.5 space-y-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--color-border-default)]">
+          <div className="flex items-center gap-1.5 overflow-x-auto -mx-1 px-1">
+            <button
+              type="button"
+              aria-pressed={workflowMode === 'normal'}
+              data-testid="rack-map-workflow-normal"
+              onClick={() => setWorkflowMode('normal')}
+              className={`min-h-[48px] sm:min-h-[36px] shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                workflowMode === 'normal'
+                  ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+                  : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)]'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Lapisan Peta
+            </button>
+            <button
+              type="button"
+              aria-pressed={workflowMode === 'opname'}
+              data-testid="rack-map-workflow-opname"
+              onClick={() => {
+                setWorkflowMode('opname');
+                setOpnameCreateError(null);
+              }}
+              className={`min-h-[48px] sm:min-h-[36px] shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                workflowMode === 'opname'
+                  ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+                  : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)]'
+              }`}
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Opname Rak
+            </button>
+            <button
+              type="button"
+              aria-pressed={workflowMode === 'pick'}
+              data-testid="rack-map-workflow-pick"
+              onClick={() => setWorkflowMode('pick')}
+              className={`min-h-[48px] sm:min-h-[36px] shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                workflowMode === 'pick'
+                  ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+                  : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)]'
+              }`}
+            >
+              <Route className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Daftar Ambil
+              {pickPlan.stops.length > 0 && (
+                <span className="rounded-md bg-[var(--color-primary)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--color-on-primary)]">
+                  {pickPlan.stops.length}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {workflowMode === 'normal' && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 -mx-1 px-1">
+            {RACK_MAP_LAYER_MODES.map((m) => {
+              const active = layerMode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`rack-map-layer-${m}`}
+                  onClick={() => handleSelectLayerMode(m)}
+                  className={`min-h-[48px] sm:min-h-[38px] shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                    active
+                      ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                      : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]'
+                  }`}
+                >
+                  {m === 'low_stock' && <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  {m === 'expiry' && <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  {m === 'idle_90d' && <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  {m === 'fast_30d' && <Flame className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  {m === 'fill' && <Boxes className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  <span>{RACK_MAP_LAYER_LABELS[m]}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {workflowMode === 'opname' && (
+          <OpnameOverlayControls
+            rackNumber={selectedRack}
+            zoneLabel={selectedRackZoneLabel}
+            sessions={selectedRackOpnameSessions}
+            activeSession={activeOpnameSessionForRack}
+            summary={opnameEvaluation.summary}
+            canEdit={canEdit}
+            creating={opnameCreating}
+            createError={opnameCreateError}
+            onSelectSession={(id) => {
+              setSelectedOpnameSessionId(id);
+              setOpnameCreateError(null);
+            }}
+            onCreateRackOpname={
+              onCreateRackOpname ? () => void handleCreateSelectedRackOpname() : undefined
+            }
+            onOpenOpname={onOpenOpname}
+          />
+        )}
+
+        {workflowMode === 'pick' && (
+          <PickListPanel
+            activeItems={activeItems}
+            requests={pickRequests}
+            pickPlan={pickPlan}
+            onAddRequest={handleAddPickRequest}
+            onRemoveRequest={handleRemovePickRequest}
+            onClearRequests={() => setPickRequests([])}
+            onJumpToStop={handleJumpToPickStop}
+          />
+        )}
+
+        {/* Honest activity completeness status banner */}
+        {needsActivityData && activityState.status === 'loading' && (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] px-3 py-2 text-xs text-[var(--color-text-secondary)]"
+          >
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--color-primary)]" strokeWidth={1.75} />
+            <span>Memuat riwayat transaksi keluar 90 hari dari server...</span>
+          </div>
+        )}
+        {needsActivityData && activityState.status === 'offline' && (
+          <div
+            role="alert"
+            data-testid="rack-map-activity-warning"
+            className="flex items-start gap-2 rounded-xl border border-[var(--color-warning)]/45 bg-[var(--color-warning-soft)] px-3 py-2 text-xs text-[var(--color-warning)]"
+          >
+            <WifiOff className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.75} />
+            <span>
+              Mode offline: riwayat keluar 90 hari tidak tersedia. Penanda warna dinonaktifkan agar
+              tidak menampilkan angka menyesatkan.
+            </span>
+          </div>
+        )}
+        {needsActivityData && activityState.status === 'truncated' && (
+          <div
+            role="alert"
+            data-testid="rack-map-activity-warning"
+            className="flex items-start gap-2 rounded-xl border border-[var(--color-warning)]/45 bg-[var(--color-warning-soft)] px-3 py-2 text-xs text-[var(--color-warning)]"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.75} />
+            <span>
+              Data transaksi keluar 90 hari melebihi batas muat klien ({activityState.loadedCount}{' '}
+              dari {activityState.totalCount} baris). Penanda warna dinonaktifkan agar tidak
+              menyesatkan.
+            </span>
+          </div>
+        )}
+        {needsActivityData && activityState.status === 'error' && (
+          <div
+            role="alert"
+            data-testid="rack-map-activity-warning"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-danger)]/45 bg-[var(--color-danger-soft)] px-3 py-2 text-xs text-[var(--color-danger)]"
+          >
+            <span className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" strokeWidth={1.75} />
+              <span>
+                {activityState.error || 'Gagal memuat riwayat transaksi keluar.'} Warna
+                dinonaktifkan.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setActivityReloadNonce((n) => n + 1)}
+              className="min-h-[36px] rounded-lg border border-[var(--color-danger)]/50 bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-danger)] hover:opacity-90"
+            >
+              Coba lagi
+            </button>
+          </div>
+        )}
+      </section>
 
       {/* Layer 1: Denah Barisan Rak 1–9 (Kiri ke Kanan) + Pintu Masuk antara Rak 6 & 7 */}
       <section className="card-surface rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={2} />
+            <Layers className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
             <h2 className="text-sm sm:text-base font-semibold text-[var(--color-text-primary)]">
               Denah Barisan Rak (Kiri &rarr; Kanan)
             </h2>
           </div>
           <span className="text-[11px] text-[var(--color-text-muted)]">
-            {focusedItem
-              ? `Menyorot lokasi ${focusedItem.sku}`
-              : 'Ketuk nomor rak untuk melihat isi bin'}
+            {workflowMode === 'opname'
+              ? 'Mode: Opname Rak (Kol. 1→5, Tk. 1→4)'
+              : workflowMode === 'pick'
+                ? 'Rute ambil: Rak 7→9 lalu 6→1'
+                : focusedItem
+                  ? `Menyorot lokasi ${focusedItem.sku}`
+                  : `Mode: ${RACK_MAP_LAYER_LABELS[layerMode]}`}
           </span>
         </div>
 
         <div className="overflow-x-auto pb-1 -mx-1 px-1">
-          <div className="min-w-[612px] lg:min-w-0">
+          <div className="min-w-[684px] lg:min-w-0">
             <div className="grid grid-cols-9 gap-2 sm:gap-2.5">
               {RACK_NUMBERS.map((num) => {
                 const isSelected = !selectedOtherArea && selectedRack === num;
                 const hasItem = itemRackSet.has(num);
                 const skuCount = index.rackSkuCounts.get(num) ?? 0;
+                const unbinnedCount = index.rackUnbinnedSkuCounts.get(num) ?? 0;
+                const layerBadge =
+                  workflowMode === 'normal' ? rackLayerBadges.get(num) ?? null : null;
+                const opnameBadge =
+                  workflowMode === 'opname' ? opnameBadgeByRack.get(num) ?? null : null;
+                const pickStops =
+                  workflowMode === 'pick' ? pickPlan.stopNumbersByRack.get(num) ?? [] : [];
 
                 return (
                   <button
@@ -397,14 +1103,21 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                     }}
                     type="button"
                     aria-pressed={isSelected}
+                    aria-label={`Rak ${num}, ${hasItem ? 'barang dicari ada di sini' : `${skuCount} SKU di bin`}${
+                      unbinnedCount > 0 ? `, ditambah ${unbinnedCount} SKU tanpa bin` : ''
+                    }${layerBadge ? `, ${layerBadge.label}` : ''}${
+                      opnameBadge ? `, opname ${opnameBadge.label}` : ''
+                    }${pickStops.length > 0 ? `, titik ambil nomor ${pickStops.join(', ')}` : ''}`}
                     data-testid={`rack-map-strip-${num}`}
                     onClick={() => handlePickRackDirect(num)}
-                    className={`relative min-h-[60px] sm:min-h-[68px] rounded-xl border-2 px-1 py-2 flex flex-col items-center justify-center transition-all ${
+                    className={`relative min-h-[72px] sm:min-h-[82px] rounded-xl border-2 px-1 py-2 flex flex-col items-center justify-center transition-all ${
                       isSelected
                         ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-md ring-4 ring-[var(--color-focus-ring)]'
-                        : hasItem
+                        : pickStops.length > 0
                           ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:opacity-90'
-                          : 'border-[var(--color-border-strong)]/60 bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]/60 hover:bg-[var(--color-bg-subtle)]'
+                          : hasItem
+                            ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:opacity-90'
+                            : 'border-[var(--color-border-strong)]/60 bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]/60 hover:bg-[var(--color-bg-subtle)]'
                     }`}
                   >
                     <span className="text-[10px] font-semibold uppercase tracking-wide opacity-80 leading-none">
@@ -414,12 +1127,61 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                       {num}
                     </span>
                     <span
-                      className={`text-[10px] font-mono tabular-nums leading-none mt-0.5 ${
-                        isSelected ? 'opacity-90' : 'text-[var(--color-text-muted)]'
-                      }`}
+                      className={`text-[10px] leading-none mt-0.5 whitespace-nowrap ${
+                        hasItem
+                          ? 'font-semibold'
+                          : 'font-mono tabular-nums'
+                      } ${isSelected ? 'opacity-95' : hasItem ? '' : 'text-[var(--color-text-muted)]'}`}
                     >
-                      {hasItem ? 'Ada stok' : `${skuCount} SKU`}
+                      {hasItem ? 'Barang di sini' : `${skuCount} SKU`}
                     </span>
+                    {layerBadge && (
+                      <span
+                        data-testid={`rack-map-badge-${num}`}
+                        className={`mt-1 inline-flex items-center gap-0.5 text-[9px] font-semibold leading-none whitespace-nowrap ${
+                          isSelected ? 'opacity-95' : RACK_BADGE_TONE_CLASSES[layerBadge.tone]
+                        }`}
+                      >
+                        {renderLayerIcon(layerBadge.icon, 'h-2.5 w-2.5 shrink-0')}
+                        <span className="font-mono tabular-nums">{layerBadge.label}</span>
+                      </span>
+                    )}
+                    {opnameBadge && (
+                      <span
+                        data-testid={`rack-map-opname-badge-${num}`}
+                        className={`mt-1 inline-flex items-center gap-0.5 text-[9px] font-semibold leading-none whitespace-nowrap ${
+                          isSelected ? 'opacity-95' : RACK_BADGE_TONE_CLASSES[opnameBadge.tone]
+                        }`}
+                      >
+                        <ClipboardCheck className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                        <span className="font-mono tabular-nums">{opnameBadge.label}</span>
+                      </span>
+                    )}
+                    {pickStops.length > 0 && (
+                      <span
+                        data-testid={`rack-map-pick-badge-${num}`}
+                        className={`mt-1 inline-flex items-center gap-0.5 text-[9px] font-mono font-bold leading-none whitespace-nowrap ${
+                          isSelected ? 'opacity-95' : 'text-[var(--color-primary)]'
+                        }`}
+                      >
+                        <Route className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                        <span>
+                          #{pickStops.length <= 2 ? pickStops.join(',') : `${pickStops[0]}–${pickStops[pickStops.length - 1]}`}
+                        </span>
+                      </span>
+                    )}
+                    {unbinnedCount > 0 && (
+                      <span
+                        data-testid={`rack-map-unbinned-${num}`}
+                        className={`mt-1 text-[9px] font-mono font-semibold tabular-nums leading-none whitespace-nowrap ${
+                          isSelected
+                            ? 'opacity-90'
+                            : 'text-[var(--color-warning)]'
+                        }`}
+                      >
+                        +{unbinnedCount} tanpa bin
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -458,6 +1220,57 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
               </span>
             )}
           </div>
+
+          {/* Unbinned rack banner (RAK-1..RAK-9) */}
+          {selectedRackUnbinnedCount > 0 && (
+            <div
+              role="status"
+              data-testid="rack-unbinned-banner"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-[var(--color-warning)]/45 bg-[var(--color-warning-soft)] px-3.5 py-3"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle
+                  className="h-4 w-4 shrink-0 text-[var(--color-warning)] mt-0.5"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 text-xs">
+                  <p className="font-semibold text-[var(--color-text-primary)]">
+                    <span className="font-mono tabular-nums">{selectedRackUnbinnedCount}</span> SKU di{' '}
+                    Rak {selectedRack} belum punya bin
+                  </p>
+                  <p className="text-[11px] text-[var(--color-text-secondary)]">
+                    Masih tercatat di lokasi umum{' '}
+                    <span className="font-mono font-semibold">{selectedRackUnbinnedCode}</span> (tidak
+                    dihitung ganda dengan isi bin).
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedOtherArea(selectedRackUnbinnedCode);
+                    setPanelTab('bin');
+                  }}
+                  className="min-h-[48px] sm:min-h-[38px] flex-1 sm:flex-initial inline-flex items-center justify-center rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap"
+                >
+                  Lihat daftar
+                </button>
+                {canPlace && (
+                  <button
+                    type="button"
+                    data-testid="rack-unbinned-place-button"
+                    onClick={() => onPlaceFromLocation!(selectedRackUnbinnedCode)}
+                    className="min-h-[48px] sm:min-h-[38px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--color-primary)] px-3.5 text-xs font-semibold text-[var(--color-on-primary)] hover:opacity-95 whitespace-nowrap"
+                  >
+                    <PackagePlus className="h-4 w-4" strokeWidth={1.75} />
+                    Tempatkan
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Steel Shelving Grid Elevation */}
           <div className="overflow-x-auto pb-1">
@@ -504,6 +1317,27 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                         const hasFocusedItem = itemBinSet.has(canonicalCode);
                         const skuCount = bucket?.totalSku ?? 0;
                         const hasLegacy = Boolean(bucket?.hasLegacy);
+                        const binState =
+                          workflowMode === 'normal' ? binLayerStates.get(canonicalCode) : undefined;
+                        const opnameBin =
+                          workflowMode === 'opname'
+                            ? opnameEvaluation.byBin.get(canonicalCode)
+                            : undefined;
+                        const pickStops =
+                          workflowMode === 'pick'
+                            ? pickPlan.stopNumbersByBin.get(canonicalCode) ?? []
+                            : [];
+                        const countOrder = getBinCountOrderNumber(col, level);
+
+                        const useNormalOverlay =
+                          workflowMode === 'normal' &&
+                          layerMode !== 'fill' &&
+                          binState &&
+                          binState.tone !== 'empty' &&
+                          binState.tone !== 'neutral';
+                        const useOpnameOverlay =
+                          workflowMode === 'opname' && opnameBin && opnameBin.status !== 'none';
+                        const usePickOverlay = workflowMode === 'pick' && pickStops.length > 0;
 
                         return (
                           <button
@@ -514,21 +1348,53 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                             }
                             type="button"
                             data-testid={`rack-bin-${canonicalCode}`}
-                            aria-label={`Rak ${selectedRack} Kolom ${col} Tingkat ${level}, Bin ${canonicalCode}, ${skuCount} jenis barang`}
+                            aria-label={`Rak ${selectedRack} Kolom ${col} Tingkat ${level}, Bin ${canonicalCode}, ${skuCount} jenis barang${
+                              workflowMode === 'opname' && opnameBin
+                                ? `, urutan hitung ${countOrder}, opname ${opnameBin.shortLabel}`
+                                : workflowMode === 'pick' && pickStops.length > 0
+                                  ? `, urutan ambil ${pickStops.join(', ')}`
+                                  : binState && layerMode !== 'fill'
+                                    ? `, ${binState.shortLabel}`
+                                    : ''
+                            }`}
                             aria-pressed={isSelected}
                             onClick={() => handlePickBinCell(canonicalCode)}
-                            className={`relative aspect-[1.2/1] sm:aspect-[1.35/1] min-h-[54px] rounded-lg border flex flex-col items-center justify-center transition-colors ${
+                            className={`relative aspect-[1.2/1] sm:aspect-[1.35/1] min-h-[58px] rounded-lg border flex flex-col items-center justify-center transition-colors ${
                               isSelected
                                 ? 'z-10 border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)] anim-bin-focus'
-                                : hasFocusedItem
+                                : usePickOverlay
                                   ? 'border-2 border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
-                                  : isCrosshairBand
-                                    ? 'border-[var(--color-primary)]/45 bg-[var(--color-primary-soft)]/70 text-[var(--color-text-primary)] anim-guide-in'
-                                    : skuCount > 0
-                                      ? 'border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]'
-                                      : 'border-[var(--color-border-default)] bg-[var(--color-bg-surface)]/80 text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)]'
+                                  : useOpnameOverlay
+                                    ? BIN_TONE_CLASSES[OPNAME_STATUS_TONES[opnameBin.status]]
+                                    : hasFocusedItem
+                                      ? 'border-2 border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
+                                      : useNormalOverlay
+                                        ? BIN_TONE_CLASSES[binState.tone]
+                                        : isCrosshairBand && workflowMode === 'normal'
+                                          ? 'border-[var(--color-primary)]/45 bg-[var(--color-primary-soft)]/70 text-[var(--color-text-primary)] anim-guide-in'
+                                          : skuCount > 0
+                                            ? 'border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]'
+                                            : 'border-[var(--color-border-default)] bg-[var(--color-bg-surface)]/80 text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)]'
                             }`}
                           >
+                            {workflowMode === 'opname' && (
+                              <span
+                                data-testid={`rack-bin-order-${canonicalCode}`}
+                                className={`absolute top-1 left-1 font-mono text-[9px] font-bold leading-none ${
+                                  isSelected ? 'opacity-90' : 'text-[var(--color-text-muted)]'
+                                }`}
+                              >
+                                #{countOrder}
+                              </span>
+                            )}
+                            {usePickOverlay && !isSelected && (
+                              <span
+                                data-testid={`rack-bin-pick-${canonicalCode}`}
+                                className="absolute top-1 left-1 inline-flex items-center justify-center rounded bg-[var(--color-primary)] px-1 py-0.5 font-mono text-[9px] font-bold leading-none text-[var(--color-on-primary)]"
+                              >
+                                {pickStops.join(',')}
+                              </span>
+                            )}
                             {isSelected && (
                               <MapPin
                                 className="absolute top-1 right-1 h-3 w-3 sm:h-3.5 sm:w-3.5 opacity-90"
@@ -552,15 +1418,44 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                               {isSelected ? canonicalCode : letter}
                             </span>
                             <span
-                              className={`mt-1 text-[10px] font-mono tabular-nums leading-none ${
+                              className={`mt-1 inline-flex items-center gap-0.5 text-[10px] font-mono tabular-nums leading-none whitespace-nowrap ${
                                 isSelected
                                   ? 'opacity-90 font-semibold'
-                                  : skuCount > 0
-                                    ? 'text-[var(--color-text-secondary)] font-semibold'
-                                    : 'opacity-50'
+                                  : useOpnameOverlay || usePickOverlay || useNormalOverlay
+                                    ? 'font-semibold'
+                                    : skuCount > 0
+                                      ? 'text-[var(--color-text-secondary)] font-semibold'
+                                      : 'opacity-50'
                               }`}
                             >
-                              {skuCount > 0 ? `${skuCount} SKU` : 'Kosong'}
+                              {workflowMode === 'opname' && opnameBin ? (
+                                <>
+                                  {opnameBin.status !== 'none' &&
+                                    renderLayerIcon(
+                                      OPNAME_STATUS_ICONS[opnameBin.status],
+                                      'h-2.5 w-2.5 shrink-0'
+                                    )}
+                                  <span>{opnameBin.shortLabel}</span>
+                                </>
+                              ) : workflowMode === 'pick' && pickStops.length > 0 ? (
+                                <>
+                                  <Route className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                                  <span>Ambil #{pickStops.join(',')}</span>
+                                </>
+                              ) : (
+                                <>
+                                  {binState && layerMode !== 'fill' && binState.icon !== 'none' && (
+                                    renderLayerIcon(binState.icon, 'h-2.5 w-2.5 shrink-0')
+                                  )}
+                                  <span>
+                                    {binState && layerMode !== 'fill'
+                                      ? binState.shortLabel
+                                      : skuCount > 0
+                                        ? `${skuCount} SKU`
+                                        : 'Kosong'}
+                                  </span>
+                                </>
+                              )}
                             </span>
                           </button>
                         );
@@ -594,20 +1489,115 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
             </div>
           </div>
 
-          {/* Subtle Legend */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[var(--color-text-muted)] pt-1 border-t border-[var(--color-border-default)]">
+          {/* Dynamic Legend matching active layer mode */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[var(--color-text-muted)] pt-2 border-t border-[var(--color-border-default)]">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded bg-[var(--color-primary)] inline-block" />
               Bin terpilih
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded border border-[var(--color-primary)]/50 bg-[var(--color-primary-soft)] inline-block" />
-              Panduan kolom &amp; tingkat
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-[var(--color-warning)] inline-block" />
-              Ada stok kode lama (3-A&ndash;3-O)
-            </span>
+            {workflowMode === 'opname' && (
+              <>
+                <span className="inline-flex items-center gap-1 text-[var(--color-info)] font-medium">
+                  <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Belum dihitung (0/N)
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--color-warning)] font-medium">
+                  <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Sebagian (X/N)
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--color-success)] font-medium">
+                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Selesai
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--color-danger)] font-medium">
+                  <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Ada selisih
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  #1&ndash;#20 = urutan hitung (Kol. 1&rarr;5, Tk. 1&rarr;4)
+                </span>
+              </>
+            )}
+            {workflowMode === 'pick' && (
+              <>
+                <span className="inline-flex items-center gap-1 text-[var(--color-primary)] font-medium">
+                  <Route className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Titik ambil bernomor (rute dari Pintu Masuk: Rak 7&rarr;9 lalu 6&rarr;1)
+                </span>
+                <span>Dalam rak: Kol. 1&rarr;5, Tk. 1 (bawah)&rarr;4 (atas)</span>
+              </>
+            )}
+            {workflowMode === 'normal' && layerMode === 'fill' && (
+              <>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-3 w-3 rounded border border-[var(--color-primary)]/50 bg-[var(--color-primary-soft)] inline-block" />
+                  Panduan kolom &amp; tingkat
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[var(--color-warning)] inline-block" />
+                  Ada stok kode lama (3-A&ndash;3-O)
+                </span>
+              </>
+            )}
+            {workflowMode === 'normal' && layerMode === 'low_stock' && (
+              <>
+                <span className="inline-flex items-center gap-1 text-[var(--color-danger)] font-medium">
+                  <XCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Stok habis (0)
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--color-warning)] font-medium">
+                  <AlertTriangle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Di bawah ROP
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--color-success)] font-medium">
+                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Stok aman
+                </span>
+              </>
+            )}
+            {workflowMode === 'normal' && layerMode === 'expiry' && (
+              <>
+                <span className="inline-flex items-center gap-1 text-[var(--color-danger)] font-medium">
+                  <XCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Kedaluwarsa (WIB)
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--color-warning)] font-medium">
+                  <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Karantina / &le;{warnDays} hari
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--color-info)] font-medium">
+                  <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Akan ED (&le;{cautionDays} hari)
+                </span>
+              </>
+            )}
+            {workflowMode === 'normal' && layerMode === 'idle_90d' && (
+              <>
+                <span className="inline-flex items-center gap-1 text-[var(--color-info)] font-medium">
+                  <PauseCircle className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Tanpa OUT 90 hari (per SKU)
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--color-success)] font-medium">
+                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  Semua SKU aktif keluar
+                </span>
+              </>
+            )}
+            {workflowMode === 'normal' && layerMode === 'fast_30d' && (
+              <>
+                <span className="inline-flex items-center gap-1 text-[var(--color-success)] font-medium">
+                  <Flame className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  &ge;{RACK_MAP_FAST_OUT_HIGH_THRESHOLD}&times; OUT / 30 hari
+                </span>
+                <span className="inline-flex items-center gap-1 text-[var(--color-primary)] font-medium">
+                  <TrendingUp className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  1&ndash;{RACK_MAP_FAST_OUT_HIGH_THRESHOLD - 1}&times; OUT / 30 hari
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  0&times; tidak ada OUT (per SKU)
+                </span>
+              </>
+            )}
           </div>
         </section>
 
@@ -738,42 +1728,139 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                 </button>
               </div>
             </div>
-          ) : selectedOtherArea && selectedOtherBucket ? (
+          ) : selectedOtherArea && selectedOtherBucket && otherAreaPageData ? (
             <div className="space-y-3">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
-                  Area Lain / Non-Grid
-                </p>
-                <h3 className="text-lg font-mono font-bold text-[var(--color-text-primary)]">
-                  {selectedOtherBucket.code}
-                </h3>
-                <p className="text-xs text-[var(--color-text-secondary)]">
-                  {selectedOtherBucket.description} &middot; {selectedOtherBucket.totalSku} SKU
-                </p>
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)]">
+                    {selectedOtherBucket.unbinnedRackNumber
+                      ? `Rak ${selectedOtherBucket.unbinnedRackNumber} · Belum Punya Bin`
+                      : 'Area Lain / Non-Grid'}
+                  </p>
+                  <h3 className="text-lg font-mono font-bold text-[var(--color-text-primary)] truncate">
+                    {selectedOtherBucket.code}
+                  </h3>
+                  <p className="text-xs text-[var(--color-text-secondary)]">
+                    {selectedOtherBucket.description} &middot;{' '}
+                    <span className="font-mono tabular-nums">{selectedOtherBucket.totalSku}</span> SKU
+                  </p>
+                </div>
               </div>
 
-              <div className="max-h-80 overflow-y-auto divide-y divide-[var(--color-border-default)] rounded-xl border border-[var(--color-border-default)]">
-                {selectedOtherBucket.entries.map((entry) => (
+              {canPlace && (
+                <button
+                  type="button"
+                  data-testid="other-area-place-button"
+                  onClick={() => onPlaceFromLocation!(selectedOtherBucket.code)}
+                  className="w-full min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95"
+                >
+                  <PackagePlus className="h-4 w-4" strokeWidth={1.75} />
+                  Tempatkan dari {selectedOtherBucket.code}
+                </button>
+              )}
+
+              {/* Search SKU / Nama inside Area Lain */}
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={otherSearch}
+                  aria-label={`Cari SKU atau nama di ${selectedOtherBucket.code}`}
+                  data-testid="other-area-search-input"
+                  onChange={(e) => {
+                    setOtherSearch(e.target.value);
+                    setOtherPage(1);
+                  }}
+                  placeholder="Cari SKU atau nama barang..."
+                  className="w-full min-h-[48px] sm:min-h-[40px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] pl-9 pr-10 text-base sm:text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-primary)] focus:outline-none"
+                />
+                {otherSearch && (
                   <button
-                    key={entry.item.id}
                     type="button"
-                    onClick={() => onSelectItem(entry.item.id)}
-                    className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-[var(--color-bg-subtle)]"
+                    onClick={() => {
+                      setOtherSearch('');
+                      setOtherPage(1);
+                    }}
+                    aria-label="Bersihkan pencarian area lain"
+                    className="absolute right-1 top-1/2 -translate-y-1/2 flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)]"
                   >
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
-                        {entry.item.name}
-                      </p>
-                      <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
-                        {entry.item.sku}
-                      </p>
-                    </div>
-                    <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-[var(--color-primary)]">
-                      {formatQty(entry.qty, entry.item.unit)}
-                    </span>
+                    <X className="h-4 w-4" strokeWidth={1.75} />
                   </button>
-                ))}
+                )}
               </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--color-text-muted)]">
+                <span>
+                  {otherAreaPageData.filteredCount === 0
+                    ? '0 barang cocok'
+                    : `Menampilkan ${otherAreaPageData.startIndex + 1}–${otherAreaPageData.endIndex} dari ${otherAreaPageData.filteredCount} SKU`}
+                </span>
+                {otherAreaPageData.totalPages > 1 && (
+                  <span className="font-mono tabular-nums">
+                    Hal. {otherAreaPageData.page}/{otherAreaPageData.totalPages}
+                  </span>
+                )}
+              </div>
+
+              {otherAreaPageData.items.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[var(--color-border-strong)] p-5 text-center text-xs text-[var(--color-text-muted)]">
+                  Tidak ada barang yang cocok dengan &ldquo;{otherSearch}&rdquo;.
+                </div>
+              ) : (
+                <div className="max-h-80 overflow-y-auto divide-y divide-[var(--color-border-default)] rounded-xl border border-[var(--color-border-default)]">
+                  {otherAreaPageData.items.map((entry) => (
+                    <button
+                      key={entry.item.id}
+                      type="button"
+                      onClick={() => onSelectItem(entry.item.id)}
+                      className="w-full min-h-[48px] flex items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-[var(--color-bg-subtle)]"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[var(--color-text-primary)] truncate">
+                          {entry.item.name}
+                        </p>
+                        <p className="text-[11px] font-mono text-[var(--color-text-muted)]">
+                          {entry.item.sku}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono text-xs font-bold tabular-nums text-[var(--color-primary)]">
+                        {formatQty(entry.qty, entry.item.unit)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {otherAreaPageData.totalPages > 1 && (
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={otherAreaPageData.page <= 1}
+                    onClick={() => setOtherPage((p) => Math.max(1, p - 1))}
+                    data-testid="other-area-prev-page"
+                    className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
+                    Sebelumnya
+                  </button>
+                  <button
+                    type="button"
+                    disabled={otherAreaPageData.page >= otherAreaPageData.totalPages}
+                    onClick={() =>
+                      setOtherPage((p) => Math.min(otherAreaPageData.totalPages, p + 1))
+                    }
+                    data-testid="other-area-next-page"
+                    className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40"
+                  >
+                    Berikutnya
+                    <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
@@ -827,11 +1914,85 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                 </div>
               )}
 
+              {hasAnyBinAction && (
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    {canEdit && onBinReceive && (
+                      <button
+                        type="button"
+                        data-testid="bin-action-in"
+                        onClick={() => onBinReceive(primaryReceiveLocationCode, singleBinItemId)}
+                        className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--color-success)]/45 bg-[var(--color-success-soft)] px-3 text-xs font-semibold text-[var(--color-success)] hover:opacity-90"
+                      >
+                        <ArrowDownLeft className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                        Masuk
+                      </button>
+                    )}
+                    {canEdit && onBinIssue && (
+                      <button
+                        type="button"
+                        data-testid="bin-action-out"
+                        disabled={selectedBinPickableItemIds.length === 0}
+                        onClick={() =>
+                          onBinIssue(selectedBinPickableItemIds[0], selectedBinRawCodes)
+                        }
+                        title={
+                          selectedBinPickableItemIds.length === 0
+                            ? 'Tidak ada stok aktif non-kedaluwarsa yang bisa dikeluarkan lewat FEFO'
+                            : 'Catat pengeluaran mengikuti aturan FEFO'
+                        }
+                        className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--color-danger)]/45 bg-[var(--color-danger-soft)] px-3 text-xs font-semibold text-[var(--color-danger)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <ArrowUpRight className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                        Keluar
+                      </button>
+                    )}
+                    {canEdit && onBinTransfer && (
+                      <button
+                        type="button"
+                        data-testid="bin-action-transfer"
+                        disabled={selectedBinPositions.length === 0}
+                        onClick={() => onBinTransfer(selectedBinRawCodes, selectedBinPositions)}
+                        className="min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)] px-3 text-xs font-semibold text-[var(--color-primary)] hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <ArrowLeftRight className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                        Pindah
+                      </button>
+                    )}
+                    {onPrintBinLabel && (
+                      <button
+                        type="button"
+                        data-testid="bin-action-print-label"
+                        onClick={() => onPrintBinLabel(selectedBinRawCodes)}
+                        className={`min-h-[48px] sm:min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] ${
+                          !canEdit ? 'col-span-2' : ''
+                        }`}
+                      >
+                        <Printer className="h-4 w-4 shrink-0 text-[var(--color-primary)]" strokeWidth={1.75} />
+                        Cetak Label
+                      </button>
+                    )}
+                  </div>
+
+                  {canEdit &&
+                    selectedBinPositions.length > 0 &&
+                    selectedBinPickableItemIds.length === 0 && (
+                      <p className="flex items-start gap-1.5 rounded-lg border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] px-2.5 py-2 text-[11px] text-[var(--color-warning)]">
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" strokeWidth={1.75} />
+                        <span>
+                          Stok di bin ini hanya berisi batch karantina atau kedaluwarsa, sehingga
+                          tidak dapat dikeluarkan lewat pengeluaran normal FEFO.
+                        </span>
+                      </p>
+                    )}
+                </div>
+              )}
+
               {onOpenStockCard && (
                 <button
                   type="button"
                   onClick={() => onOpenStockCard(selectedBucket?.entries[0]?.item.id)}
-                  className="w-full min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+                  className="w-full min-h-[48px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
                 >
                   <FileText className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
                   Buka Kartu Stok / Daftar Isi Rak

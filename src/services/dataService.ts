@@ -610,10 +610,80 @@ export async function fetchInitialWarehouseData(
   };
 }
 
+export interface OutTransactionActivityRow {
+  itemId: string;
+  createdAt: string;
+}
+
+export interface OutTransactionActivityResult {
+  rows: OutTransactionActivityRow[];
+  totalCount: number;
+  complete: boolean;
+  sinceISO: string;
+}
+
+const MAX_OUT_ACTIVITY_ROWS = 10_000;
+
+/**
+ * Fetch OUT transactions since `sinceISO` (WIB `YYYY-MM-DD`) in chunks of 500 rows.
+ * Sets `complete: false` if the database holds more than `MAX_OUT_ACTIVITY_ROWS` matching rows,
+ * so UI layers can avoid displaying misleading counts or colors.
+ */
+export async function fetchOutTransactionActivity(
+  sinceISO: string
+): Promise<OutTransactionActivityResult> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sinceISO)) {
+    throw new Error('Format tanggal batas aktivitas transaksi tidak valid.');
+  }
+  const supabase = getSupabaseClient();
+  const sinceTs = `${sinceISO}T00:00:00+07:00`;
+
+  const collected: OutTransactionActivityRow[] = [];
+  let totalCount = 0;
+  let offset = 0;
+
+  while (offset < MAX_OUT_ACTIVITY_ROWS) {
+    const end = Math.min(offset + CHUNK_SIZE - 1, MAX_OUT_ACTIVITY_ROWS - 1);
+    const { data, count, error } = await withQueryTimeout(
+      supabase
+        .from('transactions')
+        .select('item_id, created_at', { count: offset === 0 ? 'exact' : undefined })
+        .eq('type', 'OUT')
+        .gte('created_at', sinceTs)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(offset, end),
+      'Riwayat aktivitas barang keluar melewati batas waktu.'
+    );
+    if (error) {
+      throw toFriendlyDbError(error, 'Gagal memuat aktivitas barang keluar 90 hari.');
+    }
+    if (offset === 0) {
+      totalCount = count ?? (data?.length ?? 0);
+    }
+    const batch = (data ?? []) as Array<{ item_id: string; created_at: string }>;
+    for (const row of batch) {
+      collected.push({ itemId: row.item_id, createdAt: row.created_at });
+    }
+    if (batch.length < CHUNK_SIZE || collected.length >= totalCount) {
+      break;
+    }
+    offset += CHUNK_SIZE;
+  }
+
+  return {
+    rows: collected,
+    totalCount: Math.max(totalCount, collected.length),
+    complete: collected.length >= totalCount && totalCount <= MAX_OUT_ACTIVITY_ROWS,
+    sinceISO,
+  };
+}
+
 export const dataService = {
   TRANSACTIONS_PAGE_SIZE,
   fetchInitialWarehouseData,
   fetchTransactionsPage,
   fetchDashboardSummary,
   fetchStockCard,
+  fetchOutTransactionActivity,
 };

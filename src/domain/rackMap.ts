@@ -42,17 +42,20 @@ export interface RackSlotBucket {
   hasLegacy: boolean;
 }
 
+export interface OtherAreaEntry {
+  item: InventoryItem;
+  qty: number;
+  quarantineQty: number;
+}
+
 export interface OtherAreaBucket {
   code: string;
   zone: string;
   description: string;
-  entries: Array<{
-    item: InventoryItem;
-    qty: number;
-    quarantineQty: number;
-  }>;
+  entries: OtherAreaEntry[];
   totalSku: number;
   totalQty: number;
+  unbinnedRackNumber: number | null;
 }
 
 export interface ItemMapPlacement {
@@ -67,11 +70,63 @@ export interface ItemMapPlacement {
 export interface RackMapIndex {
   racks: Map<number, Map<string, RackSlotBucket>>;
   rackSkuCounts: Map<number, number>;
+  rackUnbinnedSkuCounts: Map<number, number>;
+  rackUnbinnedCodes: Map<number, string>;
   otherAreas: OtherAreaBucket[];
 }
 
+export const OTHER_AREA_PAGE_SIZE = 50;
+
 const STANDARD_RE = /^([1-9])([A-T])$/;
 const LEGACY_RACK3_RE = /^3-([A-O])$/;
+const UNBINNED_RACK_RE = /^RAK-([1-9])$/;
+
+export function parseUnbinnedRackCode(rawCode: string | null | undefined): number | null {
+  const clean = (rawCode ?? '').trim().toUpperCase();
+  const match = UNBINNED_RACK_RE.exec(clean);
+  return match ? Number(match[1]) : null;
+}
+
+export interface PaginatedOtherAreaResult {
+  filteredCount: number;
+  totalPages: number;
+  page: number;
+  startIndex: number;
+  endIndex: number;
+  items: OtherAreaEntry[];
+}
+
+export function filterAndPaginateOtherAreaEntries(
+  entries: OtherAreaEntry[],
+  search: string,
+  page: number,
+  pageSize = OTHER_AREA_PAGE_SIZE
+): PaginatedOtherAreaResult {
+  const safePageSize = Math.max(1, Math.floor(pageSize));
+  const q = search.trim().toLowerCase();
+  const filtered = q
+    ? entries.filter(
+        (e) =>
+          e.item.sku.toLowerCase().includes(q) ||
+          e.item.name.toLowerCase().includes(q)
+      )
+    : entries;
+
+  const filteredCount = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(filteredCount / safePageSize));
+  const safePage = Math.min(Math.max(1, Math.floor(page)), totalPages);
+  const startIndex = (safePage - 1) * safePageSize;
+  const endIndex = Math.min(filteredCount, startIndex + safePageSize);
+
+  return {
+    filteredCount,
+    totalPages,
+    page: safePage,
+    startIndex,
+    endIndex,
+    items: filtered.slice(startIndex, endIndex),
+  };
+}
 
 export function getBinLetterForSlot(col: number, level: number): string {
   const idx = (col - 1) * RACK_LEVELS + (level - 1);
@@ -139,6 +194,8 @@ export function buildRackMapIndex(
 
   const racks = new Map<number, Map<string, RackSlotBucket>>();
   const rackItemSets = new Map<number, Set<string>>();
+  const rackUnbinnedItemSets = new Map<number, Set<string>>();
+  const rackUnbinnedCodes = new Map<number, string>();
   for (const num of RACK_NUMBERS) {
     const slotMap = new Map<string, RackSlotBucket>();
     for (let col = 1; col <= RACK_COLS; col++) {
@@ -160,11 +217,12 @@ export function buildRackMapIndex(
     }
     racks.set(num, slotMap);
     rackItemSets.set(num, new Set());
+    rackUnbinnedItemSets.set(num, new Set());
   }
 
   // Track aggregated entries per canonical slot + itemId
   const slotEntryMaps = new Map<string, Map<string, RackSlotItemEntry>>();
-  const otherAreaMaps = new Map<string, Map<string, { item: InventoryItem; qty: number; quarantineQty: number }>>();
+  const otherAreaMaps = new Map<string, Map<string, OtherAreaEntry>>();
 
   for (const batch of batches) {
     if (batch.status === 'depleted' || batch.quantity <= 0) continue;
@@ -206,6 +264,11 @@ export function buildRackMapIndex(
         entry.legacyCodes.push(rawCode);
       }
     } else {
+      const unbinnedRackNum = parseUnbinnedRackCode(rawCode);
+      if (unbinnedRackNum !== null) {
+        rackUnbinnedItemSets.get(unbinnedRackNum)!.add(item.id);
+        rackUnbinnedCodes.set(unbinnedRackNum, rawCode);
+      }
       let areaMap = otherAreaMaps.get(rawCode);
       if (!areaMap) {
         areaMap = new Map();
@@ -237,8 +300,10 @@ export function buildRackMapIndex(
   }
 
   const rackSkuCounts = new Map<number, number>();
+  const rackUnbinnedSkuCounts = new Map<number, number>();
   for (const num of RACK_NUMBERS) {
     rackSkuCounts.set(num, rackItemSets.get(num)?.size ?? 0);
+    rackUnbinnedSkuCounts.set(num, rackUnbinnedItemSets.get(num)?.size ?? 0);
   }
 
   const otherAreas: OtherAreaBucket[] = Array.from(otherAreaMaps.entries())
@@ -248,17 +313,23 @@ export function buildRackMapIndex(
         a.item.sku.localeCompare(b.item.sku, 'id', { numeric: true })
       );
       const meta = locMeta.get(code);
+      const unbinnedRackNumber = parseUnbinnedRackCode(code);
       return {
         code,
-        zone: meta?.zone ?? 'Area Lain',
-        description: meta?.description ?? 'Lokasi di luar grid Rak 1–9',
+        zone: meta?.zone ?? (unbinnedRackNumber ? `Rak ${unbinnedRackNumber}` : 'Area Lain'),
+        description:
+          meta?.description ??
+          (unbinnedRackNumber
+            ? `Stok di Rak ${unbinnedRackNumber} belum ditempatkan ke bin`
+            : 'Lokasi di luar grid Rak 1–9'),
         entries,
         totalSku: entries.length,
         totalQty: roundQty(entries.reduce((sum, e) => sum + e.qty, 0)),
+        unbinnedRackNumber,
       };
     });
 
-  return { racks, rackSkuCounts, otherAreas };
+  return { racks, rackSkuCounts, rackUnbinnedSkuCounts, rackUnbinnedCodes, otherAreas };
 }
 
 /**
@@ -312,4 +383,78 @@ export function getItemMapPlacements(
       isDefaultFallback: true,
     },
   ];
+}
+
+/**
+ * Resolve exact raw `batch.locationCode` values present in a rack bin bucket.
+ * For example, bin `3A` holding both `3A` and legacy `3-A` returns `['3A', '3-A']`.
+ * When a bin is empty, returns `[fallbackCode]`.
+ */
+export function resolveRawLocationCodesForBin(
+  bucket: Pick<RackSlotBucket, 'entries'> | null | undefined,
+  fallbackCode: string
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  if (bucket) {
+    for (const entry of bucket.entries) {
+      for (const raw of entry.rawCodes) {
+        const clean = raw.trim().toUpperCase();
+        if (clean && !seen.has(clean)) {
+          seen.add(clean);
+          out.push(clean);
+        }
+      }
+    }
+  }
+  if (out.length === 0) {
+    const cleanFallback = fallbackCode.trim().toUpperCase();
+    if (cleanFallback) out.push(cleanFallback);
+  }
+  return out.sort((a, b) => a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' }));
+}
+
+/**
+ * Return active or quarantine batch positions whose exact raw `locationCode` is in `rawCodes`.
+ */
+export function getPositionsForBinCodes(
+  batches: StockBatch[],
+  rawCodes: string[],
+  itemId?: string
+): StockBatch[] {
+  const codeSet = new Set(
+    rawCodes.map((c) => c.trim().toUpperCase()).filter(Boolean)
+  );
+  if (codeSet.size === 0) return [];
+  return batches.filter(
+    (b) =>
+      b.status !== 'depleted' &&
+      roundQty(b.quantity) > 0 &&
+      codeSet.has((b.locationCode ?? '').trim().toUpperCase()) &&
+      (!itemId || b.itemId === itemId)
+  );
+}
+
+/**
+ * Return unique item IDs in the given bin raw codes that have at least one
+ * normal-FEFO pickable batch (active and not expired as of `todayISO`).
+ * Quarantine and expired batches are strictly excluded.
+ */
+export function getPickableBinItemIds(
+  batches: StockBatch[],
+  rawCodes: string[],
+  todayISO: string
+): string[] {
+  const positions = getPositionsForBinCodes(batches, rawCodes);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const b of positions) {
+    if (b.status !== 'active') continue;
+    if (b.expiryDate !== null && b.expiryDate < todayISO) continue;
+    if (!seen.has(b.itemId)) {
+      seen.add(b.itemId);
+      out.push(b.itemId);
+    }
+  }
+  return out;
 }

@@ -46,6 +46,7 @@ export interface ParsedAppUrl {
   search?: string;
   inventoryStatus?: 'all' | 'low' | 'out' | 'fefo';
   itemId?: string;
+  locationCode?: string;
   txType?: 'all' | TransactionType;
   txPage?: number;
 }
@@ -71,6 +72,7 @@ export function parseAppUrl(hrefOrLocation?: { pathname: string; search: string 
     ? (statusRaw as 'all' | 'low' | 'out' | 'fefo')
     : undefined;
   const itemId = params.get('item')?.trim() || undefined;
+  const locationCode = params.get('loc')?.trim().toUpperCase() || undefined;
   const txTypeRaw = params.get('txType') ?? '';
   const txType = VALID_TX_TYPES.has(txTypeRaw)
     ? (txTypeRaw as 'all' | TransactionType)
@@ -78,7 +80,7 @@ export function parseAppUrl(hrefOrLocation?: { pathname: string; search: string 
   const pageNum = Number(params.get('txPage'));
   const txPage = Number.isInteger(pageNum) && pageNum > 0 ? pageNum : undefined;
 
-  return { route, search: q, inventoryStatus, itemId, txType, txPage };
+  return { route, search: q, inventoryStatus, itemId, locationCode, txType, txPage };
 }
 
 export function buildAppUrl(state: {
@@ -86,6 +88,7 @@ export function buildAppUrl(state: {
   search?: string;
   inventoryStatus?: 'all' | 'low' | 'out' | 'fefo';
   itemId?: string;
+  locationCode?: string;
   txType?: 'all' | TransactionType;
   txPage?: number;
 }): string {
@@ -101,10 +104,10 @@ export function buildAppUrl(state: {
     if (state.search?.trim()) params.set('q', state.search.trim());
     if (state.txType && state.txType !== 'all') params.set('txType', state.txType);
     if (state.txPage && state.txPage > 1) params.set('txPage', String(state.txPage));
-  } else if (
-    (state.route === 'stock-card' || state.route === 'labels' || state.route === 'rack-map') &&
-    state.itemId
-  ) {
+  } else if (state.route === 'rack-map') {
+    if (state.itemId) params.set('item', state.itemId);
+    if (state.locationCode?.trim()) params.set('loc', state.locationCode.trim().toUpperCase());
+  } else if ((state.route === 'stock-card' || state.route === 'labels') && state.itemId) {
     params.set('item', state.itemId);
   }
 
