@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
+  Box,
   Boxes,
   Camera,
   CheckCircle2,
@@ -15,6 +16,7 @@ import {
   Clock,
   FileText,
   Flame,
+  Grid2X2,
   Layers,
   Loader2,
   MapPin,
@@ -63,7 +65,6 @@ import {
 import { dataService } from '../services/dataService';
 import {
   buildRackMapIndex,
-  ENTRANCE_AFTER_RACK,
   filterAndPaginateOtherAreaEntries,
   getBinLetterForSlot,
   getItemMapPlacements,
@@ -78,6 +79,15 @@ import {
   resolveRawLocationCodesForBin,
   type ItemMapPlacement,
 } from '../domain/rackMap';
+import {
+  getAisleForRack,
+  getRackDisplayColumns,
+  getRackEndLabels,
+  getRackFacing,
+  getRackFacingLabel,
+  PICK_ROUTE_LABEL,
+  RACK_PLAN_GROUPS,
+} from '../domain/warehouseLayout';
 import { formatQty } from '../domain/qty';
 import type {
   InventoryItem,
@@ -86,6 +96,54 @@ import type {
   StockCountSession,
   WarehouseLocation,
 } from '../types/inventory';
+
+const LazyRackMap3D = React.lazy(() => import('../components/rackMap/RackMap3D'));
+
+type RackMapViewMode = '2d' | '3d';
+const RACK_MAP_VIEW_MODE_STORAGE_KEY = 'stokcek_rack_map_view_mode';
+
+function loadSavedRackMapViewMode(): RackMapViewMode {
+  try {
+    if (typeof window === 'undefined') return '2d';
+    return window.localStorage.getItem(RACK_MAP_VIEW_MODE_STORAGE_KEY) === '3d' ? '3d' : '2d';
+  } catch {
+    return '2d';
+  }
+}
+
+function saveRackMapViewMode(mode: RackMapViewMode): void {
+  try {
+    if (typeof window === 'undefined') return;
+    window.localStorage.setItem(RACK_MAP_VIEW_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+class RackMap3DErrorBoundary extends React.Component<
+  { onFallback: (reason: string) => void; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { onFallback: (reason: string) => void; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(): void {
+    this.props.onFallback(
+      'Gagal memuat tampilan 3D. Peta dialihkan kembali ke tampilan 2D.'
+    );
+  }
+
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
 
 function renderLayerIcon(kind: BinLayerIconKind, className = 'h-3 w-3 shrink-0') {
   switch (kind) {
@@ -270,6 +328,11 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     initialItem ? 'item' : 'bin'
   );
   const [animNonce, setAnimNonce] = useState(1);
+  const [viewMode, setViewMode] = useState<RackMapViewMode>(() => loadSavedRackMapViewMode());
+  const [webGLFallbackMsg, setWebGLFallbackMsg] = useState<string | null>(null);
+  const [hasExplicit3DFocus, setHasExplicit3DFocus] = useState<boolean>(() =>
+    Boolean(initialLocationCode || initialItem)
+  );
   const [otherSearch, setOtherSearch] = useState('');
   const [otherPage, setOtherPage] = useState(1);
   const [layerMode, setLayerMode] = useState<RackMapLayerMode>(() => loadSavedRackMapLayerMode());
@@ -408,6 +471,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     } else {
       setSelectedOtherArea(normalized);
     }
+    setHasExplicit3DFocus(true);
     setAnimNonce((n) => n + 1);
   }, [initialLocationCode]);
 
@@ -467,6 +531,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     } else {
       setSelectedOtherArea(raw);
     }
+    setHasExplicit3DFocus(true);
     setAnimNonce((n) => n + 1);
   }, [scannedLocationSignal]);
 
@@ -501,6 +566,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
         setSelectedOtherArea(first.rawCode);
       }
     }
+    setHasExplicit3DFocus(true);
     setAnimNonce((n) => n + 1);
   }, [scannedItemSignal, activeItems, batches]);
 
@@ -565,6 +631,10 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
 
   const selectedSlotMap = index.racks.get(selectedRack);
   const selectedBucket = selectedSlotMap?.get(selectedBinCode) ?? null;
+  const displayColumns = getRackDisplayColumns(selectedRack);
+  const endLabels = getRackEndLabels(selectedRack);
+  const selectedAisle = getAisleForRack(selectedRack);
+  const selectedFacingLabel = getRackFacingLabel(selectedRack);
   const selectedOtherBucket = useMemo(
     () => index.otherAreas.find((a) => a.code === selectedOtherArea) ?? null,
     [index.otherAreas, selectedOtherArea]
@@ -787,11 +857,26 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     return { locMatch, matchingItems };
   }, [searchQuery, focusedItem, activeItems]);
 
+  const handleChangeViewMode = (nextMode: RackMapViewMode) => {
+    setViewMode(nextMode);
+    saveRackMapViewMode(nextMode);
+    if (nextMode === '3d') {
+      setWebGLFallbackMsg(null);
+    }
+  };
+
+  const handleFallbackTo2D = (reason: string) => {
+    setViewMode('2d');
+    saveRackMapViewMode('2d');
+    setWebGLFallbackMsg(reason);
+  };
+
   const jumpToSlot = (rackNumber: number, canonicalCode: string, keepItem = false) => {
     setSelectedOtherArea(null);
     setSelectedRack(rackNumber);
     setSelectedBinCode(canonicalCode);
     if (!keepItem) setPanelTab('bin');
+    setHasExplicit3DFocus(true);
     setAnimNonce((n) => n + 1);
   };
 
@@ -812,6 +897,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
         setSelectedOtherArea(first.rawCode);
       }
     }
+    setHasExplicit3DFocus(true);
     setAnimNonce((n) => n + 1);
   };
 
@@ -833,6 +919,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
       setSelectedBinCode(firstOccupied?.canonicalCode ?? `${rackNumber}A`);
       setPanelTab('bin');
     }
+    setHasExplicit3DFocus(true);
     setAnimNonce((n) => n + 1);
   };
 
@@ -1162,156 +1249,311 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
         )}
       </section>
 
-      {/* Layer 1: Denah Barisan Rak 1–9 (Kiri ke Kanan) + Pintu Masuk antara Rak 6 & 7 */}
+      {/* WebGL fallback notice when 3D fails or loses context */}
+      {webGLFallbackMsg && (
+        <div
+          role="alert"
+          data-testid="rack-map-3d-fallback-banner"
+          className="flex items-center justify-between gap-2.5 rounded-xl border border-[var(--color-warning)]/45 bg-[var(--color-warning-soft)] px-3.5 py-2.5 text-xs text-[var(--color-text-primary)]"
+        >
+          <span className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--color-warning)] mt-0.5" strokeWidth={1.75} />
+            <span>{webGLFallbackMsg}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setWebGLFallbackMsg(null)}
+            aria-label="Tutup peringatan tampilan 3D"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-surface)]/70 shrink-0"
+          >
+            <X className="h-4 w-4" strokeWidth={2} />
+          </button>
+        </div>
+      )}
+
+      {/* Layer 1: Mode Toggle (2D | 3D) + Denah Atas Gudang (saat 2D) */}
       <section className="card-surface rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
-            <h2 className="text-sm sm:text-base font-semibold text-[var(--color-text-primary)]">
-              Denah Barisan Rak (Kiri &rarr; Kanan)
+          <div className="flex items-center gap-2 min-w-0">
+            <Layers className="h-4 w-4 text-[var(--color-primary)] shrink-0" strokeWidth={1.75} />
+            <h2 className="text-sm sm:text-base font-semibold text-[var(--color-text-primary)] truncate">
+              {viewMode === '3d' ? 'Peta Rak 3D' : 'Denah Atas Gudang (Kiri → Kanan)'}
             </h2>
           </div>
-          <span className="text-[11px] text-[var(--color-text-muted)]">
-            {workflowMode === 'opname'
-              ? 'Mode: Opname Rak (Kol. 1→5, Tk. 1→4)'
-              : workflowMode === 'pick'
-                ? 'Rute ambil: Rak 7→9 lalu 6→1'
-                : focusedItem
-                  ? `Menyorot lokasi ${focusedItem.sku}`
-                  : `Mode: ${RACK_MAP_LAYER_LABELS[layerMode]}`}
-          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-[var(--color-text-muted)] hidden sm:inline">
+              {workflowMode === 'opname'
+                ? 'Mode: Opname Rak (Kol. 1→5, Tk. 1→4)'
+                : workflowMode === 'pick'
+                  ? `Rute per lorong: ${PICK_ROUTE_LABEL}`
+                  : focusedItem
+                    ? `Menyorot lokasi ${focusedItem.sku}`
+                    : `Mode: ${RACK_MAP_LAYER_LABELS[layerMode]}`}
+            </span>
+
+            {/* 2D | 3D Toggle (default 2D, persisted in localStorage) */}
+            <div
+              role="group"
+              aria-label="Mode tampilan peta rak"
+              className="inline-flex items-center rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] p-0.5"
+            >
+              <button
+                type="button"
+                data-testid="rack-map-mode-2d"
+                aria-pressed={viewMode === '2d'}
+                onClick={() => handleChangeViewMode('2d')}
+                className={`min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                  viewMode === '2d'
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-xs'
+                    : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                }`}
+              >
+                <Grid2X2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                2D
+              </button>
+              <button
+                type="button"
+                data-testid="rack-map-mode-3d"
+                aria-pressed={viewMode === '3d'}
+                onClick={() => handleChangeViewMode('3d')}
+                className={`min-h-[40px] sm:min-h-[34px] inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                  viewMode === '3d'
+                    ? 'bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-xs'
+                    : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                }`}
+              >
+                <Box className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                3D
+              </button>
+            </div>
+          </div>
         </div>
 
+        {viewMode === '2d' && (
         <div className="overflow-x-auto pb-1 -mx-1 px-1">
-          <div className="min-w-[684px] lg:min-w-0">
-            <div className="grid grid-cols-9 gap-2 sm:gap-2.5">
-              {RACK_NUMBERS.map((num) => {
-                const isSelected = !selectedOtherArea && selectedRack === num;
-                const hasItem = itemRackSet.has(num);
-                const skuCount = index.rackSkuCounts.get(num) ?? 0;
-                const unbinnedCount = index.rackUnbinnedSkuCounts.get(num) ?? 0;
-                const layerBadge =
-                  workflowMode === 'normal' ? rackLayerBadges.get(num) ?? null : null;
-                const opnameBadge =
-                  workflowMode === 'opname' ? opnameBadgeByRack.get(num) ?? null : null;
-                const pickStops =
-                  workflowMode === 'pick' ? pickPlan.stopNumbersByRack.get(num) ?? [] : [];
+          <div className="min-w-[760px] lg:min-w-0 space-y-2">
+            <div className="flex items-center justify-between text-[10px] font-medium text-[var(--color-text-muted)] px-1">
+              <span>Belakang (Kol. 5)</span>
+              <span>Panah (&rarr;/&larr;) = arah muka rak ke lorongnya</span>
+            </div>
 
+            <div className="flex items-stretch gap-1 sm:gap-1.5" data-testid="rack-map-top-plan">
+              {/* Left warehouse wall attached to Rak 1 */}
+              <div
+                aria-label="Dinding kiri gudang"
+                title="Dinding kiri (Rak 1 menempel di dinding ini)"
+                className="w-5 sm:w-6 shrink-0 rounded-lg bg-slate-600 dark:bg-slate-500 text-white flex items-center justify-center select-none"
+              >
+                <span className="[writing-mode:vertical-rl] rotate-180 text-[9px] font-bold uppercase tracking-wider leading-none opacity-95">
+                  Dinding
+                </span>
+              </div>
+
+              {RACK_PLAN_GROUPS.map((group) => {
+                const isPair = group.racks.length === 2;
                 return (
-                  <button
-                    key={num}
-                    ref={(el) => {
-                      rackBtnRefs.current[num] = el;
-                    }}
-                    type="button"
-                    aria-pressed={isSelected}
-                    aria-label={`Rak ${num}, ${hasItem ? 'barang dicari ada di sini' : `${skuCount} SKU di bin`}${
-                      unbinnedCount > 0 ? `, ditambah ${unbinnedCount} SKU tanpa bin` : ''
-                    }${layerBadge ? `, ${layerBadge.label}` : ''}${
-                      opnameBadge ? `, opname ${opnameBadge.label}` : ''
-                    }${pickStops.length > 0 ? `, titik ambil nomor ${pickStops.join(', ')}` : ''}`}
-                    data-testid={`rack-map-strip-${num}`}
-                    onClick={() => handlePickRackDirect(num)}
-                    className={`relative min-h-[72px] sm:min-h-[82px] rounded-xl border-2 px-1 py-2 flex flex-col items-center justify-center transition-all ${
-                      isSelected
-                        ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-md ring-4 ring-[var(--color-focus-ring)]'
-                        : pickStops.length > 0
-                          ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:opacity-90'
-                          : hasItem
-                            ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:opacity-90'
-                            : 'border-[var(--color-border-strong)]/60 bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]/60 hover:bg-[var(--color-bg-subtle)]'
-                    }`}
-                  >
-                    <span className="text-[10px] font-semibold uppercase tracking-wide opacity-80 leading-none">
-                      Rak
-                    </span>
-                    <span className="font-mono text-xl sm:text-2xl font-black leading-tight">
-                      {num}
-                    </span>
-                    <span
-                      className={`text-[10px] leading-none mt-0.5 whitespace-nowrap ${
-                        hasItem
-                          ? 'font-semibold'
-                          : 'font-mono tabular-nums'
-                      } ${isSelected ? 'opacity-95' : hasItem ? '' : 'text-[var(--color-text-muted)]'}`}
+                  <React.Fragment key={group.id}>
+                    <div
+                      data-testid={`rack-map-group-${group.id}`}
+                      className={`flex flex-col gap-1 min-w-0 ${isPair ? 'flex-[2]' : 'flex-1'}`}
                     >
-                      {hasItem ? 'Barang di sini' : `${skuCount} SKU`}
-                    </span>
-                    {layerBadge && (
-                      <span
-                        data-testid={`rack-map-badge-${num}`}
-                        className={`mt-1 inline-flex items-center gap-0.5 text-[9px] font-semibold leading-none whitespace-nowrap ${
-                          isSelected ? 'opacity-95' : RACK_BADGE_TONE_CLASSES[layerBadge.tone]
+                      <div
+                        className={`flex items-stretch flex-1 rounded-xl border p-0.5 sm:p-1 gap-0.5 ${
+                          group.attachedToLeftWall
+                            ? 'border-slate-500/70 bg-[var(--color-bg-subtle)]/70'
+                            : 'border-[var(--color-border-strong)]/80 bg-[var(--color-bg-subtle)]/70'
                         }`}
                       >
-                        {renderLayerIcon(layerBadge.icon, 'h-2.5 w-2.5 shrink-0')}
-                        <span className="font-mono tabular-nums">{layerBadge.label}</span>
+                        {group.racks.map((num, idx) => {
+                          const isSelected = !selectedOtherArea && selectedRack === num;
+                          const hasItem = itemRackSet.has(num);
+                          const skuCount = index.rackSkuCounts.get(num) ?? 0;
+                          const unbinnedCount = index.rackUnbinnedSkuCounts.get(num) ?? 0;
+                          const layerBadge =
+                            workflowMode === 'normal' ? rackLayerBadges.get(num) ?? null : null;
+                          const opnameBadge =
+                            workflowMode === 'opname' ? opnameBadgeByRack.get(num) ?? null : null;
+                          const pickStops =
+                            workflowMode === 'pick' ? pickPlan.stopNumbersByRack.get(num) ?? [] : [];
+                          const facing = getRackFacing(num);
+                          const facingLabel = getRackFacingLabel(num);
+
+                          return (
+                            <button
+                              key={num}
+                              ref={(el) => {
+                                rackBtnRefs.current[num] = el;
+                              }}
+                              type="button"
+                              aria-pressed={isSelected}
+                              aria-label={`Rak ${num}, ${facingLabel.toLowerCase()}, ${
+                                hasItem ? 'barang dicari ada di sini' : `${skuCount} SKU di bin`
+                              }${unbinnedCount > 0 ? `, ditambah ${unbinnedCount} SKU tanpa bin` : ''}${
+                                layerBadge ? `, ${layerBadge.label}` : ''
+                              }${opnameBadge ? `, opname ${opnameBadge.label}` : ''}${
+                                pickStops.length > 0 ? `, titik ambil nomor ${pickStops.join(', ')}` : ''
+                              }`}
+                              data-testid={`rack-map-strip-${num}`}
+                              onClick={() => handlePickRackDirect(num)}
+                              className={`relative flex-1 min-w-0 min-h-[78px] sm:min-h-[86px] px-1 py-2 flex flex-col items-center justify-center transition-all border ${
+                                isPair
+                                  ? idx === 0
+                                    ? 'rounded-l-lg rounded-r-[3px]'
+                                    : 'rounded-r-lg rounded-l-[3px]'
+                                  : 'rounded-lg'
+                              } ${
+                                isSelected
+                                  ? 'z-10 border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)] shadow-md ring-2 ring-[var(--color-focus-ring)]'
+                                  : pickStops.length > 0
+                                    ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:opacity-90'
+                                    : hasItem
+                                      ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)] hover:opacity-90'
+                                      : 'border-[var(--color-border-strong)]/60 bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:border-[var(--color-primary)]/60 hover:bg-[var(--color-bg-subtle)]'
+                              }`}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`text-[9px] font-mono font-bold leading-none opacity-80 ${
+                                  facing === 'right' ? 'self-end pr-0.5' : 'self-start pl-0.5'
+                                }`}
+                              >
+                                {facing === 'right' ? 'Rak →' : '← Rak'}
+                              </span>
+                              <span className="font-mono text-xl sm:text-2xl font-black leading-tight">
+                                {num}
+                              </span>
+                              <span
+                                className={`text-[10px] leading-none mt-0.5 whitespace-nowrap ${
+                                  hasItem ? 'font-semibold' : 'font-mono tabular-nums'
+                                } ${
+                                  isSelected
+                                    ? 'opacity-95'
+                                    : hasItem
+                                      ? ''
+                                      : 'text-[var(--color-text-muted)]'
+                                }`}
+                              >
+                                {hasItem ? 'Ada' : `${skuCount} SKU`}
+                              </span>
+                              {layerBadge && (
+                                <span
+                                  data-testid={`rack-map-badge-${num}`}
+                                  className={`mt-1 inline-flex items-center gap-0.5 text-[9px] font-semibold leading-none whitespace-nowrap ${
+                                    isSelected ? 'opacity-95' : RACK_BADGE_TONE_CLASSES[layerBadge.tone]
+                                  }`}
+                                >
+                                  {renderLayerIcon(layerBadge.icon, 'h-2.5 w-2.5 shrink-0')}
+                                  <span className="font-mono tabular-nums">{layerBadge.label}</span>
+                                </span>
+                              )}
+                              {opnameBadge && (
+                                <span
+                                  data-testid={`rack-map-opname-badge-${num}`}
+                                  className={`mt-1 inline-flex items-center gap-0.5 text-[9px] font-semibold leading-none whitespace-nowrap ${
+                                    isSelected ? 'opacity-95' : RACK_BADGE_TONE_CLASSES[opnameBadge.tone]
+                                  }`}
+                                >
+                                  <ClipboardCheck className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                                  <span className="font-mono tabular-nums">{opnameBadge.label}</span>
+                                </span>
+                              )}
+                              {pickStops.length > 0 && (
+                                <span
+                                  data-testid={`rack-map-pick-badge-${num}`}
+                                  className={`mt-1 inline-flex items-center gap-0.5 text-[9px] font-mono font-bold leading-none whitespace-nowrap ${
+                                    isSelected ? 'opacity-95' : 'text-[var(--color-primary)]'
+                                  }`}
+                                >
+                                  <Route className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
+                                  <span>
+                                    #{pickStops.length <= 2
+                                      ? pickStops.join(',')
+                                      : `${pickStops[0]}–${pickStops[pickStops.length - 1]}`}
+                                  </span>
+                                </span>
+                              )}
+                              {unbinnedCount > 0 && (
+                                <span
+                                  data-testid={`rack-map-unbinned-${num}`}
+                                  className={`mt-1 text-[9px] font-mono font-semibold tabular-nums leading-none whitespace-nowrap ${
+                                    isSelected ? 'opacity-90' : 'text-[var(--color-warning)]'
+                                  }`}
+                                >
+                                  +{unbinnedCount} tanpa bin
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="text-center text-[9px] leading-none text-[var(--color-text-muted)] whitespace-nowrap">
+                        {group.attachedToLeftWall ? 'Menempel dinding' : 'Menempel punggung'}
                       </span>
-                    )}
-                    {opnameBadge && (
-                      <span
-                        data-testid={`rack-map-opname-badge-${num}`}
-                        className={`mt-1 inline-flex items-center gap-0.5 text-[9px] font-semibold leading-none whitespace-nowrap ${
-                          isSelected ? 'opacity-95' : RACK_BADGE_TONE_CLASSES[opnameBadge.tone]
-                        }`}
-                      >
-                        <ClipboardCheck className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                        <span className="font-mono tabular-nums">{opnameBadge.label}</span>
+                    </div>
+
+                    {/* Aisle between facing racks (or right of Rak 9) */}
+                    <div
+                      data-testid={`rack-map-aisle-${group.aisleAfter.id}`}
+                      title={group.aisleAfter.label}
+                      className="w-7 sm:w-9 shrink-0 rounded-lg border border-dashed border-[var(--color-border-strong)]/70 bg-[var(--color-bg-subtle)]/35 flex flex-col items-center justify-center gap-0.5 py-1.5 select-none"
+                    >
+                      <span className="text-[8px] font-semibold uppercase tracking-wide text-[var(--color-text-muted)] leading-none">
+                        Lrg
                       </span>
-                    )}
-                    {pickStops.length > 0 && (
-                      <span
-                        data-testid={`rack-map-pick-badge-${num}`}
-                        className={`mt-1 inline-flex items-center gap-0.5 text-[9px] font-mono font-bold leading-none whitespace-nowrap ${
-                          isSelected ? 'opacity-95' : 'text-[var(--color-primary)]'
-                        }`}
-                      >
-                        <Route className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
-                        <span>
-                          #{pickStops.length <= 2 ? pickStops.join(',') : `${pickStops[0]}–${pickStops[pickStops.length - 1]}`}
-                        </span>
+                      <span className="font-mono text-[10px] font-bold text-[var(--color-text-secondary)] leading-none whitespace-nowrap">
+                        {group.aisleAfter.shortLabel}
                       </span>
-                    )}
-                    {unbinnedCount > 0 && (
-                      <span
-                        data-testid={`rack-map-unbinned-${num}`}
-                        className={`mt-1 text-[9px] font-mono font-semibold tabular-nums leading-none whitespace-nowrap ${
-                          isSelected
-                            ? 'opacity-90'
-                            : 'text-[var(--color-warning)]'
-                        }`}
-                      >
-                        +{unbinnedCount} tanpa bin
-                      </span>
-                    )}
-                  </button>
+                    </div>
+                  </React.Fragment>
                 );
               })}
             </div>
 
-            {/* Entrance indicator positioned precisely between Rak 6 & Rak 7 */}
-            <div className="grid grid-cols-9 gap-2 sm:gap-2.5 mt-2">
-              <div style={{ gridColumn: `${ENTRANCE_AFTER_RACK} / span 2` }} className="flex justify-center">
-                <div className="inline-flex items-center gap-1 rounded-full bg-[var(--color-success)] px-3 py-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wide text-[var(--color-on-success)] shadow-xs whitespace-nowrap">
-                  <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.5} />
-                  Pintu Masuk
-                </div>
-              </div>
+            {/* Bottom row: Entrance door strictly in front of pair Rak 6–7 */}
+            <div className="flex items-start gap-1 sm:gap-1.5">
+              <div className="w-5 sm:w-6 shrink-0" />
+              {RACK_PLAN_GROUPS.map((group) => (
+                <React.Fragment key={`${group.id}-front`}>
+                  <div
+                    className={`flex justify-center min-w-0 ${
+                      group.racks.length === 2 ? 'flex-[2]' : 'flex-1'
+                    }`}
+                  >
+                    {group.hasEntranceInFront ? (
+                      <div
+                        data-testid="rack-map-entrance"
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--color-success)] px-3 py-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wide text-[var(--color-on-success)] shadow-xs whitespace-nowrap"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" strokeWidth={2.5} />
+                        Pintu Masuk
+                      </div>
+                    ) : group.attachedToLeftWall ? (
+                      <span className="text-[10px] text-[var(--color-text-muted)] pt-1 whitespace-nowrap">
+                        Depan (Kol. 1)
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="w-7 sm:w-9 shrink-0" />
+                </React.Fragment>
+              ))}
             </div>
           </div>
         </div>
+        )}
       </section>
 
-      {/* Layer 2: Tampak Depan Rak (5 Kolom x 4 Tingkat) + Detail Card */}
+      {/* Layer 2: Tampak Rak 2D atau Kanvas 3D + Detail Card (panel bin identik untuk 2D & 3D) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <section className="lg:col-span-8 card-surface rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-[var(--color-text-primary)]">
-                Tampak Depan: <span className="font-mono">Rak {selectedRack}</span>
+                {viewMode === '3d' ? 'Tampilan 3D:' : 'Tampak Rak:'}{' '}
+                <span className="font-mono">Rak {selectedRack}</span>
               </h2>
               <p className="text-xs text-[var(--color-text-muted)]">
-                5 kolom &times; 4 tingkat &middot; urutan huruf A&ndash;T dari bawah ke atas per kolom
+                Dilihat dari {selectedAisle.label} &middot; {selectedFacingLabel} &middot; 5 kolom &times; 4 tingkat
               </p>
             </div>
             {!selectedOtherArea && selectedBucket && (
@@ -1374,28 +1616,84 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
             </div>
           )}
 
-          {/* Steel Shelving Grid Elevation */}
+          {/* 3D WebGL View (lazy-loaded only when 3D selected) OR 2D Steel Shelving Elevation */}
+          {viewMode === '3d' ? (
+            <RackMap3DErrorBoundary onFallback={handleFallbackTo2D}>
+              <React.Suspense
+                fallback={
+                  <div className="w-full h-[420px] sm:h-[500px] lg:h-[540px] rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] flex flex-col items-center justify-center gap-2 text-xs text-[var(--color-text-muted)]">
+                    <Loader2 className="h-6 w-6 animate-spin text-[var(--color-primary)]" strokeWidth={1.75} />
+                    <span>Memuat peta rak 3D...</span>
+                  </div>
+                }
+              >
+                <LazyRackMap3D
+                  index={index}
+                  selectedRack={selectedRack}
+                  selectedBinCode={selectedBinCode}
+                  focusSeq={animNonce}
+                  autoFocusOnMount={hasExplicit3DFocus}
+                  workflowMode={workflowMode}
+                  layerMode={layerMode}
+                  binLayerStates={binLayerStates}
+                  opnameByBin={opnameEvaluation.byBin}
+                  pickStopsByBin={pickPlan.stopNumbersByBin}
+                  focusedItemBinSet={itemBinSet}
+                  onSelectBin={handlePickBinCell}
+                  onSelectRack={(r) => setSelectedRack(r)}
+                  onFallbackTo2D={handleFallbackTo2D}
+                />
+              </React.Suspense>
+            </RackMap3DErrorBoundary>
+          ) : (
           <div className="overflow-x-auto pb-1">
-            <div className="min-w-[330px]">
-              <div className="flex items-stretch gap-2 sm:gap-3">
+            <div className="min-w-0">
+              {/* End Labels: Depan (pintu) <-> Belakang matching aisle viewpoint */}
+              <div className="flex items-center gap-1.5 sm:gap-3 mb-1.5">
+                <div className="w-11 sm:w-[74px] shrink-0" />
+                <div className="flex-1 flex items-center justify-between gap-2 px-1 text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                  <span
+                    data-testid="rack-elevation-end-left"
+                    className={
+                      endLabels.left === 'Depan (pintu)'
+                        ? 'text-[var(--color-success)]'
+                        : 'text-[var(--color-text-muted)]'
+                    }
+                  >
+                    &larr; {endLabels.left}
+                  </span>
+                  <span
+                    data-testid="rack-elevation-end-right"
+                    className={
+                      endLabels.right === 'Depan (pintu)'
+                        ? 'text-[var(--color-success)]'
+                        : 'text-[var(--color-text-muted)]'
+                    }
+                  >
+                    {endLabels.right} &rarr;
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-stretch gap-1.5 sm:gap-3">
                 {/* Left Level Labels (Tk. 4 Atas down to Tk. 1 Bawah) */}
-                <div className="flex flex-col justify-between w-14 sm:w-[74px] shrink-0 py-1.5">
+                <div className="flex flex-col justify-between w-11 sm:w-[74px] shrink-0 py-1.5">
                   {[4, 3, 2, 1].map((level) => {
                     const isActiveRow = showCrosshair && activeLevel === level;
                     return (
                       <div
                         key={level}
-                        className={`flex-1 flex flex-col justify-center pr-1 text-right transition-colors ${
+                        className={`flex-1 flex flex-col justify-center pr-0.5 sm:pr-1 text-right transition-colors ${
                           isActiveRow
                             ? 'text-[var(--color-primary)] font-bold'
                             : 'text-[var(--color-text-muted)]'
                         }`}
                       >
-                        <span className="text-[11px] sm:text-xs font-mono leading-tight">
+                        <span className="text-[10px] sm:text-xs font-mono leading-tight whitespace-nowrap">
                           Tk. {level}
                         </span>
                         {(level === RACK_LEVELS || level === 1) && (
-                          <span className="text-[10px] leading-tight">
+                          <span className="text-[9px] sm:text-[10px] leading-tight">
                             {level === RACK_LEVELS ? 'Atas' : 'Bawah'}
                           </span>
                         )}
@@ -1405,10 +1703,10 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                 </div>
 
                 {/* Main Steel Frame */}
-                <div className="flex-1 rounded-xl border-[3px] border-slate-400 dark:border-slate-600 bg-[var(--color-bg-subtle)]/70 p-1.5 sm:p-2">
-                  <div className="grid grid-cols-5 gap-1.5 sm:gap-2">
+                <div className="flex-1 min-w-0 rounded-xl border-[3px] border-slate-400 dark:border-slate-600 bg-[var(--color-bg-subtle)]/70 p-1 sm:p-2">
+                  <div className="grid grid-cols-5 gap-1 sm:gap-2">
                     {[4, 3, 2, 1].map((level) =>
-                      [1, 2, 3, 4, 5].map((col) => {
+                      displayColumns.map((col) => {
                         const letter = getBinLetterForSlot(col, level);
                         const canonicalCode = `${selectedRack}${letter}`;
                         const bucket = selectedSlotMap?.get(canonicalCode);
@@ -1461,7 +1759,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                             }`}
                             aria-pressed={isSelected}
                             onClick={() => handlePickBinCell(canonicalCode)}
-                            className={`relative aspect-[1.2/1] sm:aspect-[1.35/1] min-h-[58px] rounded-lg border flex flex-col items-center justify-center transition-colors ${
+                            className={`relative w-full min-w-0 h-[58px] rounded-lg border flex flex-col items-center justify-center overflow-hidden px-0.5 transition-colors ${
                               isSelected
                                 ? 'z-10 border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)] anim-bin-focus'
                                 : usePickOverlay
@@ -1567,16 +1865,20 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                 </div>
               </div>
 
-              {/* Bottom Column Labels */}
-              <div className="flex items-center gap-2 sm:gap-3 mt-1.5">
-                <div className="w-14 sm:w-[74px] shrink-0" />
-                <div className="flex-1 grid grid-cols-5 gap-1.5 sm:gap-2 px-1.5 sm:px-2">
-                  {[1, 2, 3, 4, 5].map((col) => {
+              {/* Bottom Column Labels matching aisle viewpoint */}
+              <div className="flex items-center gap-1.5 sm:gap-3 mt-1.5">
+                <div className="w-11 sm:w-[74px] shrink-0" />
+                <div
+                  data-testid="rack-col-labels"
+                  className="flex-1 min-w-0 grid grid-cols-5 gap-1 sm:gap-2 px-1 sm:px-2"
+                >
+                  {displayColumns.map((col) => {
                     const isActiveCol = showCrosshair && activeCol === col;
                     return (
                       <div
                         key={col}
-                        className={`text-center font-mono text-[11px] sm:text-xs transition-colors ${
+                        data-testid={`rack-col-label-${col}`}
+                        className={`text-center font-mono text-[10px] sm:text-xs transition-colors truncate ${
                           isActiveCol
                             ? 'text-[var(--color-primary)] font-bold'
                             : 'text-[var(--color-text-muted)]'
@@ -1590,11 +1892,16 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
               </div>
             </div>
           </div>
+          )}
 
           {/* Dynamic Legend matching active layer mode */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[var(--color-text-muted)] pt-2 border-t border-[var(--color-border-default)]">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-3 w-3 rounded bg-[var(--color-primary)] inline-block" />
+              <span
+                className={`h-3 w-3 rounded inline-block ${
+                  viewMode === '3d' ? 'bg-sky-500' : 'bg-[var(--color-primary)]'
+                }`}
+              />
               Bin terpilih
             </span>
             {workflowMode === 'opname' && (
@@ -1624,22 +1931,43 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
               <>
                 <span className="inline-flex items-center gap-1 text-[var(--color-primary)] font-medium">
                   <Route className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  Titik ambil bernomor (rute dari Pintu Masuk: Rak 7&rarr;9 lalu 6&rarr;1)
+                  Titik ambil bernomor (rute per lorong dari Pintu Masuk: {PICK_ROUTE_LABEL})
                 </span>
-                <span>Dalam rak: Kol. 1&rarr;5, Tk. 1 (bawah)&rarr;4 (atas)</span>
+                <span>Dalam lorong: Kol. 1&rarr;5, lalu rak, Tk. 1 (bawah)&rarr;4 (atas)</span>
               </>
             )}
             {workflowMode === 'normal' && layerMode === 'fill' && (
-              <>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-3 w-3 rounded border border-[var(--color-primary)]/50 bg-[var(--color-primary-soft)] inline-block" />
-                  Panduan kolom &amp; tingkat
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[var(--color-warning)] inline-block" />
-                  Ada stok kode lama (3-A&ndash;3-O)
-                </span>
-              </>
+              viewMode === '3d' ? (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded bg-[#9aa7b5] dark:bg-[#475569] inline-block" />
+                    Kosong
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded bg-[#dcb57c] inline-block" />
+                    1&ndash;4 SKU
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded bg-[#b4762f] inline-block" />
+                    5&ndash;14 SKU
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded bg-[#7c3f12] inline-block" />
+                    &ge;15 SKU
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded border border-[var(--color-primary)]/50 bg-[var(--color-primary-soft)] inline-block" />
+                    Panduan kolom &amp; tingkat
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[var(--color-warning)] inline-block" />
+                    Ada stok kode lama (3-A&ndash;3-O)
+                  </span>
+                </>
+              )
             )}
             {workflowMode === 'normal' && layerMode === 'low_stock' && (
               <>

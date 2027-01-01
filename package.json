@@ -15,12 +15,14 @@
     "@google/genai": "^2.4.0",
     "@supabase/supabase-js": "^2.121.0",
     "@tailwindcss/vite": "^4.3.3",
+    "@types/three": "0.187.0",
     "@vitejs/plugin-react": "^6.1.1",
     "@zxing/browser": "^0.2.1",
     "@zxing/library": "^0.23.0",
     "lucide-react": "^0.546.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "three": "0.187.0",
     "vite": "^8.3.0"
   },
   "devDependencies": {

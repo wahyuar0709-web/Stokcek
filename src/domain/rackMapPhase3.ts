@@ -17,18 +17,19 @@ import {
   type ParsedRackSlot,
 } from './rackMap';
 
+import {
+  getAislePickPriority,
+  PICK_AISLE_ORDER,
+} from './warehouseLayout';
+
+export { PICK_AISLE_ORDER, getAislePickPriority };
+
 /**
- * Walking order starting from the entrance (in front of Rak 6 & Rak 7):
- * Rak 7 -> 8 -> 9, then Rak 6 -> 5 -> 4 -> 3 -> 2 -> 1.
+ * Walking order per aisle starting from the entrance (in front of Rak 6 & Rak 7):
+ * (7,8) -> (9) -> (5,6) -> (3,4) -> (1,2).
  */
-export const PICK_RACK_ORDER = [7, 8, 9, 6, 5, 4, 3, 2, 1] as const;
-
-const PICK_RACK_PRIORITY = new Map<number, number>(
-  PICK_RACK_ORDER.map((rack, idx) => [rack, idx])
-);
-
 export function getRackPickPriority(rackNumber: number): number {
-  return PICK_RACK_PRIORITY.get(rackNumber) ?? 99;
+  return getAislePickPriority(rackNumber);
 }
 
 /**
@@ -373,8 +374,9 @@ export interface PickPlan {
 }
 
 /**
- * Compare two physical location codes by picking walking route from the entrance:
- * Rak 7 -> 9, then Rak 6 -> 1; within each rack column 1 -> 5, level 1 (bottom) -> 4 (top).
+ * Compare two physical location codes by aisle walking route from the entrance:
+ * aisle order (7,8) -> (9) -> (5,6) -> (3,4) -> (1,2);
+ * within each aisle: column 1 -> 5, then rack number ascending, then level 1 (bottom) -> 4 (top).
  * Non-grid locations (`RAK-n`, `BELUM-DIATUR`, etc.) are placed at the end.
  */
 export function comparePickRoute(rawA: string, rawB: string): number {
@@ -386,9 +388,11 @@ export function comparePickRoute(rawA: string, rawB: string): number {
   if (sa && !sb) return -1;
   if (!sa && sb) return 1;
   if (sa && sb) {
-    const pDiff = getRackPickPriority(sa.rackNumber) - getRackPickPriority(sb.rackNumber);
-    if (pDiff !== 0) return pDiff;
+    const aisleDiff =
+      getAislePickPriority(sa.rackNumber) - getAislePickPriority(sb.rackNumber);
+    if (aisleDiff !== 0) return aisleDiff;
     if (sa.col !== sb.col) return sa.col - sb.col;
+    if (sa.rackNumber !== sb.rackNumber) return sa.rackNumber - sb.rackNumber;
     if (sa.level !== sb.level) return sa.level - sb.level;
     return a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' });
   }

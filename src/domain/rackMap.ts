@@ -5,12 +5,23 @@ import type {
 } from '../types/inventory';
 import { roundQty } from './qty';
 
-export const RACK_COUNT = 9;
-export const RACK_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
-export const RACK_COLS = 5;
-export const RACK_LEVELS = 4;
-export const BIN_LETTERS = 'ABCDEFGHIJKLMNOPQRST';
-export const ENTRANCE_AFTER_RACK = 6; // Pintu masuk berada di depan Rak 6 & Rak 7
+import {
+  BIN_LETTERS,
+  ENTRANCE_AFTER_RACK,
+  RACK_COLS,
+  RACK_COUNT,
+  RACK_LEVELS,
+  RACK_NUMBERS,
+} from './warehouseLayout';
+
+export {
+  BIN_LETTERS,
+  ENTRANCE_AFTER_RACK,
+  RACK_COLS,
+  RACK_COUNT,
+  RACK_LEVELS,
+  RACK_NUMBERS,
+};
 
 export interface ParsedRackSlot {
   rawCode: string;

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Peta Rak 3D StokCek</title>
+<meta name="claude:search" content="Prototipe peta rak gudang 3D. Putar dan perbesar sembilan rak, ketuk bin untuk melihat jumlah SKU, atau cari kode bin.">
+<style>
+:root{color-scheme:light;--bg:#e9edf1;--card:#fff;--ink:#14202c;--mut:#51606f;--line:#c5ced8;--acc:#1f4e8c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#121922;--card:#1c2633;--ink:#eef3f8;--mut:#a9b7c6;--line:#37475a;--acc:#6ea8ee}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#121922;--card:#1c2633;--ink:#eef3f8;--mut:#a9b7c6;--line:#37475a;--acc:#6ea8ee}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header,footer{padding:8px 12px}
+.row{display:flex;gap:6px;overflow-x:auto}
+button,input{font:600 16px system-ui,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px}
+button{flex:0 0 auto;min-width:44px}button[aria-pressed="true"]{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+input{flex:1;min-width:0}
+#view{flex:1;min-height:0;position:relative;touch-action:none}canvas{display:block}
+#info{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;min-height:62px}
+#info b{font-size:20px}small{color:var(--mut)}
+</style></head><body>
+<header><div class="row"><input id="q" placeholder="Cari kode bin, mis. 6J" aria-label="Kode bin"><button id="all">Semua rak</button><button id="front">Depan</button></div></header>
+<div id="view"></div>
+<footer><div id="info" aria-live="polite"></div><div class="row" id="racks"></div></footer>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const N={"2A":3,"6B":8,"6J":20,"7F":12};
+const $=id=>document.getElementById(id),view=$('view'),info=$('info'),L='ABCDEFGHIJKLMNOPQRST';
+function say(h){info.innerHTML=h}
+const intro='<b>Rak 1 di dinding, rak lain berpasangan</b><br><small>Ketuk rak atau bin. Data contoh.</small>';
+let R;try{R=new THREE.WebGLRenderer({antialias:true,alpha:true})}catch(e){say('Perangkat ini tidak bisa menampilkan 3D. Di aplikasi, peta 2D yang dipakai.');throw e}
+R.setPixelRatio(Math.min(devicePixelRatio,2));view.appendChild(R.domElement);
+const S=new THREE.Scene(),C=new THREE.PerspectiveCamera(40,1,.1,500);
+S.add(new THREE.HemisphereLight(0xffffff,0x445566,.95));const sun=new THREE.DirectionalLight(0xffffff,.45);sun.position.set(12,20,14);S.add(sun);
+const G=new THREE.BoxGeometry(1,1,1),mat=c=>new THREE.MeshLambertMaterial({color:c});
+function box(w,h,d,x,y,z,m,p=S){const o=new THREE.Mesh(G,m);o.scale.set(w,h,d);o.position.set(x,y,z);p.add(o);return o}
+function label(t,w,x,y,z,bg,p=S,top){const c=document.createElement('canvas');c.width=128;c.height=64;const g=c.getContext('2d');g.fillStyle=bg;g.fillRect(8,6,112,52);g.fillStyle='#fff';g.font='700 36px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(t,64,34);const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:!top}));s.scale.set(w,w/2,1);s.position.set(x,y,z);p.add(s);return s}
+// X = posisi rak (kiri ke kanan), Z = kolom (1 paling depan, 5 paling belakang)
+const XS=[-10.4,-6.6,-5.2,-1.4,0,3.8,5.2,9,10.4],X=r=>XS[r-1],face=r=>r%2?1:-1,Z=c=>(2-c)*1.5,blue=mat(0x2a5d9f),orange=mat(0xe8711a),white=mat(0xffffff);
+const groups=[],M=[],D=new THREE.Object3D(),col=new THREE.Color(),count=(r,i)=>N[r+L[i]]||0;
+function colorOf(n){return n>=15?0x7c3f12:n>=5?0xb4762f:n?0xdcb57c:0x9aa7b5}
+for(let r=1;r<=9;r++){
+ const g=new THREE.Group();S.add(g);groups.push(g);
+ for(const dx of[-.65,.65]){for(let c=0;c<=5;c++)box(.09,5.3,.09,X(r)+dx,2.65,3.75-c*1.5,blue,g);
+  for(let l=0;l<=4;l++)box(.1,.1,7.6,X(r)+dx,.05+l*1.3,0,orange,g)}
+ label('Rak '+r,1.35,X(r),6.1,3.9,'#1f4e8c',g);
+ const m=new THREE.InstancedMesh(G,white,20);m.userData.r=r;g.add(m);M.push(m);
+ for(let i=0;i<20;i++){const n=count(r,i),h=n?Math.min(1.1,.35+n/40):.07;
+  D.position.set(X(r),.1+(i%4)*1.3+h/2,Z(i/4|0));D.scale.set(1.1,h,1.32);D.updateMatrix();m.setMatrixAt(i,D.matrix);m.setColorAt(i,col.set(colorOf(n)))}
+}
+box(28,.05,13,0,-.06,.8,mat(0x8792a0));box(26,.02,.18,0,0,4.6,mat(0xf2c200));
+const wall=box(.2,6,9,-11.5,3,0,mat(0x6b7685));
+box(2,.04,1.8,4.5,.01,5.8,mat(0x178a4c));label('PINTU',2.6,4.5,.8,6.8,'#178a4c');
+let cam={x:0,y:2,r:60,t:-.45,p:.9},goal=null,rack=0,sel=-1,letters=[],raf=0,lastW=0,first=1;
+function draw(){raf=0;
+ if(goal){let d=0;for(const k in goal){const s=matchMedia('(prefers-reduced-motion:reduce)').matches?1:.18;cam[k]+=(goal[k]-cam[k])*s;d+=Math.abs(goal[k]-cam[k])}if(d<.02)goal=null;else kick()}
+ // saat satu rak dipilih, sembunyikan rak yang menghalangi pandangan
+ const right=Math.sin(cam.t)>=0;groups.forEach((g,i)=>g.visible=!rack||(right?i+1<=rack:i+1>=rack));wall.visible=!rack;
+ C.position.set(cam.x+cam.r*Math.sin(cam.p)*Math.sin(cam.t),cam.y+cam.r*Math.cos(cam.p),cam.r*Math.sin(cam.p)*Math.cos(cam.t));C.lookAt(cam.x,cam.y,0);R.render(S,C)}
+function kick(){if(!raf)raf=requestAnimationFrame(draw)}
+const fit=half=>half/(Math.tan(.35)*Math.min(C.aspect,1.6));
+function go(r,side){rack=r;
+ letters.forEach(s=>{S.remove(s);s.material.map.dispose();s.material.dispose()});letters=[];
+ if(r)for(let i=0;i<20;i++)letters.push(label(L[i],.75,X(r),.35+(i%4)*1.3,Z(i/4|0),'#14202c',S,true));
+ goal=r?{x:X(r),y:2.6,r:fit(4.4),t:face(r)*(side?Math.PI/2:1.15),p:side?1.55:1.25}:{x:0,y:1.5,r:Math.min(120,fit(12.5)),t:-.45,p:.9};
+ [...$('racks').children].forEach((b,i)=>b.setAttribute('aria-pressed',i+1===r));kick()}
+function paint(i,c){const m=M[i/20|0];m.setColorAt(i%20,col.set(c));m.instanceColor.needsUpdate=true}
+function pick(i){
+ if(sel>=0)paint(sel,colorOf(count((sel/20|0)+1,sel%20)));
+ sel=i;paint(i,0x12b5e5);
+ const r=(i/20|0)+1,k=i%20,n=count(r,k),c=(k/4|0)+1;
+ say(`<b>Bin ${r+L[k]}</b> &nbsp;${n?n+' SKU':'kosong'}<br><small>Rak ${r}, kolom ${c} dari depan, tingkat ${k%4+1} dari bawah, muka ${face(r)>0?'kanan':'kiri'}</small>`);kick()}
+for(let r=1;r<=9;r++){const b=document.createElement('button');b.textContent=r;b.setAttribute('aria-label','Rak '+r);b.onclick=()=>{go(r,true);say(`<b>Rak ${r}</b><br><small>Dilihat dari lorong di ${face(r)>0?'kanannya, pintu di sebelah kiri':'kirinya, pintu di sebelah kanan'}.</small>`)};$('racks').appendChild(b)}
+$('all').onclick=()=>{go(0);say(intro)};
+$('front').textContent='Sisi rak';$('front').onclick=()=>go(rack||6,true);
+$('q').oninput=e=>{const m=e.target.value.trim().toUpperCase().match(/^([1-9])([A-T])$/);if(m){go(+m[1],true);pick((m[1]-1)*20+L.indexOf(m[2]))}};
+const P=new Map(),ray=new THREE.Raycaster();let moved=0;
+view.onpointerdown=e=>{if(!P.size)moved=0;P.set(e.pointerId,[e.clientX,e.clientY]);view.setPointerCapture(e.pointerId)};
+view.onpointermove=e=>{const o=P.get(e.pointerId);if(!o)return;const dx=e.clientX-o[0],dy=e.clientY-o[1];moved+=Math.abs(dx)+Math.abs(dy);goal=null;
+ if(P.size===1){cam.t-=dx*.007;cam.p=Math.max(.35,Math.min(1.55,cam.p-dy*.006))}
+ else{const q=[...P].find(([k])=>k!==e.pointerId)[1],a=Math.hypot(o[0]-q[0],o[1]-q[1]),b=Math.hypot(e.clientX-q[0],e.clientY-q[1]);if(b)cam.r=Math.max(6,Math.min(120,cam.r*a/b));moved+=20}
+ P.set(e.pointerId,[e.clientX,e.clientY]);kick()};
+view.onpointerup=e=>{P.delete(e.pointerId);if(moved>10||P.size)return;const b=R.domElement.getBoundingClientRect();
+ ray.setFromCamera({x:(e.clientX-b.left)/b.width*2-1,y:1-(e.clientY-b.top)/b.height*2},C);
+ const h=ray.intersectObjects(M.filter(m=>m.parent.visible))[0];if(!h)return;const r=h.object.userData.r;if(r!==rack)go(r);pick((r-1)*20+h.instanceId)};
+view.onpointercancel=e=>P.delete(e.pointerId);
+view.onwheel=e=>{goal=null;cam.r=Math.max(6,Math.min(120,cam.r*(1+e.deltaY*.001)));kick()};
+new ResizeObserver(()=>{const w=view.clientWidth,h=view.clientHeight;R.setSize(w,h);C.aspect=w/h;C.updateProjectionMatrix();if(w!==lastW){lastW=w;go(first?0:rack);first=0}kick()}).observe(view);
+say(intro);
+</script></body></html>

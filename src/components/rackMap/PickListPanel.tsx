@@ -15,6 +15,7 @@ import {
   type PickRouteStop,
 } from '../../domain/rackMapPhase3';
 import { formatDateID } from '../../domain/dates';
+import { PICK_ROUTE_LABEL } from '../../domain/warehouseLayout';
 import type { InventoryItem } from '../../types/inventory';
 
 interface PickListPanelProps {
@@ -97,7 +98,7 @@ export const PickListPanel: React.FC<PickListPanelProps> = ({
             <span>Daftar Ambil Sementara (FEFO &amp; Rute dari Pintu Masuk)</span>
           </p>
           <p className="text-[11px] text-[var(--color-text-secondary)]">
-            Hanya disimpan di sesi layar ini (tanpa tabel baru). Rute: Rak 7&rarr;9 lalu Rak 6&rarr;1 &middot; Kol. 1&rarr;5 &middot; Tk. 1&rarr;4.
+            Hanya disimpan di sesi layar ini (tanpa tabel baru). Rute per lorong: {PICK_ROUTE_LABEL} &middot; Kol. 1&rarr;5, lalu rak, Tk. 1&rarr;4.
           </p>
         </div>
         {requests.length > 0 && (
