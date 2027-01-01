@@ -310,6 +310,22 @@ function StokCekApp() {
   const needsOnlineRevalidateRef = useRef(false);
   const prevOnlineRef = useRef(isOnline);
   const autoSyncedUserRef = useRef<string | null>(null);
+  const dbRef = useRef<WarehouseDatabase | null>(null);
+  dbRef.current = db;
+  const dataLoadingRef = useRef(false);
+  dataLoadingRef.current = dataLoading;
+  const lastFullSyncedAtRef = useRef<number>(
+    (() => {
+      try {
+        const saved = window.localStorage.getItem('stokcek_last_synced_at');
+        const parsed = saved ? Date.parse(saved) : NaN;
+        return Number.isFinite(parsed) ? parsed : 0;
+      } catch {
+        return 0;
+      }
+    })()
+  );
+  const resumeRefreshInFlightRef = useRef(false);
 
   const [readNotifIds, setReadNotifIds] = useState<Set<string>>(() => new Set());
   const [toggleActiveTarget, setToggleActiveTarget] = useState<InventoryItem | null>(null);
@@ -383,6 +399,8 @@ function StokCekApp() {
         setDashboardSummary(res.dashboardSummary);
         setReadRpcMissing(res.readRpcMissing);
         setLastSyncedAt(res.syncedAt);
+        const syncedMs = Date.parse(res.syncedAt);
+        lastFullSyncedAtRef.current = Number.isFinite(syncedMs) ? syncedMs : Date.now();
         try {
           window.localStorage.setItem('stokcek_last_synced_at', res.syncedAt);
         } catch {
@@ -1114,6 +1132,75 @@ function StokCekApp() {
     [loadTransactionsPage, loadWarehouseData]
   );
 
+  const refreshPartialAfterWrite = useCallback(
+    async (
+      target: { itemIds: string[]; prIds?: string[]; includeLastInAt?: boolean },
+      userOverride?: AuthUser | null
+    ) => {
+      const targetUser = userOverride ?? currentUserRef.current;
+      if (!targetUser || qaDemoDbRef.current) return;
+      const currentDb = dbRef.current;
+      const uniqueItemIds = Array.from(
+        new Set(target.itemIds.map((id) => id.trim()).filter(Boolean))
+      );
+      if (!currentDb || uniqueItemIds.length === 0) {
+        await refreshAfterWrite(targetUser);
+        return;
+      }
+
+      const fullSeqAtStart = refreshSeqRef.current;
+      const txSeqAtStart = txReqSeqRef.current;
+      const hasCustomTxView =
+        txPageRef.current !== 1 ||
+        txFilterRef.current !== 'all' ||
+        txSearchRef.current !== '' ||
+        txDateFromRef.current !== '' ||
+        txDateToRef.current !== '' ||
+        txDeptRef.current !== '';
+
+      try {
+        const res = await dataService.fetchPartialWarehouseUpdate({
+          user: targetUser,
+          itemIds: uniqueItemIds,
+          prIds: target.prIds,
+          warnDays: currentDb.settings.expiryWarnDays,
+          cautionDays: currentDb.settings.expiryCautionDays,
+          includeLastInAt: target.includeLastInAt,
+          txParams: {
+            page: txPageRef.current,
+            pageSize: TRANSACTIONS_PAGE_SIZE,
+            typeFilter: txFilterRef.current,
+            search: txSearchRef.current,
+            dateFrom: txDateFromRef.current,
+            dateTo: txDateToRef.current,
+            department: txDeptRef.current,
+          },
+        });
+        if (fullSeqAtStart !== refreshSeqRef.current) return;
+        const canApplyTx = txSeqAtStart === txReqSeqRef.current;
+        setDb((prev) => {
+          if (!prev) return prev;
+          const next = dataService.mergePartialWarehouseUpdate(prev, res, {
+            updateDefaultTransactions: canApplyTx && !hasCustomTxView,
+          });
+          void cacheWarehouseSnapshot(targetUser.id, next);
+          return next;
+        });
+        if (canApplyTx) {
+          setTxRows(res.txPage.rows);
+          setTxPage(res.txPage.page);
+          setTxTotalCount(res.txPage.totalCount);
+        }
+        setDashboardSummary(res.dashboardSummary);
+        setReadRpcMissing(res.readRpcMissing);
+      } catch {
+        // Partial refresh failed -> fall back to full warehouse reload
+        await refreshAfterWrite(targetUser);
+      }
+    },
+    [refreshAfterWrite]
+  );
+
   // Flush offline outbox FIFO against Supabase Fase 4 write RPCs (same idempotencyKey on retry)
   const syncOutbox = useCallback(
     async (silent = false) => {
@@ -1281,6 +1368,39 @@ function StokCekApp() {
       void syncOutbox(true);
     }
   }, [currentUser, db, handleLogout, isOnline, loadWarehouseData, pushToast, qaDemoActive, syncOutbox]);
+
+  // Full reload when app becomes active again and last full sync is older than 5 minutes
+  useEffect(() => {
+    const STALE_MS = 5 * 60 * 1000;
+    const maybeFullReload = () => {
+      if (document.visibilityState !== 'visible') return;
+      const activeUser = currentUserRef.current;
+      if (
+        !activeUser ||
+        qaDemoDbRef.current ||
+        !isOnline ||
+        !dbRef.current ||
+        dataLoadingRef.current ||
+        syncingRef.current ||
+        resumeRefreshInFlightRef.current
+      ) {
+        return;
+      }
+      if (lastFullSyncedAtRef.current > 0 && Date.now() - lastFullSyncedAtRef.current <= STALE_MS) {
+        return;
+      }
+      resumeRefreshInFlightRef.current = true;
+      void refreshAfterWrite(activeUser).finally(() => {
+        resumeRefreshInFlightRef.current = false;
+      });
+    };
+    document.addEventListener('visibilitychange', maybeFullReload);
+    window.addEventListener('focus', maybeFullReload);
+    return () => {
+      document.removeEventListener('visibilitychange', maybeFullReload);
+      window.removeEventListener('focus', maybeFullReload);
+    };
+  }, [isOnline, refreshAfterWrite]);
 
   const printDbRef = useRef<WarehouseDatabase | null>(db);
   const originalTitleRef = useRef<string | null>(null);
@@ -1778,7 +1898,11 @@ function StokCekApp() {
       const res = await writeService.receiveStock(payload);
       if (res.duplicate) {
         pushToast('warning', 'Transaksi sudah pernah tercatat — klik ganda dicegah.');
-        void refreshAfterWrite();
+        void refreshPartialAfterWrite({
+          itemIds: [payload.itemId],
+          prIds: payload.prId ? [payload.prId] : undefined,
+          includeLastInAt: true,
+        });
         return null;
       }
       const receivedNowIso = new Date().toISOString();
@@ -1821,7 +1945,11 @@ function StokCekApp() {
       } else {
         pushToast('success', 'Barang masuk berhasil dicatat.');
       }
-      void refreshAfterWrite();
+      void refreshPartialAfterWrite({
+        itemIds: [payload.itemId],
+        prIds: payload.prId ? [payload.prId] : undefined,
+        includeLastInAt: true,
+      });
       return null;
     } catch (err) {
       if (err instanceof WriteRpcError && err.isNetwork) {
@@ -1876,7 +2004,7 @@ function StokCekApp() {
       const res = await writeService.issueStock(payload);
       if (res.duplicate) {
         pushToast('warning', 'Transaksi sudah pernah tercatat — klik ganda dicegah.');
-        void refreshAfterWrite();
+        void refreshPartialAfterWrite({ itemIds: [payload.itemId] });
         return null;
       }
       pushToast(
@@ -1885,7 +2013,7 @@ function StokCekApp() {
           ? `Barang keluar dicatat (auto-split FEFO ke ${res.count} batch).`
           : 'Barang keluar berhasil dicatat.'
       );
-      void refreshAfterWrite();
+      void refreshPartialAfterWrite({ itemIds: [payload.itemId] });
       return null;
     } catch (err) {
       if (err instanceof WriteRpcError && err.isNetwork) {
@@ -2013,13 +2141,14 @@ function StokCekApp() {
     inFlightKeysRef.current.add(payload.idempotencyKey);
     try {
       const res = await writeService.transferStock(transferReq);
+      const srcBatch = dbRef.current?.batches.find((b) => b.id === payload.posId);
+      const transferItemIds = srcBatch ? [srcBatch.itemId] : [];
       if (res.duplicate) {
         pushToast('warning', 'Transfer sudah pernah tercatat — klik ganda dicegah.');
-        void refreshAfterWrite();
+        void refreshPartialAfterWrite({ itemIds: transferItemIds });
         return null;
       }
       if (updateDefaultLocation && db) {
-        const srcBatch = db.batches.find((b) => b.id === payload.posId);
         const srcItem = srcBatch ? db.items.find((it) => it.id === srcBatch.itemId) : undefined;
         if (srcItem && srcItem.defaultLocationCode.trim().toUpperCase() !== cleanDest) {
           const syncResult = await handleSyncDefaultLocation(srcItem, payload.toLocationCode, {
@@ -2038,12 +2167,12 @@ function StokCekApp() {
           } else {
             pushToast('success', 'Transfer antar lokasi bin berhasil.');
           }
-          void refreshAfterWrite();
+          void refreshPartialAfterWrite({ itemIds: transferItemIds });
           return null;
         }
       }
       pushToast('success', 'Transfer antar lokasi bin berhasil.');
-      void refreshAfterWrite();
+      void refreshPartialAfterWrite({ itemIds: transferItemIds });
       return null;
     } catch (err) {
       if (err instanceof WriteRpcError && err.isNetwork) {
@@ -2096,9 +2225,11 @@ function StokCekApp() {
     inFlightKeysRef.current.add(idempotencyKey);
     try {
       const res = await writeService.toggleQuarantine({ idempotencyKey, posId, target, reason });
+      const targetBatch = dbRef.current?.batches.find((b) => b.id === posId);
+      const quarantineItemIds = targetBatch ? [targetBatch.itemId] : [];
       if (res.duplicate) {
         pushToast('warning', 'Status karantina sudah tercatat — klik ganda dicegah.');
-        void refreshAfterWrite();
+        void refreshPartialAfterWrite({ itemIds: quarantineItemIds });
         return null;
       }
       setDb((prev) =>
@@ -2117,7 +2248,7 @@ function StokCekApp() {
           ? 'Batch dipindahkan ke status Karantina.'
           : 'Batch dikembalikan ke status Aktif.'
       );
-      void refreshAfterWrite();
+      void refreshPartialAfterWrite({ itemIds: quarantineItemIds });
       return null;
     } catch (err) {
       if (err instanceof WriteRpcError && err.isNetwork) {
@@ -2430,9 +2561,12 @@ function StokCekApp() {
     inFlightOpsRef.current.add(opKey);
     try {
       const res = await backupService.exportBackupJSON(activeUser);
+      const photoNote = res.excludedPhotos
+        ? ` Peringatan: ${res.excludedPhotos.total} foto (${res.excludedPhotos.item} barang, ${res.excludedPhotos.receipt} nota) tidak ikut tersimpan.`
+        : ' Peringatan: foto di Storage tidak ikut tersimpan.';
       pushToast(
-        'success',
-        `Backup ${res.filename} diunduh (${res.counts.items} barang, ${res.counts.transactions} transaksi).`
+        res.excludedPhotos && res.excludedPhotos.total > 0 ? 'warning' : 'success',
+        `Backup ${res.filename} diunduh (${res.counts.items} barang, ${res.counts.transactions} transaksi).${photoNote}`
       );
     } catch (err) {
       handleWriteError(err);

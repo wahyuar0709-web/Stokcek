@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Download,
   Edit3,
   Grid3x3,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { sortLocationsNatural } from '../domain/locations';
 import { APP_SW_CACHE, APP_VERSION } from '../utils/appVersion';
+import { countMediaForBackup, type MediaBackupCounts } from '../services/backupService';
 import {
   isSoundEnabled,
   playTestSound,
@@ -102,6 +104,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [pendingImportName, setPendingImportName] = useState('');
   const [soundEnabled, setSoundEnabledState] = useState<boolean>(() => isSoundEnabled());
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [photoCounts, setPhotoCounts] = useState<MediaBackupCounts | null>(null);
+  const [photoCountsLoading, setPhotoCountsLoading] = useState(false);
+  const [photoCountsError, setPhotoCountsError] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let active = true;
+    setPhotoCountsLoading(true);
+    setPhotoCountsError(false);
+    void countMediaForBackup()
+      .then((counts) => {
+        if (!active) return;
+        setPhotoCounts(counts);
+      })
+      .catch(() => {
+        if (!active) return;
+        setPhotoCounts(null);
+        setPhotoCountsError(true);
+      })
+      .finally(() => {
+        if (!active) return;
+        setPhotoCountsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
 
   const handleCheckUpdate = async () => {
     if (checkingUpdate) return;
@@ -629,8 +658,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 : 'Backup Database Supabase (JSON)'}
             </h2>
             <p className="text-xs text-[var(--color-text-secondary)]">
-              Khusus Admin (memuat seluruh halaman data termasuk harga satuan). File foto di Supabase Storage tidak termasuk dalam JSON ini — lihat panduan <code>DEPLOYMENT.md</code>.
+              Khusus Admin (memuat seluruh halaman data termasuk harga satuan). Lihat panduan <code>DEPLOYMENT.md</code> untuk prosedur restore.
             </p>
+          </div>
+
+          <div
+            role="alert"
+            data-testid="backup-photo-warning"
+            className="flex items-start gap-2.5 rounded-xl border border-[var(--color-warning)]/45 bg-[var(--color-warning-soft)] px-3.5 py-3 text-xs text-[var(--color-text-primary)]"
+          >
+            <AlertTriangle
+              className="h-4 w-4 shrink-0 mt-0.5 text-[var(--color-warning)]"
+              strokeWidth={2}
+            />
+            <div className="space-y-0.5">
+              <p className="font-semibold text-[var(--color-warning)]">
+                Foto tidak ikut tersimpan dalam file backup JSON
+              </p>
+              <p className="text-[var(--color-text-primary)]">
+                {photoCountsLoading
+                  ? 'Menghitung jumlah foto di Supabase Storage...'
+                  : photoCounts
+                    ? (
+                        <>
+                          Saat ini terdapat{' '}
+                          <strong className="font-mono tabular-nums">{photoCounts.total}</strong> foto
+                          di penyimpanan Supabase ({photoCounts.item} foto barang, {photoCounts.receipt}{' '}
+                          foto nota/surat jalan) yang tidak masuk ke dalam JSON ini dan harus dicadangkan terpisah.
+                        </>
+                      )
+                    : photoCountsError
+                      ? 'Jumlah foto belum dapat dimuat saat ini. Semua foto barang dan nota/surat jalan di Supabase Storage tetap harus dicadangkan terpisah.'
+                      : 'Semua foto barang dan nota/surat jalan di Supabase Storage tidak ikut diekspor dan harus dicadangkan terpisah.'}
+              </p>
+            </div>
           </div>
 
           <div className="flex flex-wrap gap-2.5">

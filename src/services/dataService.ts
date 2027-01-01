@@ -2,7 +2,10 @@ import type { StockCardSummary } from '../domain/fefo';
 import { roundQty } from '../domain/qty';
 import type {
   AuthUser,
+  InventoryItem,
   InventoryTransaction,
+  PurchaseRequest,
+  StockBatch,
   TransactionType,
   WarehouseDatabase,
 } from '../types/inventory';
@@ -679,9 +682,229 @@ export async function fetchOutTransactionActivity(
   };
 }
 
+export interface PartialWarehouseUpdateParams {
+  user: AuthUser;
+  itemIds: string[];
+  prIds?: string[];
+  warnDays: number;
+  cautionDays: number;
+  txParams: TransactionsPageParams;
+  includeLastInAt?: boolean;
+}
+
+export interface PartialWarehouseUpdateResult {
+  itemIds: string[];
+  items: InventoryItem[];
+  batches: StockBatch[];
+  purchaseRequests: PurchaseRequest[];
+  lastInAtByItemId: Record<string, string | null>;
+  txPage: TransactionsPageResult;
+  dashboardSummary: DashboardSummary | null;
+  readRpcMissing: boolean;
+}
+
+/**
+ * Fetch only the affected items, their non-depleted batches, optional linked PRs,
+ * the active transactions page, and the dashboard summary.
+ * Throws if any required query fails so callers can fall back to a full reload.
+ */
+export async function fetchPartialWarehouseUpdate(
+  params: PartialWarehouseUpdateParams
+): Promise<PartialWarehouseUpdateResult> {
+  const uniqueItemIds = Array.from(
+    new Set(params.itemIds.map((id) => id.trim()).filter(Boolean))
+  );
+  if (uniqueItemIds.length === 0) {
+    throw new Error('Tidak ada ID barang untuk pembaruan sebagian.');
+  }
+  const uniquePrIds = Array.from(
+    new Set((params.prIds ?? []).map((id) => id.trim()).filter(Boolean))
+  );
+
+  const supabase = getSupabaseClient();
+  const isAdmin = params.user.role === 'admin';
+
+  const [
+    itemsRes,
+    itemPricesRes,
+    batchesRes,
+    prsRes,
+    prPricesRes,
+    txPage,
+    dashRes,
+    lastInResults,
+  ] = await Promise.all([
+    withQueryTimeout(
+      supabase
+        .from('items')
+        .select(ITEM_COLUMNS)
+        .in('id', uniqueItemIds)
+        .order('sku', { ascending: true }),
+      'Pembaruan data barang melewati batas waktu.'
+    ),
+    isAdmin
+      ? withQueryTimeout(
+          supabase
+            .from('item_prices')
+            .select('item_id, unit_cost')
+            .in('item_id', uniqueItemIds),
+          'Pembaruan harga barang melewati batas waktu.'
+        )
+      : Promise.resolve({ data: [] as ItemPriceRow[], error: null }),
+    withQueryTimeout(
+      supabase
+        .from('batches')
+        .select(BATCH_COLUMNS)
+        .in('item_id', uniqueItemIds)
+        .neq('status', 'depleted')
+        .gt('quantity', 0)
+        .order('id', { ascending: true }),
+      'Pembaruan posisi batch melewati batas waktu.'
+    ),
+    uniquePrIds.length > 0
+      ? withQueryTimeout(
+          supabase
+            .from('purchase_requests')
+            .select(PR_COLUMNS)
+            .in('id', uniquePrIds),
+          'Pembaruan Purchase Request melewati batas waktu.'
+        )
+      : Promise.resolve({ data: [] as PurchaseRequestRow[], error: null }),
+    isAdmin && uniquePrIds.length > 0
+      ? withQueryTimeout(
+          supabase
+            .from('pr_prices')
+            .select('pr_id, estimated_cost')
+            .in('pr_id', uniquePrIds),
+          'Pembaruan estimasi biaya PR melewati batas waktu.'
+        )
+      : Promise.resolve({ data: [] as PrPriceRow[], error: null }),
+    fetchTransactionsPage(params.txParams),
+    fetchDashboardSummary(params.warnDays, params.cautionDays),
+    params.includeLastInAt
+      ? Promise.all(
+          uniqueItemIds.map(async (itemId) => {
+            const res = await withQueryTimeout(
+              supabase
+                .from('transactions')
+                .select('item_id, created_at')
+                .eq('type', 'IN')
+                .eq('item_id', itemId)
+                .order('created_at', { ascending: false })
+                .limit(1),
+              'Pembaruan tanggal masuk terakhir melewati batas waktu.'
+            );
+            if (res.error) {
+              throw toFriendlyDbError(res.error, 'Gagal memuat tanggal masuk terakhir.');
+            }
+            const first = (res.data ?? [])[0] as { created_at?: string } | undefined;
+            return [itemId, first?.created_at ?? null] as const;
+          })
+        )
+      : Promise.resolve([] as Array<readonly [string, string | null]>),
+  ]);
+
+  if (itemsRes.error) {
+    throw toFriendlyDbError(itemsRes.error, 'Gagal memuat pembaruan barang.');
+  }
+  if (itemPricesRes.error) {
+    throw toFriendlyDbError(itemPricesRes.error, 'Gagal memuat pembaruan harga barang.');
+  }
+  if (batchesRes.error) {
+    throw toFriendlyDbError(batchesRes.error, 'Gagal memuat pembaruan batch.');
+  }
+  if (prsRes.error) {
+    throw toFriendlyDbError(prsRes.error, 'Gagal memuat pembaruan Purchase Request.');
+  }
+  if (prPricesRes.error) {
+    throw toFriendlyDbError(prPricesRes.error, 'Gagal memuat pembaruan biaya PR.');
+  }
+
+  const { itemPriceMap, prPriceMap } = buildPriceMaps(
+    (itemPricesRes.data ?? []) as ItemPriceRow[],
+    (prPricesRes.data ?? []) as PrPriceRow[]
+  );
+
+  const lastInAtByItemId: Record<string, string | null> = {};
+  for (const [itemId, ts] of lastInResults) {
+    lastInAtByItemId[itemId] = ts;
+  }
+
+  const items = ((itemsRes.data ?? []) as ItemRow[]).map((row) =>
+    mapItem(row, isAdmin ? itemPriceMap : undefined)
+  );
+  const batches = ((batchesRes.data ?? []) as BatchRow[]).map(mapBatch);
+  const purchaseRequests = ((prsRes.data ?? []) as PurchaseRequestRow[]).map((row) =>
+    mapPurchaseRequest(row, isAdmin ? prPriceMap : undefined)
+  );
+
+  return {
+    itemIds: uniqueItemIds,
+    items,
+    batches,
+    purchaseRequests,
+    lastInAtByItemId,
+    txPage,
+    dashboardSummary: dashRes.summary,
+    readRpcMissing: dashRes.rpcMissing,
+  };
+}
+
+/**
+ * Merge a partial refresh payload into the existing WarehouseDatabase state
+ * so affected items, batches, PRs, and default tx list match a full reload.
+ */
+export function mergePartialWarehouseUpdate(
+  prev: WarehouseDatabase,
+  update: PartialWarehouseUpdateResult,
+  opts?: { updateDefaultTransactions?: boolean }
+): WarehouseDatabase {
+  const itemIdSet = new Set(update.itemIds);
+  const prevItemMap = new Map(prev.items.map((it) => [it.id, it]));
+
+  const mergedIncomingItems = update.items.map((it) => {
+    const hasFreshLastIn = Object.prototype.hasOwnProperty.call(update.lastInAtByItemId, it.id);
+    const prevLastIn = prevItemMap.get(it.id)?.lastInAt ?? null;
+    return {
+      ...it,
+      lastInAt: hasFreshLastIn ? update.lastInAtByItemId[it.id] : prevLastIn,
+    };
+  });
+
+  const incomingItemIds = new Set(mergedIncomingItems.map((it) => it.id));
+  const nextItems = [
+    ...prev.items.filter((it) => !incomingItemIds.has(it.id)),
+    ...mergedIncomingItems,
+  ].sort((a, b) => a.sku.localeCompare(b.sku));
+
+  const nextBatches = [
+    ...prev.batches.filter((b) => !itemIdSet.has(b.itemId)),
+    ...update.batches,
+  ].sort((a, b) => a.id.localeCompare(b.id));
+
+  let nextPrs = prev.purchaseRequests;
+  if (update.purchaseRequests.length > 0) {
+    const incomingPrMap = new Map(update.purchaseRequests.map((p) => [p.id, p]));
+    const updatedExisting = prev.purchaseRequests.map((p) => incomingPrMap.get(p.id) ?? p);
+    const existingIds = new Set(prev.purchaseRequests.map((p) => p.id));
+    const added = update.purchaseRequests.filter((p) => !existingIds.has(p.id));
+    nextPrs = [...added, ...updatedExisting];
+  }
+
+  return {
+    ...prev,
+    items: nextItems,
+    batches: nextBatches,
+    purchaseRequests: nextPrs,
+    transactions: opts?.updateDefaultTransactions ? update.txPage.rows : prev.transactions,
+  };
+}
+
 export const dataService = {
   TRANSACTIONS_PAGE_SIZE,
   fetchInitialWarehouseData,
+  fetchPartialWarehouseUpdate,
+  mergePartialWarehouseUpdate,
   fetchTransactionsPage,
   fetchDashboardSummary,
   fetchStockCard,

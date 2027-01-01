@@ -14,7 +14,7 @@ const ALLOWED_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_BASE64_LENGTH = 2_800_000; // ~2 MB decoded binary max (client compresses to <=420 KB)
 const MAX_ITEMS = 80;
-const MAX_CATALOG_ITEMS = 1500;
+const MAX_CATALOG_ITEMS = 3000;
 const MAX_FIND_MATCHES = 8;
 const MAX_QUERY_TEXT_LEN = 500;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;

@@ -303,11 +303,6 @@ Deno.serve(async (req: Request) => {
         .catch(() => undefined);
     }
 
-    // Force logout when account is deactivated or role changes
-    if (!nextActive || nextRole !== target.role) {
-      await adminClient.auth.admin.signOut(targetId, 'global').catch(() => undefined);
-    }
-
     return jsonResponse({ user: updated }, 200, origin);
   }
 
@@ -338,7 +333,6 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'Gagal mereset password pengguna.' }, 400, origin);
     }
 
-    await adminClient.auth.admin.signOut(targetId, 'global').catch(() => undefined);
     return jsonResponse({ ok: true }, 200, origin);
   }
 

@@ -31,6 +31,35 @@ export interface BackupImportCounts {
   stockCounts: number;
 }
 
+export interface MediaBackupCounts {
+  total: number;
+  item: number;
+  receipt: number;
+}
+
+export async function countMediaForBackup(): Promise<MediaBackupCounts> {
+  const supabase = getSupabaseClient();
+  const [itemRes, receiptRes] = await Promise.all([
+    supabase
+      .from('media')
+      .select('id', { count: 'exact', head: true })
+      .eq('entity_type', 'item'),
+    supabase
+      .from('media')
+      .select('id', { count: 'exact', head: true })
+      .eq('entity_type', 'receipt'),
+  ]);
+  if (itemRes.error) {
+    throw new Error(itemRes.error.message || 'Gagal menghitung foto barang.');
+  }
+  if (receiptRes.error) {
+    throw new Error(receiptRes.error.message || 'Gagal menghitung foto nota/surat jalan.');
+  }
+  const item = itemRes.count ?? 0;
+  const receipt = receiptRes.count ?? 0;
+  return { total: item + receipt, item, receipt };
+}
+
 async function fetchAllChunks<T>(
   fetchRange: (
     from: number,
@@ -59,6 +88,7 @@ async function fetchAllChunks<T>(
 export async function exportBackupJSON(user: AuthUser): Promise<{
   filename: string;
   counts: BackupImportCounts;
+  excludedPhotos: MediaBackupCounts | null;
 }> {
   if (user.role !== 'admin') {
     throw new Error('Ekspor backup JSON hanya diizinkan untuk peran Admin.');
@@ -77,6 +107,7 @@ export async function exportBackupJSON(user: AuthUser): Promise<{
     txRows,
     sessionRows,
     entryRows,
+    excludedPhotos,
   ] = await Promise.all([
     supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
     fetchAllChunks<LocationRow>(
@@ -115,6 +146,7 @@ export async function exportBackupJSON(user: AuthUser): Promise<{
       (from, to) => supabase.from('stock_count_entries').select('*').order('id', { ascending: true }).range(from, to),
       'Gagal mengekspor rincian opname.'
     ),
+    countMediaForBackup().catch(() => null),
   ]);
 
   if (settingsRes.error) {
@@ -166,6 +198,7 @@ export async function exportBackupJSON(user: AuthUser): Promise<{
       transactions: backup.transactions.length,
       stockCounts: backup.stockCounts.length,
     },
+    excludedPhotos,
   };
 }
 
@@ -239,6 +272,7 @@ export async function importBackupJSON(
 }
 
 export const backupService = {
+  countMediaForBackup,
   exportBackupJSON,
   importBackupJSON,
 };
