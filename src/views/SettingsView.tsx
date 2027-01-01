@@ -513,7 +513,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         )}
 
-        <div className="max-h-[420px] overflow-y-auto divide-y divide-[var(--color-border-default)] rounded-lg border border-[var(--color-border-default)]">
+        <div
+          tabIndex={0}
+          aria-label="Daftar lokasi rak gudang"
+          className="max-h-[420px] overflow-y-auto divide-y divide-[var(--color-border-default)] rounded-lg border border-[var(--color-border-default)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+        >
           {filteredLocations.length === 0 ? (
             <p className="px-3.5 py-6 text-center text-xs text-[var(--color-text-muted)]">
               Tidak ada lokasi rak yang cocok dengan pencarian/filter.

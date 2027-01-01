@@ -12,7 +12,7 @@ import {
   type BinLayerTone,
   type RackMapLayerMode,
 } from '../../domain/rackMapLayers';
-import type { OpnameBinState } from '../../domain/rackMapPhase3';
+import type { OpnameBinState, PickRouteStop } from '../../domain/rackMapPhase3';
 import {
   COL_SPACING,
   DOOR_X,
@@ -43,6 +43,7 @@ export interface RackMap3DProps {
   binLayerStates: Map<string, BinLayerState>;
   opnameByBin: Map<string, OpnameBinState>;
   pickStopsByBin: Map<string, number[]>;
+  pickStops?: PickRouteStop[];
   focusedItemBinSet: Set<string>;
   onSelectBin: (canonicalCode: string) => void;
   onSelectRack: (rackNumber: number) => void;
@@ -219,6 +220,143 @@ function createOverviewRackBadge(
   });
   const sprite = new THREE.Sprite(material);
   sprite.scale.set(size, size, 1);
+  return { sprite, texture, material };
+}
+
+export interface RouteSegment3D {
+  ax: number;
+  ay: number;
+  az: number;
+  bx: number;
+  by: number;
+  bz: number;
+  isSpur: boolean;
+  rackNumber?: number;
+}
+
+const PICK_ROUTE_Y = 0.22;
+const PICK_WALKWAY_Z = 4.65;
+const PICK_DOOR_START_Z = 5.85;
+
+/**
+ * Build orthogonal aisle-safe route segments starting from the entrance pad
+ * through the front walkway and each aisle center X to the open face of every
+ * pick stop. Never crosses through any rack footprint.
+ */
+export function buildPickRouteSegments(
+  stops: PickRouteStop[]
+): RouteSegment3D[] {
+  const validStops = stops
+    .filter((s) => s.slot !== null)
+    .sort((a, b) => a.stopNumber - b.stopNumber);
+  if (validStops.length === 0) return [];
+
+  const segments: RouteSegment3D[] = [];
+  let curX = DOOR_X;
+  let curZ = PICK_DOOR_START_Z;
+
+  const pushFloor = (nx: number, nz: number) => {
+    if (Math.abs(nx - curX) < 0.01 && Math.abs(nz - curZ) < 0.01) return;
+    segments.push({
+      ax: curX,
+      ay: PICK_ROUTE_Y,
+      az: curZ,
+      bx: nx,
+      by: PICK_ROUTE_Y,
+      bz: nz,
+      isSpur: false,
+    });
+    curX = nx;
+    curZ = nz;
+  };
+
+  // Step out from entrance onto the front walkway
+  pushFloor(DOOR_X, PICK_WALKWAY_Z);
+
+  const visitedSpurs = new Set<string>();
+  for (const stop of validStops) {
+    const slot = stop.slot!;
+    const aisleX = getAisleForRack(slot.rackNumber).centerX;
+    const stopZ = getColumnZ(slot.col);
+    const sign = getRackFacing(slot.rackNumber) === 'right' ? 1 : -1;
+    const faceX = getRackX(slot.rackNumber) + sign * (RACK_WIDTH / 2 + 0.14);
+    const stopY = getLevelY(slot.level);
+
+    if (Math.abs(curX - aisleX) > 0.01) {
+      if (Math.abs(curZ - PICK_WALKWAY_Z) > 0.01) {
+        pushFloor(curX, PICK_WALKWAY_Z);
+      }
+      pushFloor(aisleX, PICK_WALKWAY_Z);
+    }
+    if (Math.abs(curZ - stopZ) > 0.01) {
+      pushFloor(aisleX, stopZ);
+    }
+
+    const spurKey = `${slot.rackNumber}-${slot.col}-${slot.level}`;
+    if (!visitedSpurs.has(spurKey)) {
+      visitedSpurs.add(spurKey);
+      // Short spur from aisle center to the bin's open aisle-side face
+      segments.push({
+        ax: aisleX,
+        ay: PICK_ROUTE_Y,
+        az: stopZ,
+        bx: faceX,
+        by: PICK_ROUTE_Y,
+        bz: stopZ,
+        isSpur: true,
+        rackNumber: slot.rackNumber,
+      });
+      if (stopY > PICK_ROUTE_Y + 0.05) {
+        segments.push({
+          ax: faceX,
+          ay: PICK_ROUTE_Y,
+          az: stopZ,
+          bx: faceX,
+          by: stopY,
+          bz: stopZ,
+          isSpur: true,
+          rackNumber: slot.rackNumber,
+        });
+      }
+    }
+  }
+
+  return segments;
+}
+
+function createPickBadgeSprite(
+  text: string,
+  height: number,
+  bg: string
+): { sprite: THREE.Sprite; texture: THREE.CanvasTexture; material: THREE.SpriteMaterial } {
+  const canvas = document.createElement('canvas');
+  canvas.height = 96;
+  canvas.width = Math.max(96, text.length * 46 + 44);
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.roundRect(6, 6, canvas.width - 12, canvas.height - 12, 24);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 54px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    depthTest: false,
+    transparent: true,
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set((height * canvas.width) / canvas.height, height, 1);
+  sprite.renderOrder = 25;
   return { sprite, texture, material };
 }
 
@@ -661,6 +799,113 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       }
     };
 
+    // Pick-list route line (orthogonal aisle-safe bars) & numbered stop badges
+    const pickRouteMat = new THREE.MeshBasicMaterial({ color: 0x15803d });
+    const pickRouteGroup = new THREE.Group();
+    scene.add(pickRouteGroup);
+    let pickRouteMesh: THREE.InstancedMesh | null = null;
+    let pickBadgeSprites: Array<{
+      rackNumber: number;
+      faceX: number;
+      sign: number;
+      stopY: number;
+      stopZ: number;
+      texture: THREE.CanvasTexture;
+      material: THREE.SpriteMaterial;
+      sprite: THREE.Sprite;
+      aspect: number;
+    }> = [];
+
+    const clearPickRoute = () => {
+      if (pickRouteMesh) {
+        pickRouteGroup.remove(pickRouteMesh);
+        pickRouteMesh.dispose();
+        pickRouteMesh = null;
+      }
+      for (const b of pickBadgeSprites) {
+        scene.remove(b.sprite);
+        b.texture.dispose();
+        b.material.dispose();
+      }
+      pickBadgeSprites = [];
+    };
+
+    const layoutPickBadgesForRack = (activeRack: number) => {
+      const showAll = activeRack === 0;
+      for (const b of pickBadgeSprites) {
+        b.sprite.visible = showAll || b.rackNumber === activeRack;
+        const h = showAll ? 0.92 : 0.56;
+        b.sprite.scale.set(h * b.aspect, h, 1);
+        b.sprite.position.set(
+          b.faceX + b.sign * (showAll ? 0.22 : 0.1),
+          showAll ? b.stopY + 0.12 : b.stopY + 0.34,
+          b.stopZ
+        );
+      }
+    };
+
+    const rebuildPickRoute = (curProps: RackMap3DProps, dark: boolean) => {
+      clearPickRoute();
+      if (curProps.workflowMode !== 'pick') return;
+
+      const stops = curProps.pickStops ?? [];
+      const segments = buildPickRouteSegments(stops);
+      pickRouteMat.color.setHex(dark ? 0x4ade80 : 0x15803d);
+
+      if (segments.length > 0) {
+        const mesh = new THREE.InstancedMesh(boxGeo, pickRouteMat, segments.length);
+        const thickness = 0.16;
+        for (let i = 0; i < segments.length; i++) {
+          const s = segments[i];
+          const dx = s.bx - s.ax;
+          const dy = s.by - s.ay;
+          const dz = s.bz - s.az;
+          const t = s.isSpur ? 0.1 : thickness;
+          _tmpObj.position.set((s.ax + s.bx) / 2, (s.ay + s.by) / 2, (s.az + s.bz) / 2);
+          _tmpObj.scale.set(
+            Math.max(t, Math.abs(dx) + t * 0.5),
+            Math.max(t, Math.abs(dy) + t * 0.5),
+            Math.max(t, Math.abs(dz) + t * 0.5)
+          );
+          _tmpObj.updateMatrix();
+          mesh.setMatrixAt(i, _tmpObj.matrix);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        pickRouteGroup.add(mesh);
+        pickRouteMesh = mesh;
+      }
+
+      // One merged badge per bin (e.g. "1,2") using pickStopsByBin
+      const badgeBg = dark ? '#166534' : '#15803d';
+      const seen = new Set<string>();
+      for (const stop of stops) {
+        if (!stop.slot) continue;
+        if (seen.has(stop.canonicalCode)) continue;
+        seen.add(stop.canonicalCode);
+        const nums = curProps.pickStopsByBin.get(stop.canonicalCode);
+        if (!nums || nums.length === 0) continue;
+        const { rackNumber, col, level } = stop.slot;
+        const sign = getRackFacing(rackNumber) === 'right' ? 1 : -1;
+        const faceX = getRackX(rackNumber) + sign * (RACK_WIDTH / 2 + 0.14);
+        const stopY = getLevelY(level);
+        const stopZ = getColumnZ(col);
+        const badge = createPickBadgeSprite(nums.join(','), 0.92, badgeBg);
+        const aspect = badge.sprite.scale.x / badge.sprite.scale.y;
+        scene.add(badge.sprite);
+        pickBadgeSprites.push({
+          rackNumber,
+          faceX,
+          sign,
+          stopY,
+          stopZ,
+          aspect,
+          ...badge,
+        });
+      }
+      layoutPickBadgesForRack(focusedRackRef.current);
+    };
+
     // On-demand render scheduler with software-WebGL pacing
     let frameId = 0;
     let renderBusy = false;
@@ -705,6 +950,8 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       doorPad.visible = !activeRack;
       doorLabel.sprite.visible = !activeRack;
       safetyLine.visible = !activeRack;
+      pickRouteGroup.visible = propsRef.current.workflowMode === 'pick';
+      layoutPickBadgesForRack(activeRack);
     };
 
     const requestRender = () => {
@@ -912,6 +1159,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
         mesh.computeBoundingSphere();
       }
+      rebuildPickRoute(curProps, dark);
       requestRender();
     };
 
@@ -1173,6 +1421,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       canvas.removeEventListener('touchend', handleTouchEnd);
       canvas.removeEventListener('touchcancel', handleTouchEnd);
       clearLetterSprites();
+      clearPickRoute();
       for (const s of disposableSprites) {
         s.texture.dispose();
         s.material.dispose();
@@ -1189,6 +1438,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       beamMat.dispose();
       binMat.dispose();
       hitboxMat.dispose();
+      pickRouteMat.dispose();
       floorMat.dispose();
       wallMat.dispose();
       safetyLineMat.dispose();
@@ -1213,6 +1463,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
     binLayerStates,
     opnameByBin,
     pickStopsByBin,
+    props.pickStops,
     focusedItemBinSet,
     darkMode,
   ]);

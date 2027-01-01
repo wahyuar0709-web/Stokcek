@@ -907,7 +907,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               setSortKey(next);
               setSortDir(next === 'arrival' || next === 'stock' || next === 'rop' ? 'desc' : 'asc');
             }}
-            className="min-h-[48px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-sm text-[var(--color-text-primary)]"
+            className="min-h-[48px] rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-base text-[var(--color-text-primary)]"
           >
             <option value="sku">Urut: SKU</option>
             <option value="name">Urut: Nama</option>
@@ -1359,19 +1359,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                       )}
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onSelectItem(item.id)}
-                    className="w-full flex items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-subtle)]/70 px-3 py-1.5 text-xs"
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-[var(--color-text-secondary)]">
-                      <Calendar className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" strokeWidth={1.75} />
-                      <span>Tgl Kedatangan</span>
-                    </span>
-                    <span className="font-mono tabular-nums font-semibold text-[var(--color-text-primary)]">
-                      {latestArrival ? formatDateID(latestArrival) : '—'}
-                    </span>
-                  </button>
+                  {latestArrival && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectItem(item.id)}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-subtle)]/70 px-3 py-1.5 text-xs"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[var(--color-text-secondary)]">
+                        <Calendar className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" strokeWidth={1.75} />
+                        <span>Tgl Kedatangan</span>
+                      </span>
+                      <span className="font-mono tabular-nums font-semibold text-[var(--color-text-primary)]">
+                        {formatDateID(latestArrival)}
+                      </span>
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--color-border-default)]">
                   <div className="flex flex-wrap items-center gap-2.5">

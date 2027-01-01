@@ -1650,6 +1650,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                   binLayerStates={binLayerStates}
                   opnameByBin={opnameEvaluation.byBin}
                   pickStopsByBin={pickPlan.stopNumbersByBin}
+                  pickStops={pickPlan.stops}
                   focusedItemBinSet={itemBinSet}
                   onSelectBin={handlePickBinCell}
                   onSelectRack={handlePickRackDirect}
@@ -1838,7 +1839,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                                     ? 'font-semibold'
                                     : skuCount > 0
                                       ? 'text-[var(--color-text-secondary)] font-semibold'
-                                      : 'opacity-50'
+                                      : 'text-[var(--color-text-secondary)] font-medium'
                               }`}
                             >
                               {workflowMode === 'opname' && opnameBin ? (

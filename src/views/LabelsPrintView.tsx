@@ -291,9 +291,14 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
                       <p className="text-sm font-medium text-[var(--color-text-primary)] truncate">
                         {it.name}
                       </p>
-                      <p className="font-mono text-xs text-[var(--color-text-muted)] truncate">
-                        {it.sku} · {it.defaultLocationCode || '—'} · Stok {formatQty(it.currentStock)} {it.unit}
-                      </p>
+                      <div className="flex items-center justify-between gap-2 font-mono text-xs text-[var(--color-text-muted)]">
+                        <span className="min-w-0 truncate">
+                          {it.sku} · {it.defaultLocationCode || '—'}
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap tabular-nums text-[var(--color-text-secondary)]">
+                          Stok {formatQty(it.currentStock)} {it.unit}
+                        </span>
+                      </div>
                     </div>
                   </button>
                 );
