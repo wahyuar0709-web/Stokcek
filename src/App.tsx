@@ -203,6 +203,11 @@ function StokCekApp() {
   const stockCardBatchBusyRef = useRef(false);
   const txReqSeqRef = useRef(0);
   const refreshSeqRef = useRef(0);
+  const writeVersionRef = useRef(0);
+  const fullLoadInFlightRef = useRef(false);
+  const fullLoadNeedsRerunRef = useRef(false);
+  const activeFullLoadsWithSpinnerRef = useRef(0);
+  const partialQueueRef = useRef<Promise<void>>(Promise.resolve());
   const bootSeqRef = useRef(0);
   const inFlightKeysRef = useRef<Set<string>>(new Set());
   const inFlightOpsRef = useRef<Set<string>>(new Set());
@@ -370,82 +375,128 @@ function StokCekApp() {
     ) => {
       if (qaDemoDbRef.current) return;
       const seq = ++refreshSeqRef.current;
-      if (!opts?.quiet) {
+      fullLoadNeedsRerunRef.current = false;
+      fullLoadInFlightRef.current = true;
+      const isQuiet = Boolean(opts?.quiet);
+      if (!isQuiet) {
+        activeFullLoadsWithSpinnerRef.current += 1;
         setDataLoading(true);
       }
       setDataError(null);
       try {
-        const res = await dataService.fetchInitialWarehouseData(user);
-        if (seq !== refreshSeqRef.current) return;
-        applyServerDb(res.db, user.id);
-        const userMovedTxFilters =
-          opts?.isBackgroundRevalidate &&
-          (txPageRef.current !== 1 ||
-            txFilterRef.current !== 'all' ||
-            txSearchRef.current !== '' ||
-            txDateFromRef.current !== '' ||
-            txDateToRef.current !== '' ||
-            txDeptRef.current !== '');
-        if (!opts?.preserveFilters && !userMovedTxFilters) {
-          setTxRows(res.db.transactions);
-          setTxPage(1);
-          setTxTotalCount(res.txTotalCount);
-          setTxFilter('all');
-          setTxSearch('');
-          setTxDateFrom('');
-          setTxDateTo('');
-          setTxDept('');
-        }
-        setDashboardSummary(res.dashboardSummary);
-        setReadRpcMissing(res.readRpcMissing);
-        setLastSyncedAt(res.syncedAt);
-        const syncedMs = Date.parse(res.syncedAt);
-        lastFullSyncedAtRef.current = Number.isFinite(syncedMs) ? syncedMs : Date.now();
-        try {
-          window.localStorage.setItem('stokcek_last_synced_at', res.syncedAt);
-        } catch {
-          // Ignore storage errors
-        }
-        if (!opts?.preserveFilters && !opts?.isBackgroundRevalidate) {
-          setStockCardSummary(null);
-          setStockCardError(null);
-        }
-      } catch (err) {
-        if (seq !== refreshSeqRef.current) return;
-        if (opts?.quiet) {
-          pushToast(
-            'warning',
-            'Data berhasil disimpan, namun tampilan belum sempat disegarkan. Muat ulang bila diperlukan.'
-          );
-          return;
-        }
-        if (opts?.isBackgroundRevalidate) {
-          pushToast(
-            'warning',
-            'Menampilkan data tersimpan terakhir. Belum dapat menyegarkan dari server.'
-          );
-          return;
-        }
-        const cached = await loadCachedWarehouseSnapshot(user.id);
-        if (seq !== refreshSeqRef.current) return;
-        if (cached) {
-          const safeCached = sanitizeSnapshotForRole(cached, user.role);
-          setDb(safeCached);
-          setTxRows(safeCached.transactions);
-          setTxTotalCount(safeCached.transactions.length);
-          setTxPage(1);
-          pushToast('warning', 'Memuat snapshot offline terakhir dari perangkat.');
-        } else {
-          const msg =
-            err instanceof Error
-              ? err.message
-              : 'Gagal memuat data inventaris gudang dari Supabase.';
-          setDataError(msg);
-          pushToast('error', msg);
+        let shouldRerun = true;
+        let rerunsDone = 0;
+
+        while (shouldRerun) {
+          shouldRerun = false;
+          const startWriteVersion = writeVersionRef.current;
+          fullLoadNeedsRerunRef.current = false;
+          try {
+            const res = await dataService.fetchInitialWarehouseData(user);
+            if (seq !== refreshSeqRef.current) return;
+            if (
+              writeVersionRef.current !== startWriteVersion ||
+              fullLoadNeedsRerunRef.current
+            ) {
+              // A write finished while this full load was in flight:
+              // discard this stale snapshot and rerun full load once.
+              if (rerunsDone === 0) {
+                rerunsDone += 1;
+                shouldRerun = true;
+                continue;
+              }
+              return;
+            }
+            applyServerDb(res.db, user.id);
+            const userMovedTxFilters =
+              opts?.isBackgroundRevalidate &&
+              (txPageRef.current !== 1 ||
+                txFilterRef.current !== 'all' ||
+                txSearchRef.current !== '' ||
+                txDateFromRef.current !== '' ||
+                txDateToRef.current !== '' ||
+                txDeptRef.current !== '');
+            if (!opts?.preserveFilters && !userMovedTxFilters) {
+              setTxRows(res.db.transactions);
+              setTxPage(1);
+              setTxTotalCount(res.txTotalCount);
+              setTxFilter('all');
+              setTxSearch('');
+              setTxDateFrom('');
+              setTxDateTo('');
+              setTxDept('');
+            }
+            setDashboardSummary(res.dashboardSummary);
+            setReadRpcMissing(res.readRpcMissing);
+            setLastSyncedAt(res.syncedAt);
+            const syncedMs = Date.parse(res.syncedAt);
+            lastFullSyncedAtRef.current = Number.isFinite(syncedMs) ? syncedMs : Date.now();
+            try {
+              window.localStorage.setItem('stokcek_last_synced_at', res.syncedAt);
+            } catch {
+              // Ignore storage errors
+            }
+            if (!opts?.preserveFilters && !opts?.isBackgroundRevalidate) {
+              setStockCardSummary(null);
+              setStockCardError(null);
+            }
+          } catch (err) {
+            if (seq !== refreshSeqRef.current) return;
+            if (
+              (writeVersionRef.current !== startWriteVersion ||
+                fullLoadNeedsRerunRef.current) &&
+              rerunsDone === 0
+            ) {
+              rerunsDone += 1;
+              shouldRerun = true;
+              continue;
+            }
+            if (opts?.quiet) {
+              pushToast(
+                'warning',
+                'Data berhasil disimpan, namun tampilan belum sempat disegarkan. Muat ulang bila diperlukan.'
+              );
+              return;
+            }
+            if (opts?.isBackgroundRevalidate) {
+              pushToast(
+                'warning',
+                'Menampilkan data tersimpan terakhir. Belum dapat menyegarkan dari server.'
+              );
+              return;
+            }
+            const cached = await loadCachedWarehouseSnapshot(user.id);
+            if (seq !== refreshSeqRef.current) return;
+            if (cached) {
+              const safeCached = sanitizeSnapshotForRole(cached, user.role);
+              setDb(safeCached);
+              setTxRows(safeCached.transactions);
+              setTxTotalCount(safeCached.transactions.length);
+              setTxPage(1);
+              pushToast('warning', 'Memuat snapshot offline terakhir dari perangkat.');
+            } else {
+              const msg =
+                err instanceof Error
+                  ? err.message
+                  : 'Gagal memuat data inventaris gudang dari Supabase.';
+              setDataError(msg);
+              pushToast('error', msg);
+            }
+          }
         }
       } finally {
-        if (!opts?.quiet && seq === refreshSeqRef.current) {
-          setDataLoading(false);
+        if (seq === refreshSeqRef.current) {
+          fullLoadInFlightRef.current = false;
+          fullLoadNeedsRerunRef.current = false;
+        }
+        if (!isQuiet) {
+          activeFullLoadsWithSpinnerRef.current = Math.max(
+            0,
+            activeFullLoadsWithSpinnerRef.current - 1
+          );
+          if (activeFullLoadsWithSpinnerRef.current === 0) {
+            setDataLoading(false);
+          }
         }
       }
     },
@@ -1044,6 +1095,8 @@ function StokCekApp() {
 
     bootSeqRef.current++;
     refreshSeqRef.current++;
+    fullLoadInFlightRef.current = false;
+    fullLoadNeedsRerunRef.current = false;
     const prevUid = currentUserIdRef.current;
     try {
       await authService.signOut();
@@ -1139,64 +1192,87 @@ function StokCekApp() {
     ) => {
       const targetUser = userOverride ?? currentUserRef.current;
       if (!targetUser || qaDemoDbRef.current) return;
-      const currentDb = dbRef.current;
+
+      // Mark this completed write immediately so any in-flight full load discards
+      // its stale snapshot and reloads once more.
+      writeVersionRef.current += 1;
+      if (fullLoadInFlightRef.current) {
+        fullLoadNeedsRerunRef.current = true;
+      }
+
       const uniqueItemIds = Array.from(
         new Set(target.itemIds.map((id) => id.trim()).filter(Boolean))
       );
-      if (!currentDb || uniqueItemIds.length === 0) {
+      if (!dbRef.current || uniqueItemIds.length === 0) {
         await refreshAfterWrite(targetUser);
         return;
       }
 
-      const fullSeqAtStart = refreshSeqRef.current;
-      const txSeqAtStart = txReqSeqRef.current;
-      const hasCustomTxView =
-        txPageRef.current !== 1 ||
-        txFilterRef.current !== 'all' ||
-        txSearchRef.current !== '' ||
-        txDateFromRef.current !== '' ||
-        txDateToRef.current !== '' ||
-        txDeptRef.current !== '';
-
-      try {
-        const res = await dataService.fetchPartialWarehouseUpdate({
-          user: targetUser,
-          itemIds: uniqueItemIds,
-          prIds: target.prIds,
-          warnDays: currentDb.settings.expiryWarnDays,
-          cautionDays: currentDb.settings.expiryCautionDays,
-          includeLastInAt: target.includeLastInAt,
-          txParams: {
-            page: txPageRef.current,
-            pageSize: TRANSACTIONS_PAGE_SIZE,
-            typeFilter: txFilterRef.current,
-            search: txSearchRef.current,
-            dateFrom: txDateFromRef.current,
-            dateTo: txDateToRef.current,
-            department: txDeptRef.current,
-          },
-        });
-        if (fullSeqAtStart !== refreshSeqRef.current) return;
-        const canApplyTx = txSeqAtStart === txReqSeqRef.current;
-        setDb((prev) => {
-          if (!prev) return prev;
-          const next = dataService.mergePartialWarehouseUpdate(prev, res, {
-            updateDefaultTransactions: canApplyTx && !hasCustomTxView,
-          });
-          void cacheWarehouseSnapshot(targetUser.id, next);
-          return next;
-        });
-        if (canApplyTx) {
-          setTxRows(res.txPage.rows);
-          setTxPage(res.txPage.page);
-          setTxTotalCount(res.txPage.totalCount);
+      const runPartial = async () => {
+        if (qaDemoDbRef.current) return;
+        const activeUser = currentUserRef.current;
+        if (!activeUser || activeUser.id !== targetUser.id) return;
+        const currentDb = dbRef.current;
+        if (!currentDb) {
+          await refreshAfterWrite(targetUser);
+          return;
         }
-        setDashboardSummary(res.dashboardSummary);
-        setReadRpcMissing(res.readRpcMissing);
-      } catch {
-        // Partial refresh failed -> fall back to full warehouse reload
-        await refreshAfterWrite(targetUser);
-      }
+
+        const fullSeqAtStart = refreshSeqRef.current;
+        const txSeqAtStart = txReqSeqRef.current;
+        const hasCustomTxView =
+          txPageRef.current !== 1 ||
+          txFilterRef.current !== 'all' ||
+          txSearchRef.current !== '' ||
+          txDateFromRef.current !== '' ||
+          txDateToRef.current !== '' ||
+          txDeptRef.current !== '';
+
+        try {
+          const res = await dataService.fetchPartialWarehouseUpdate({
+            user: targetUser,
+            itemIds: uniqueItemIds,
+            prIds: target.prIds,
+            warnDays: currentDb.settings.expiryWarnDays,
+            cautionDays: currentDb.settings.expiryCautionDays,
+            includeLastInAt: target.includeLastInAt,
+            txParams: {
+              page: txPageRef.current,
+              pageSize: TRANSACTIONS_PAGE_SIZE,
+              typeFilter: txFilterRef.current,
+              search: txSearchRef.current,
+              dateFrom: txDateFromRef.current,
+              dateTo: txDateToRef.current,
+              department: txDeptRef.current,
+            },
+          });
+          if (fullSeqAtStart !== refreshSeqRef.current) return;
+          const canApplyTx = txSeqAtStart === txReqSeqRef.current;
+          setDb((prev) => {
+            if (!prev) return prev;
+            const next = dataService.mergePartialWarehouseUpdate(prev, res, {
+              updateDefaultTransactions: canApplyTx && !hasCustomTxView,
+            });
+            void cacheWarehouseSnapshot(targetUser.id, next);
+            return next;
+          });
+          if (canApplyTx) {
+            setTxRows(res.txPage.rows);
+            setTxPage(res.txPage.page);
+            setTxTotalCount(res.txPage.totalCount);
+          }
+          setDashboardSummary(res.dashboardSummary);
+          setReadRpcMissing(res.readRpcMissing);
+        } catch {
+          if (fullSeqAtStart !== refreshSeqRef.current) return;
+          // Partial refresh failed -> fall back to full warehouse reload
+          await refreshAfterWrite(targetUser);
+        }
+      };
+
+      const queued = partialQueueRef.current.then(runPartial, runPartial);
+      partialQueueRef.current = queued.catch(() => undefined);
+      await queued;
     },
     [refreshAfterWrite]
   );
