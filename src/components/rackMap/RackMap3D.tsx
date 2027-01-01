@@ -272,7 +272,7 @@ interface CameraGoal {
 interface SceneController {
   syncBins: (props: RackMap3DProps, dark: boolean) => void;
   focusOverview: () => void;
-  focusRack: (rackNumber: number, side?: boolean, binCode?: string | null) => void;
+  focusRack: (rackNumber: number, side?: boolean) => void;
   setDark: (dark: boolean) => void;
 }
 
@@ -380,8 +380,14 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
     controls.minDistance = 5;
     controls.maxDistance = 80;
     controls.minPolarAngle = 0.25;
-    controls.maxPolarAngle = Math.PI / 2 - 0.03;
+    controls.maxPolarAngle = Math.PI / 2;
+    controls.touches = {
+      ONE: null as unknown as THREE.TOUCH,
+      TWO: null as unknown as THREE.TOUCH,
+    };
     controls.target.set(0, 2.0, 0);
+    // Allow native vertical page scrolling over the canvas on touch devices
+    canvas.style.touchAction = 'pan-y';
 
     // Warm/cool 3-point lighting rig
     const hemi = new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.0);
@@ -421,6 +427,12 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       color: 0xffffff,
       metalness: 0.06,
       roughness: 0.68,
+    });
+    const hitboxMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
     });
     const floorMat = new THREE.MeshStandardMaterial({
       color: initialPal.floor,
@@ -482,9 +494,10 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
     scene.add(doorLabel.sprite);
     disposableSprites.push(doorLabel);
 
-    // Rack groups with InstancedMesh for uprights (12), beams (10), and bins (20)
+    // Rack groups with InstancedMesh for uprights (12), beams (10), visible bins (20), and full-cell hitboxes (20)
     const rackGroups: THREE.Group[] = [];
     const binMeshes: THREE.InstancedMesh[] = [];
+    const hitboxMeshes: THREE.InstancedMesh[] = [];
     const halfW = RACK_WIDTH / 2;
 
     for (const r of RACK_NUMBERS) {
@@ -529,16 +542,33 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
 
       // Rack title sprite
       const rackLabel = createLabelSprite(`Rak ${r}`, 1.45, '#0f4c81');
-      rackLabel.sprite.position.set(rx, RACK_HEIGHT + 0.75, 3.85);
+      rackLabel.sprite.position.set(rx, RACK_HEIGHT + 0.75, 0);
       group.add(rackLabel.sprite);
       disposableSprites.push(rackLabel);
 
-      // 20 instanced bins per rack
+      // 20 instanced visual stock bins per rack
       const binMesh = new THREE.InstancedMesh(boxGeo, binMat, BINS_PER_RACK);
       binMesh.userData.rackNumber = r;
       binMesh.receiveShadow = !isSoftwareGl;
       group.add(binMesh);
       binMeshes.push(binMesh);
+
+      // 20 invisible full-cell raycast hitboxes per rack (covers empty & occupied bins identically)
+      const hitboxMesh = new THREE.InstancedMesh(boxGeo, hitboxMat, BINS_PER_RACK);
+      hitboxMesh.userData.rackNumber = r;
+      let hIdx = 0;
+      for (let col = 1; col <= RACK_COLS; col++) {
+        for (let level = 1; level <= RACK_LEVELS; level++) {
+          _tmpObj.position.set(rx, getLevelY(level), getColumnZ(col));
+          _tmpObj.scale.set(RACK_WIDTH, LEVEL_HEIGHT - 0.02, COL_SPACING - 0.02);
+          _tmpObj.updateMatrix();
+          hitboxMesh.setMatrixAt(hIdx++, _tmpObj.matrix);
+        }
+      }
+      hitboxMesh.instanceMatrix.needsUpdate = true;
+      hitboxMesh.computeBoundingSphere();
+      group.add(hitboxMesh);
+      hitboxMeshes.push(hitboxMesh);
     }
 
     // Dynamic A..T sprites for the currently focused rack
@@ -561,11 +591,13 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       clearLetterSprites();
       if (!rackNum) return;
       const rx = getRackX(rackNum);
+      const sign = getRackFacing(rackNum) === 'right' ? 1 : -1;
+      const faceX = rx + sign * (RACK_WIDTH / 2 + 0.08);
       for (let col = 1; col <= RACK_COLS; col++) {
         for (let level = 1; level <= RACK_LEVELS; level++) {
           const letter = getBinLetterForSlot(col, level);
           const item = createLabelSprite(letter, 0.68, '#0f172a', true);
-          item.sprite.position.set(rx, 0.34 + (level - 1) * LEVEL_HEIGHT, getColumnZ(col));
+          item.sprite.position.set(faceX, getLevelY(level), getColumnZ(col));
           scene.add(item.sprite);
           letterSprites.push(item);
         }
@@ -602,14 +634,14 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
 
     const updateVisibilityForCamera = () => {
       const activeRack = focusedRackRef.current;
-      const dx = camera.position.x - controls.target.x;
-      const dz = camera.position.z - controls.target.z;
-      const fromRight = Math.sin(Math.atan2(dx, dz)) >= 0;
       for (const group of rackGroups) {
         const r = group.userData.rackNumber as number;
-        group.visible = !activeRack || (fromRight ? r <= activeRack : r >= activeRack);
+        group.visible = !activeRack || r === activeRack;
       }
       wall.visible = !activeRack;
+      doorPad.visible = !activeRack;
+      doorLabel.sprite.visible = !activeRack;
+      safetyLine.visible = !activeRack;
     };
 
     const requestRender = () => {
@@ -710,9 +742,19 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       });
     };
 
-    const fitDistance = (halfSpan: number): number => {
+    const fitOverviewDistance = (halfSpan: number): number => {
       const fovRad = THREE.MathUtils.degToRad(camera.fov) / 2;
       return halfSpan / (Math.tan(fovRad) * Math.min(camera.aspect || 1.2, 1.6));
+    };
+
+    const fitRackDistance = (aspect: number): number => {
+      const vTan = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+      const hTan = vTan * Math.max(aspect || 1, 0.35);
+      const rackHalfW = RACK_DEPTH / 2; // 5 columns across Z
+      const rackHalfH = RACK_HEIGHT / 2; // 4 levels across Y
+      const distForWidth = (rackHalfW * 1.14) / hTan;
+      const distForHeight = (rackHalfH * 1.48) / vTan;
+      return Math.max(distForWidth, distForHeight) + RACK_WIDTH / 2;
     };
 
     const setCameraGoal = (target: THREE.Vector3, position: THREE.Vector3) => {
@@ -723,13 +765,14 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       } else {
         cameraGoal = { target: target.clone(), position: position.clone() };
       }
+      updateVisibilityForCamera();
       requestRender();
     };
 
     const focusOverview = () => {
       focusedRackRef.current = 0;
       clearLetterSprites();
-      const dist = Math.min(72, Math.max(24, fitDistance(12.8)));
+      const dist = Math.min(72, Math.max(24, fitOverviewDistance(12.8)));
       const theta = -0.42;
       const phi = 0.92;
       _tmpTarget.set(0.2, 1.8, 0.2);
@@ -741,37 +784,27 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       setCameraGoal(_tmpTarget, _tmpPos);
     };
 
-    const focusRack = (rackNum: number, side = true, binCode?: string | null) => {
+    const focusRack = (rackNum: number, side = true) => {
       focusedRackRef.current = rackNum;
       rebuildLetterSprites(rackNum);
       const rx = getRackX(rackNum);
       const sign = getRackFacing(rackNum) === 'right' ? 1 : -1;
-      let targetZ = 0;
-      let targetY = RACK_HEIGHT / 2;
-      let dist = Math.max(10.5, fitDistance(4.4));
+      const targetY = RACK_HEIGHT / 2;
+      const dist = fitRackDistance(camera.aspect);
 
-      if (binCode && binCode.length >= 2) {
-        const parsedRack = Number(binCode[0]);
-        if (parsedRack === rackNum) {
-          const letterIdx = 'ABCDEFGHIJKLMNOPQRST'.indexOf(binCode[1]);
-          if (letterIdx >= 0) {
-            const col = Math.floor(letterIdx / RACK_LEVELS) + 1;
-            const lv = (letterIdx % RACK_LEVELS) + 1;
-            targetZ = getColumnZ(col);
-            targetY = getLevelY(lv);
-            dist = side ? Math.max(9.5, fitDistance(3.7)) : Math.max(10.5, fitDistance(4.4));
-          }
-        }
+      _tmpTarget.set(rx, targetY, 0);
+      if (side) {
+        // Strictly perpendicular to the rack face from its own aisle
+        _tmpPos.set(rx + sign * dist, targetY, 0);
+      } else {
+        const theta = sign * 1.25;
+        const phi = 1.42;
+        _tmpPos.set(
+          rx + dist * Math.sin(phi) * Math.sin(theta),
+          targetY + dist * Math.cos(phi),
+          dist * Math.sin(phi) * Math.cos(theta)
+        );
       }
-
-      const theta = sign * (side ? Math.PI / 2 - 0.14 : 1.15);
-      const phi = side ? 1.46 : 1.24;
-      _tmpTarget.set(rx, targetY, targetZ);
-      _tmpPos.set(
-        rx + dist * Math.sin(phi) * Math.sin(theta),
-        targetY + dist * Math.cos(phi),
-        targetZ + dist * Math.sin(phi) * Math.cos(theta)
-      );
       setCameraGoal(_tmpTarget, _tmpPos);
     };
 
@@ -840,13 +873,116 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
     });
     controls.addEventListener('change', requestRender);
 
-    // Raycast tap/click on visible bins (ignore drags)
+    // Raycast tap/click on invisible full-cell hitboxes + mobile touch gesture controller
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
     const activePointers = new Map<number, [number, number]>();
+    const spherical = new THREE.Spherical();
+    const offset = new THREE.Vector3();
     let pointerMoved = 0;
 
+    // Touch gesture state: vertical swipe scrolls page, horizontal swipe rotates azimuth, 2-finger pinch zooms
+    let touchAxis: 'none' | 'scroll' | 'rotate' | 'pinch' = 'none';
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchLastX = 0;
+    let lastPinchDist = 0;
+
+    const getTouchDistance = (t1: Touch, t2: Touch): number =>
+      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        touchAxis = 'none';
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchLastX = touchStartX;
+        lastPinchDist = 0;
+      } else if (e.touches.length === 2) {
+        touchAxis = 'pinch';
+        lastPinchDist = getTouchDistance(e.touches[0], e.touches[1]);
+        cameraGoal = null;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        cameraGoal = null;
+        touchAxis = 'pinch';
+        const dist = getTouchDistance(e.touches[0], e.touches[1]);
+        if (lastPinchDist > 0 && dist > 0) {
+          const ratio = lastPinchDist / dist;
+          offset.copy(camera.position).sub(controls.target);
+          spherical.setFromVector3(offset);
+          spherical.radius = THREE.MathUtils.clamp(
+            spherical.radius * ratio,
+            controls.minDistance,
+            controls.maxDistance
+          );
+          offset.setFromSpherical(spherical);
+          camera.position.copy(controls.target).add(offset);
+          controls.update();
+          requestRender();
+        }
+        lastPinchDist = dist;
+        return;
+      }
+
+      if (e.touches.length !== 1) return;
+      const x = e.touches[0].clientX;
+      const y = e.touches[0].clientY;
+
+      if (touchAxis === 'none') {
+        const dx = Math.abs(x - touchStartX);
+        const dy = Math.abs(y - touchStartY);
+        if (Math.hypot(dx, dy) > 6) {
+          touchAxis = dy > dx ? 'scroll' : 'rotate';
+          touchLastX = x;
+        } else {
+          return;
+        }
+      }
+
+      if (touchAxis === 'scroll') {
+        // Leave event unprevented so browser natively scrolls the page
+        return;
+      }
+
+      if (touchAxis === 'rotate') {
+        e.preventDefault();
+        cameraGoal = null;
+        const deltaX = x - touchLastX;
+        touchLastX = x;
+        const rotateSpeed = (2 * Math.PI) / Math.max(canvas.clientWidth || 360, 240);
+        offset.copy(camera.position).sub(controls.target);
+        spherical.setFromVector3(offset);
+        spherical.theta -= deltaX * rotateSpeed * 0.7;
+        offset.setFromSpherical(spherical);
+        camera.position.copy(controls.target).add(offset);
+        controls.update();
+        requestRender();
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        touchAxis = 'none';
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+        touchLastX = touchStartX;
+        lastPinchDist = 0;
+      } else if (e.touches.length === 0) {
+        touchAxis = 'none';
+        lastPinchDist = 0;
+      }
+    };
+
     const handlePointerDown = (e: PointerEvent) => {
+      // Prevent OrbitControls from capturing touch pointers so vertical scroll & touch gestures work natively
+      if (e.pointerType === 'touch') {
+        e.stopPropagation();
+      }
       if (activePointers.size === 0) pointerMoved = 0;
       activePointers.set(e.pointerId, [e.clientX, e.clientY]);
     };
@@ -864,8 +1000,12 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(ndc, camera);
-      const visibleMeshes = binMeshes.filter((m) => m.parent?.visible);
-      const hits = raycaster.intersectObjects(visibleMeshes, false);
+      const activeRack = focusedRackRef.current;
+      const rayTargets =
+        activeRack > 0 && hitboxMeshes[activeRack - 1]
+          ? [hitboxMeshes[activeRack - 1]]
+          : hitboxMeshes;
+      const hits = raycaster.intersectObjects(rayTargets, false);
       if (hits.length === 0) return;
       const hit = hits[0];
       if (hit.instanceId === undefined) return;
@@ -876,7 +1016,9 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       const code = `${rackNum}${letter}`;
       skipNextAutoFocusRef.current = true;
       setFocusedRack(rackNum);
-      focusRack(rackNum, false, code);
+      if (activeRack !== rackNum) {
+        focusRack(rackNum, true);
+      }
       onSelectRackRef.current(rackNum);
       onSelectBinRef.current(code);
     };
@@ -884,13 +1026,19 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       activePointers.delete(e.pointerId);
     };
 
-    canvas.addEventListener('pointerdown', handlePointerDown);
+    canvas.addEventListener('pointerdown', handlePointerDown, true);
     canvas.addEventListener('pointermove', handlePointerMove);
     canvas.addEventListener('pointerup', handlePointerUp);
     canvas.addEventListener('pointercancel', handlePointerCancel);
+    canvas.addEventListener('touchstart', handleTouchStart, { passive: true });
+    canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+    canvas.addEventListener('touchend', handleTouchEnd, { passive: true });
+    canvas.addEventListener('touchcancel', handleTouchEnd, { passive: true });
 
-    // ResizeObserver for crisp sizing on mobile rotation / split view
+    // ResizeObserver for crisp sizing & re-fitting focused rack on mobile rotation / resize
     let initialized = false;
+    let lastContainerWidth = 0;
+    let lastContainerHeight = 0;
     const resizeObserver = new ResizeObserver(() => {
       if (disposed) return;
       const w = container.clientWidth;
@@ -901,17 +1049,25 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       camera.updateProjectionMatrix();
       if (!initialized) {
         initialized = true;
+        lastContainerWidth = w;
+        lastContainerHeight = h;
         // On initial mount, if a specific bin was already selected via ?loc= or search, focus it; else overview
         if (propsRef.current.autoFocusOnMount && propsRef.current.selectedBinCode) {
           setFocusedRack(propsRef.current.selectedRack);
-          focusRack(
-            propsRef.current.selectedRack,
-            true,
-            propsRef.current.selectedBinCode
-          );
+          focusRack(propsRef.current.selectedRack, true);
         } else {
           focusOverview();
         }
+      } else if (
+        focusedRackRef.current > 0 &&
+        (Math.abs(w - lastContainerWidth) > 8 || Math.abs(h - lastContainerHeight) > 8)
+      ) {
+        lastContainerWidth = w;
+        lastContainerHeight = h;
+        focusRack(focusedRackRef.current, true);
+      } else {
+        lastContainerWidth = w;
+        lastContainerHeight = h;
       }
       requestRender();
     });
@@ -945,10 +1101,14 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       resizeObserver.disconnect();
       themeObserver.disconnect();
       canvas.removeEventListener('webglcontextlost', handleContextLost);
-      canvas.removeEventListener('pointerdown', handlePointerDown);
+      canvas.removeEventListener('pointerdown', handlePointerDown, true);
       canvas.removeEventListener('pointermove', handlePointerMove);
       canvas.removeEventListener('pointerup', handlePointerUp);
       canvas.removeEventListener('pointercancel', handlePointerCancel);
+      canvas.removeEventListener('touchstart', handleTouchStart);
+      canvas.removeEventListener('touchmove', handleTouchMove);
+      canvas.removeEventListener('touchend', handleTouchEnd);
+      canvas.removeEventListener('touchcancel', handleTouchEnd);
       clearLetterSprites();
       for (const s of disposableSprites) {
         s.texture.dispose();
@@ -965,6 +1125,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       uprightMat.dispose();
       beamMat.dispose();
       binMat.dispose();
+      hitboxMat.dispose();
       floorMat.dispose();
       wallMat.dispose();
       safetyLineMat.dispose();
@@ -1006,7 +1167,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
     }
     if (!controllerRef.current) return;
     setFocusedRack(selectedRack);
-    controllerRef.current.focusRack(selectedRack, true, selectedBinCode);
+    controllerRef.current.focusRack(selectedRack, true);
   }, [focusSeq, selectedRack, selectedBinCode]);
 
   const activeAisle = getAisleForRack(focusedRack || selectedRack);
@@ -1026,7 +1187,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       {/* Dedicated isolated WebGL mount (no sibling HUD inside this node) */}
       <div
         ref={mountRef}
-        className="w-full h-full touch-none cursor-grab active:cursor-grabbing"
+        className="w-full h-full touch-pan-y cursor-grab active:cursor-grabbing"
       />
 
       {/* Minimal top-left static info pill (no backdrop-blur over WebGL, no pulse dots) */}
@@ -1043,7 +1204,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
           <p className="text-[10px] text-[var(--color-text-muted)] leading-tight mt-0.5">
             {focusedRack
               ? `Dilihat dari ${activeAisle.label} · Lapisan: ${modeSummary}`
-              : `Seret putar, cubit zoom · Lapisan: ${modeSummary}`}
+              : `Geser kiri/kanan putar, atas/bawah gulir, 2 jari zoom · ${modeSummary}`}
           </p>
         </div>
       </div>
@@ -1073,7 +1234,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
             onClick={() => {
               const targetRack = focusedRack || selectedRack;
               setFocusedRack(targetRack);
-              controllerRef.current?.focusRack(targetRack, true, selectedBinCode);
+              controllerRef.current?.focusRack(targetRack, true);
             }}
             className="min-h-[40px] sm:min-h-[34px] shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap"
           >
@@ -1090,7 +1251,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
               onClick={() => {
                 setFocusedRack(num);
                 onSelectRack(num);
-                controllerRef.current?.focusRack(num, true, null);
+                controllerRef.current?.focusRack(num, true);
               }}
               className={`min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] shrink-0 rounded-lg border font-mono text-xs font-bold transition-colors ${
                 focusedRack === num
