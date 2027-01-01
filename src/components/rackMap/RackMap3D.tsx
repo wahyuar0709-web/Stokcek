@@ -186,6 +186,41 @@ function createLabelSprite(
   return { sprite, texture, material };
 }
 
+function createOverviewRackBadge(
+  rackNumber: number,
+  size: number,
+  bg: string
+): { sprite: THREE.Sprite; texture: THREE.CanvasTexture; material: THREE.SpriteMaterial } {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.roundRect(6, 6, canvas.width - 12, canvas.height - 12, 24);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 84px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(rackNumber), canvas.width / 2, canvas.height / 2 + 4);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    depthTest: true,
+    transparent: true,
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(size, size, 1);
+  return { sprite, texture, material };
+}
+
 function toneToHex(tone: BinLayerTone, pal: Palette): number {
   switch (tone) {
     case 'danger':
@@ -498,6 +533,8 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
     const rackGroups: THREE.Group[] = [];
     const binMeshes: THREE.InstancedMesh[] = [];
     const hitboxMeshes: THREE.InstancedMesh[] = [];
+    const overviewRackLabels: THREE.Sprite[] = [];
+    const focusedRackLabels: THREE.Sprite[] = [];
     const halfW = RACK_WIDTH / 2;
 
     for (const r of RACK_NUMBERS) {
@@ -540,11 +577,24 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       beams.computeBoundingSphere();
       group.add(beams);
 
-      // Rack title sprite
+      // Rack title sprite (focused single-rack mode)
       const rackLabel = createLabelSprite(`Rak ${r}`, 1.45, '#0f4c81');
       rackLabel.sprite.position.set(rx, RACK_HEIGHT + 0.75, 0);
       group.add(rackLabel.sprite);
+      focusedRackLabels.push(rackLabel.sprite);
       disposableSprites.push(rackLabel);
+
+      // Large non-overlapping numeric rack badge (overview "Semua rak" mode only)
+      const isEven = r % 2 === 0;
+      const overviewLabel = createOverviewRackBadge(r, 2.0, '#0f4c81');
+      overviewLabel.sprite.position.set(
+        rx,
+        isEven ? RACK_HEIGHT + 1.5 : RACK_HEIGHT + 0.6,
+        isEven ? -3.0 : 3.0
+      );
+      group.add(overviewLabel.sprite);
+      overviewRackLabels.push(overviewLabel.sprite);
+      disposableSprites.push(overviewLabel);
 
       // 20 instanced visual stock bins per rack
       const binMesh = new THREE.InstancedMesh(boxGeo, binMat, BINS_PER_RACK);
@@ -637,6 +687,12 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       for (const group of rackGroups) {
         const r = group.userData.rackNumber as number;
         group.visible = !activeRack || r === activeRack;
+      }
+      for (const label of overviewRackLabels) {
+        label.visible = !activeRack;
+      }
+      for (const label of focusedRackLabels) {
+        label.visible = activeRack > 0;
       }
       wall.visible = !activeRack;
       doorPad.visible = !activeRack;
@@ -1199,7 +1255,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
           <p className="font-semibold text-[var(--color-text-primary)] leading-tight">
             {focusedRack
               ? `Rak ${focusedRack} · ${activeFacing}`
-              : 'Semua Rak (1–9)'}
+              : 'Tampilan 3D: Semua Rak'}
           </p>
           <p className="text-[10px] text-[var(--color-text-muted)] leading-tight mt-0.5">
             {focusedRack
