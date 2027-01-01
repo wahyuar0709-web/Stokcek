@@ -333,6 +333,9 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
   const [hasExplicit3DFocus, setHasExplicit3DFocus] = useState<boolean>(() =>
     Boolean(initialLocationCode || initialItem)
   );
+  const [focused3DRack, setFocused3DRack] = useState<number>(() =>
+    initialLocationCode || initialItem ? initialTarget.rack : 0
+  );
   const [otherSearch, setOtherSearch] = useState('');
   const [otherPage, setOtherPage] = useState(1);
   const [layerMode, setLayerMode] = useState<RackMapLayerMode>(() => loadSavedRackMapLayerMode());
@@ -862,6 +865,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     saveRackMapViewMode(nextMode);
     if (nextMode === '3d') {
       setWebGLFallbackMsg(null);
+      setFocused3DRack(hasExplicit3DFocus ? selectedRack : 0);
     }
   };
 
@@ -1549,14 +1553,22 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-[var(--color-text-primary)]">
-                {viewMode === '3d' ? 'Tampilan 3D:' : 'Tampak Rak:'}{' '}
-                <span className="font-mono">Rak {selectedRack}</span>
+                {viewMode === '3d' && focused3DRack === 0 ? (
+                  'Tampilan 3D: Semua Rak'
+                ) : (
+                  <>
+                    {viewMode === '3d' ? 'Tampilan 3D:' : 'Tampak Rak:'}{' '}
+                    <span className="font-mono">Rak {selectedRack}</span>
+                  </>
+                )}
               </h2>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Dilihat dari {selectedAisle.label} &middot; {selectedFacingLabel} &middot; 5 kolom &times; 4 tingkat
-              </p>
+              {!(viewMode === '3d' && focused3DRack === 0) && (
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Dilihat dari {selectedAisle.label} &middot; {selectedFacingLabel} &middot; 5 kolom &times; 4 tingkat
+                </p>
+              )}
             </div>
-            {!selectedOtherArea && selectedBucket && (
+            {!(viewMode === '3d' && focused3DRack === 0) && !selectedOtherArea && selectedBucket && (
               <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-primary)]/30 bg-[var(--color-primary-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--color-primary)]">
                 <MapPin className="h-3.5 w-3.5" strokeWidth={2} />
                 Bin {selectedBucket.canonicalCode} &middot; Kol. {selectedBucket.col} &middot; Tk.{' '}
@@ -1641,6 +1653,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                   focusedItemBinSet={itemBinSet}
                   onSelectBin={handlePickBinCell}
                   onSelectRack={(r) => setSelectedRack(r)}
+                  onFocusedRackChange={setFocused3DRack}
                   onFallbackTo2D={handleFallbackTo2D}
                 />
               </React.Suspense>

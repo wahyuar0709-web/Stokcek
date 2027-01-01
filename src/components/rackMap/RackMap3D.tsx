@@ -46,6 +46,7 @@ export interface RackMap3DProps {
   focusedItemBinSet: Set<string>;
   onSelectBin: (canonicalCode: string) => void;
   onSelectRack: (rackNumber: number) => void;
+  onFocusedRackChange?: (rackNumber: number) => void;
   onFallbackTo2D: (reason: string) => void;
 }
 
@@ -325,6 +326,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
     focusedItemBinSet,
     onSelectBin,
     onSelectRack,
+    onFocusedRackChange,
     onFallbackTo2D,
   } = props;
 
@@ -336,12 +338,17 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
   onSelectBinRef.current = onSelectBin;
   const onSelectRackRef = useRef(onSelectRack);
   onSelectRackRef.current = onSelectRack;
+  const onFocusedRackChangeRef = useRef(onFocusedRackChange);
+  onFocusedRackChangeRef.current = onFocusedRackChange;
   const onFallbackRef = useRef(onFallbackTo2D);
   onFallbackRef.current = onFallbackTo2D;
 
   const [focusedRack, setFocusedRack] = useState<number>(0);
   const focusedRackRef = useRef(0);
   focusedRackRef.current = focusedRack;
+  useEffect(() => {
+    onFocusedRackChangeRef.current?.(focusedRack);
+  }, [focusedRack]);
   const [darkMode, setDarkMode] = useState<boolean>(() => isDarkModeActive());
   const darkModeRef = useRef(darkMode);
   darkModeRef.current = darkMode;
