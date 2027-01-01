@@ -1652,7 +1652,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                   pickStopsByBin={pickPlan.stopNumbersByBin}
                   focusedItemBinSet={itemBinSet}
                   onSelectBin={handlePickBinCell}
-                  onSelectRack={(r) => setSelectedRack(r)}
+                  onSelectRack={handlePickRackDirect}
                   onFocusedRackChange={setFocused3DRack}
                   onFallbackTo2D={handleFallbackTo2D}
                 />
