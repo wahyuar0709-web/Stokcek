@@ -215,11 +215,12 @@ function createOverviewRackBadge(
   texture.colorSpace = THREE.SRGBColorSpace;
   const material = new THREE.SpriteMaterial({
     map: texture,
-    depthTest: true,
+    depthTest: false,
     transparent: true,
   });
   const sprite = new THREE.Sprite(material);
   sprite.scale.set(size, size, 1);
+  sprite.renderOrder = 30;
   return { sprite, texture, material };
 }
 
@@ -746,13 +747,11 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       disposableSprites.push(rackLabel);
 
       // Large non-overlapping numeric rack badge (overview "Semua rak" mode only)
+      // Placed behind back edge (z=-4.8) and staggered vertically (odd 5.8 / even 8.6)
+      // so neither paired rack labels nor any of the 180 pick-list badges overlap.
       const isEven = r % 2 === 0;
       const overviewLabel = createOverviewRackBadge(r, 2.0, '#0f4c81');
-      overviewLabel.sprite.position.set(
-        rx,
-        isEven ? RACK_HEIGHT + 1.5 : RACK_HEIGHT + 0.6,
-        isEven ? -3.0 : 3.0
-      );
+      overviewLabel.sprite.position.set(rx, isEven ? 8.6 : 5.8, -4.8);
       group.add(overviewLabel.sprite);
       overviewRackLabels.push(overviewLabel.sprite);
       disposableSprites.push(overviewLabel);
@@ -1074,12 +1073,12 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       theta: number,
       phi: number
     ): number => {
-      // Exact world bounds covering left wall, all 9 racks, overview badges (1..9), and entrance pad
+      // Exact world bounds covering left wall, all 9 racks, overview badges (1..9 at z=-4.8 y=5.8/8.6), and entrance pad
       const minX = LEFT_WALL_X - 0.15;
       const maxX = getRackX(9) + 1.05;
       const minY = 0;
-      const maxY = RACK_HEIGHT + 1.5 + 1.0;
-      const minZ = -4.6;
+      const maxY = 8.6 + 1.0;
+      const minZ = -4.9;
       const maxZ = 6.75;
       const corners = [
         new THREE.Vector3(minX, minY, minZ),
@@ -1607,57 +1606,64 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
 
       {/* Compact solid bottom dock for quick overview, aisle side, and rack selection */}
       <div className="absolute bottom-2.5 left-2.5 right-2.5 flex flex-col gap-1.5">
-        <div className="flex items-center gap-1.5 overflow-x-auto rounded-xl border border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)]/95 p-1.5 shadow-sm">
-          <button
-            type="button"
-            data-testid="rack-3d-overview-btn"
-            aria-pressed={focusedRack === 0}
-            onClick={() => {
-              setFocusedRack(0);
-              controllerRef.current?.focusOverview();
-            }}
-            className={`min-h-[40px] sm:min-h-[34px] shrink-0 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-              focusedRack === 0
-                ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
-                : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'
-            }`}
-          >
-            Semua rak
-          </button>
-          <button
-            type="button"
-            data-testid="rack-3d-side-btn"
-            onClick={() => {
-              const targetRack = focusedRack || selectedRack;
-              setFocusedRack(targetRack);
-              controllerRef.current?.focusRack(targetRack, true);
-            }}
-            className="min-h-[40px] sm:min-h-[34px] shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap"
-          >
-            Sisi rak
-          </button>
-          <div className="h-5 w-px bg-[var(--color-border-default)] shrink-0 mx-0.5" />
-          {RACK_NUMBERS.map((num) => (
+        <div
+          data-testid="rack-3d-dock"
+          className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)]/95 p-1.5 shadow-sm"
+        >
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
-              key={num}
               type="button"
-              data-testid={`rack-3d-btn-${num}`}
-              aria-label={`Fokus Rak ${num}`}
-              aria-pressed={focusedRack === num}
+              data-testid="rack-3d-overview-btn"
+              aria-pressed={focusedRack === 0}
               onClick={() => {
-                setFocusedRack(num);
-                onSelectRack(num);
-                controllerRef.current?.focusRack(num, true);
+                setFocusedRack(0);
+                controllerRef.current?.focusOverview();
               }}
-              className={`min-h-[40px] min-w-[40px] sm:min-h-[34px] sm:min-w-[34px] shrink-0 rounded-lg border font-mono text-xs font-bold transition-colors ${
-                focusedRack === num
+              className={`min-h-[40px] sm:min-h-[34px] shrink-0 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                focusedRack === 0
                   ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                   : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'
               }`}
             >
-              {num}
+              Semua rak
             </button>
-          ))}
+            <button
+              type="button"
+              data-testid="rack-3d-side-btn"
+              onClick={() => {
+                const targetRack = focusedRack || selectedRack;
+                setFocusedRack(targetRack);
+                controllerRef.current?.focusRack(targetRack, true);
+              }}
+              className="min-h-[40px] sm:min-h-[34px] shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap"
+            >
+              Sisi rak
+            </button>
+          </div>
+          <div className="hidden xl:block h-5 w-px bg-[var(--color-border-default)] shrink-0 mx-0.5" />
+          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+            {RACK_NUMBERS.map((num) => (
+              <button
+                key={num}
+                type="button"
+                data-testid={`rack-3d-btn-${num}`}
+                aria-label={`Fokus Rak ${num}`}
+                aria-pressed={focusedRack === num}
+                onClick={() => {
+                  setFocusedRack(num);
+                  onSelectRack(num);
+                  controllerRef.current?.focusRack(num, true);
+                }}
+                className={`min-h-[36px] min-w-[32px] sm:min-h-[34px] sm:min-w-[34px] shrink-0 rounded-lg border font-mono text-xs font-bold transition-colors ${
+                  focusedRack === num
+                    ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                    : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'
+                }`}
+              >
+                {num}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </div>

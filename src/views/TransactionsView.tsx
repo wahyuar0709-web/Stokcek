@@ -345,7 +345,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenTx('IN')}
-                className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-success)] px-3 sm:px-3.5 text-sm font-semibold text-[var(--color-on-success)] hover:opacity-95 active:scale-[0.98] transition-all whitespace-nowrap"
+                className="hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--color-success)] px-3.5 text-sm font-semibold text-[var(--color-on-success)] hover:opacity-95 active:scale-[0.98] transition-all whitespace-nowrap"
               >
                 <ArrowDownLeft className="h-4 w-4" strokeWidth={2} />
                 IN
@@ -353,7 +353,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenTx('OUT')}
-                className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-danger)] px-3 sm:px-3.5 text-sm font-semibold text-[var(--color-on-danger)] hover:opacity-95 active:scale-[0.98] transition-all whitespace-nowrap"
+                className="hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[var(--color-danger)] px-3.5 text-sm font-semibold text-[var(--color-on-danger)] hover:opacity-95 active:scale-[0.98] transition-all whitespace-nowrap"
               >
                 <ArrowUpRight className="h-4 w-4" strokeWidth={2} />
                 OUT
@@ -371,7 +371,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                   type="button"
                   onClick={onOpenBulkTransfer}
                   data-testid="transactions-bulk-transfer-button"
-                  className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-[0.98] transition-all whitespace-nowrap"
+                  className="hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-[0.98] transition-all whitespace-nowrap"
                 >
                   <ArrowLeftRight className="h-4 w-4 text-[var(--color-primary)]" strokeWidth={1.75} />
                   Pindah Massal
@@ -382,7 +382,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                   type="button"
                   onClick={onOpenAiInvoice}
                   data-testid="transactions-ai-invoice-button"
-                  className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)] px-3.5 text-sm font-semibold text-[var(--color-primary)] hover:opacity-90 active:scale-[0.98] transition-all whitespace-nowrap"
+                  className="hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--color-primary)]/40 bg-[var(--color-primary-soft)] px-3.5 text-sm font-semibold text-[var(--color-primary)] hover:opacity-90 active:scale-[0.98] transition-all whitespace-nowrap"
                 >
                   <Sparkles className="h-4 w-4" strokeWidth={1.75} />
                   Scan Surat Jalan
@@ -395,20 +395,20 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
             type="button"
             onClick={handleExportCSV}
             disabled={filtered.length === 0}
-            className="hidden sm:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40 transition-all whitespace-nowrap"
+            className="hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3.5 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] disabled:opacity-40 transition-all whitespace-nowrap"
           >
             <Download className="h-4 w-4" strokeWidth={1.75} />
             Ekspor CSV
           </button>
-          {/* Mobile secondary actions dropdown ("Aksi") */}
-          <div ref={mobileActionsRef} className="relative sm:hidden">
+          {/* Mobile & tablet secondary actions dropdown ("Aksi") */}
+          <div ref={mobileActionsRef} className="relative lg:hidden">
             <button
               type="button"
               data-testid="transactions-mobile-actions-btn"
               aria-haspopup="menu"
               aria-expanded={mobileActionsOpen}
               onClick={() => setMobileActionsOpen((open) => !open)}
-              className="min-h-[48px] inline-flex items-center gap-1 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-[0.98] transition-all whitespace-nowrap"
+              className="min-h-[48px] sm:min-h-[40px] inline-flex items-center gap-1 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-sm font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] active:scale-[0.98] transition-all whitespace-nowrap"
             >
               <span>Aksi</span>
               <ChevronDown

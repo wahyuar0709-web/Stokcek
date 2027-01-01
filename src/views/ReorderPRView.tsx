@@ -497,12 +497,16 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
               <table className="w-full text-sm">
                 <thead className="sticky top-0 lg:top-14 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                   <tr>
-                    <th className="py-3 pl-4 pr-3">No. PR / Tanggal</th>
-                    <th className="py-3 px-3">Barang</th>
-                    <th className="py-3 px-3">Status</th>
-                    <th className="py-3 px-3 text-right">Diterima / Diminta</th>
-                    {isAdmin && <th className="py-3 px-3 text-right">Est. Nilai</th>}
-                    {canEdit && <th className="py-3 pl-3 pr-4 text-right">Tindak Lanjut</th>}
+                    <th className="py-3 pl-3 pr-2 xl:pl-4 xl:pr-3">No. PR / Tanggal</th>
+                    <th className="py-3 px-2 xl:px-3">Barang</th>
+                    <th className="py-3 px-2 xl:px-3">Status</th>
+                    <th className="py-3 px-2 xl:px-3 text-right">Diterima / Diminta</th>
+                    {isAdmin && (
+                      <th className="hidden xl:table-cell py-3 px-3 text-right">Est. Nilai</th>
+                    )}
+                    {canEdit && (
+                      <th className="py-3 pl-2 pr-3 xl:pl-3 xl:pr-4 text-right">Tindak Lanjut</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-border-default)]">
@@ -513,44 +517,51 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                     const canReceive = pr.status === 'approved' || pr.status === 'partial';
                     return (
                       <tr key={pr.id} className="hover:bg-[var(--color-bg-subtle)]/50">
-                        <td className="py-3 pl-4 pr-3 whitespace-nowrap">
-                          <p className="font-mono text-xs font-semibold text-[var(--color-text-primary)]">
+                        <td className="py-3 pl-3 pr-2 xl:pl-4 xl:pr-3 align-top max-w-[150px] xl:max-w-none">
+                          <p className="font-mono text-xs font-semibold text-[var(--color-text-primary)] whitespace-nowrap">
                             {pr.prNumber}
                           </p>
-                          <p className="text-[11px] text-[var(--color-text-muted)]">
+                          <p className="text-[11px] text-[var(--color-text-muted)] break-words">
                             {formatDateID(pr.createdAt)} · {pr.requestedByName}
                           </p>
                         </td>
-                        <td className="py-3 px-3">
-                          <p className="font-medium text-[var(--color-text-primary)]">
+                        <td className="py-3 px-2 xl:px-3 align-top min-w-0 max-w-[190px] xl:max-w-none">
+                          <p className="font-medium text-[var(--color-text-primary)] break-words">
                             {pr.itemName}
                           </p>
-                          <p className="text-xs text-[var(--color-text-muted)]">
+                          <p className="text-xs text-[var(--color-text-muted)] break-words">
                             <span className="font-mono">{pr.sku}</span> · {pr.supplierName || '—'}
                           </p>
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-2 xl:px-3 align-top whitespace-nowrap">
                           <PRStatusText status={pr.status} />
                         </td>
-                        <td className="py-3 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
-                          <strong className="text-[var(--color-text-primary)]">
-                            {formatQty(pr.receivedQty)}
-                          </strong>{' '}
-                          / {formatQty(pr.requestedQty, pr.unit)}
+                        <td className="py-3 px-2 xl:px-3 align-top text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                          <div>
+                            <strong className="text-[var(--color-text-primary)]">
+                              {formatQty(pr.receivedQty)}
+                            </strong>{' '}
+                            / {formatQty(pr.requestedQty, pr.unit)}
+                          </div>
+                          {isAdmin && (
+                            <p className="xl:hidden mt-0.5 text-[11px] text-[var(--color-text-muted)]">
+                              {formatCurrencyIDR(pr.estimatedCost)}
+                            </p>
+                          )}
                         </td>
                         {isAdmin && (
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                          <td className="hidden xl:table-cell py-3 px-3 align-top text-right font-mono tabular-nums text-xs whitespace-nowrap">
                             {formatCurrencyIDR(pr.estimatedCost)}
                           </td>
                         )}
                         {canEdit && (
-                          <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
+                          <td className="py-3 pl-2 pr-3 xl:pl-3 xl:pr-4 align-top text-right">
+                            <div className="flex flex-wrap justify-end gap-1.5">
                               {canReceive && (
                                 <button
                                   type="button"
                                   onClick={() => onReceiveFromPR(pr)}
-                                  className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[var(--color-success)] px-2.5 text-xs font-semibold text-[var(--color-on-success)]"
+                                  className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[var(--color-success)] px-2.5 text-xs font-semibold text-[var(--color-on-success)] whitespace-nowrap"
                                 >
                                   <ArrowDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
                                   Terima IN
@@ -565,7 +576,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                                     type="button"
                                     disabled={isRowBusy}
                                     onClick={() => void handlePRStatusClick(pr.id, st)}
-                                    className={`min-h-[34px] inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] px-2.5 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 ${
+                                    className={`min-h-[34px] inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] px-2.5 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 whitespace-nowrap ${
                                       st === 'cancelled'
                                         ? 'text-[var(--color-danger)]'
                                         : 'text-[var(--color-text-primary)]'

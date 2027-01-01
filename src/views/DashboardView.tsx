@@ -793,7 +793,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <tr className="border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-muted)]">
                       <th className="py-2 pr-3">Jenis</th>
                       <th className="py-2 pr-3">Barang</th>
-                      <th className="py-2 pr-3">Lot / Ref</th>
+                      <th className="py-2 pr-3 xl:hidden 2xl:table-cell">Lot / Ref</th>
                       <th className="py-2 text-right">Jumlah</th>
                     </tr>
                   </thead>
@@ -806,7 +806,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <td className="py-2.5 pr-3 max-w-[200px] truncate text-[var(--color-text-primary)]">
                           {tx.itemName}
                         </td>
-                        <td className="py-2.5 pr-3 font-mono text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
+                        <td className="py-2.5 pr-3 font-mono text-xs text-[var(--color-text-secondary)] whitespace-nowrap xl:hidden 2xl:table-cell">
                           {tx.lotNumber} · {tx.referenceDoc}
                         </td>
                         <td className="py-2.5 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
