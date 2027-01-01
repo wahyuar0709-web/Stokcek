@@ -351,9 +351,9 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
       {/* Selector & Filters Column */}
-      <div className="lg:col-span-5 card-surface rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="xl:col-span-5 card-surface rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-[var(--color-text-primary)]">
             Pilih Barang untuk Kartu Stok
@@ -700,7 +700,7 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
       </div>
 
       {/* Live Preview Sheet */}
-      <div className="lg:col-span-7 card-surface rounded-2xl p-4 sm:p-6 space-y-5">
+      <div className="xl:col-span-7 card-surface rounded-2xl p-4 sm:p-6 space-y-5">
         {validSelectedIds.length > 1 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border-default)] bg-[var(--color-bg-subtle)] px-3 py-2 text-xs">
             <span className="text-[var(--color-text-secondary)]">

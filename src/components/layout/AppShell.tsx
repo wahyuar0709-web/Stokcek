@@ -257,7 +257,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       {/* Desktop Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 border-r border-[var(--color-border-default)] bg-[var(--color-bg-surface)] transition-[width] duration-150 ${
+        className={`hidden lg:flex lg:sticky lg:top-0 lg:h-screen lg:self-start flex-col shrink-0 border-r border-[var(--color-border-default)] bg-[var(--color-bg-surface)] transition-[width] duration-150 ${
           collapsed ? 'w-[72px]' : 'w-[244px]'
         }`}
         aria-label="Navigasi utama"

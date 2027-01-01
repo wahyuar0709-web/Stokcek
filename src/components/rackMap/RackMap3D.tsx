@@ -490,6 +490,22 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
   const [darkMode, setDarkMode] = useState<boolean>(() => isDarkModeActive());
   const darkModeRef = useRef(darkMode);
   darkModeRef.current = darkMode;
+  const [isFinePointer, setIsFinePointer] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(pointer: fine)').matches;
+  });
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(pointer: fine)');
+    const onChange = (e: MediaQueryListEvent) => setIsFinePointer(e.matches);
+    setIsFinePointer(mq.matches);
+    if (mq.addEventListener) {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    mq.addListener(onChange);
+    return () => mq.removeListener(onChange);
+  }, []);
   const lastFocusSeqRef = useRef<number>(focusSeq);
   const lastSelectedBinRef = useRef<string>(selectedBinCode);
   const skipNextAutoFocusRef = useRef<boolean>(false);
@@ -1052,9 +1068,66 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
       });
     };
 
-    const fitOverviewDistance = (halfSpan: number): number => {
-      const fovRad = THREE.MathUtils.degToRad(camera.fov) / 2;
-      return halfSpan / (Math.tan(fovRad) * Math.min(camera.aspect || 1.2, 1.6));
+    const fitOverviewDistance = (
+      aspect: number,
+      target: THREE.Vector3,
+      theta: number,
+      phi: number
+    ): number => {
+      // Exact world bounds covering left wall, all 9 racks, overview badges (1..9), and entrance pad
+      const minX = LEFT_WALL_X - 0.15;
+      const maxX = getRackX(9) + 1.05;
+      const minY = 0;
+      const maxY = RACK_HEIGHT + 1.5 + 1.0;
+      const minZ = -4.6;
+      const maxZ = 6.75;
+      const corners = [
+        new THREE.Vector3(minX, minY, minZ),
+        new THREE.Vector3(maxX, minY, minZ),
+        new THREE.Vector3(minX, maxY, minZ),
+        new THREE.Vector3(maxX, maxY, minZ),
+        new THREE.Vector3(minX, minY, maxZ),
+        new THREE.Vector3(maxX, minY, maxZ),
+        new THREE.Vector3(minX, maxY, maxZ),
+        new THREE.Vector3(maxX, maxY, maxZ),
+      ];
+      const sinPhi = Math.sin(phi);
+      const dirX = sinPhi * Math.sin(theta);
+      const dirY = Math.cos(phi);
+      const dirZ = sinPhi * Math.cos(theta);
+
+      const probeCam = new THREE.PerspectiveCamera(
+        camera.fov,
+        Math.max(aspect || 1, 0.35),
+        camera.near,
+        240
+      );
+      const proj = new THREE.Vector3();
+
+      const fitsAt = (d: number): boolean => {
+        probeCam.position.set(target.x + d * dirX, target.y + d * dirY, target.z + d * dirZ);
+        probeCam.lookAt(target);
+        probeCam.updateMatrixWorld();
+        probeCam.updateProjectionMatrix();
+        for (const c of corners) {
+          proj.copy(c).project(probeCam);
+          if (proj.z < -1 || proj.z > 1) return false;
+          // Leave clean margin horizontally and clear top info pill / bottom dock
+          if (Math.abs(proj.x) > 0.9 || proj.y < -0.74 || proj.y > 0.8) {
+            return false;
+          }
+        }
+        return true;
+      };
+
+      let lo = 12;
+      let hi = 95;
+      for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) * 0.5;
+        if (fitsAt(mid)) hi = mid;
+        else lo = mid;
+      }
+      return hi;
     };
 
     const fitRackDistance = (aspect: number): number => {
@@ -1082,10 +1155,13 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
     const focusOverview = () => {
       focusedRackRef.current = 0;
       clearLetterSprites();
-      const dist = Math.min(72, Math.max(24, fitOverviewDistance(12.8)));
       const theta = -0.42;
       const phi = 0.92;
-      _tmpTarget.set(0.2, 1.8, 0.2);
+      _tmpTarget.set(-0.1, 2.35, 0.45);
+      const dist = fitOverviewDistance(camera.aspect, _tmpTarget, theta, phi);
+      if (dist > controls.maxDistance) {
+        controls.maxDistance = Math.ceil(dist * 1.25);
+      }
       _tmpPos.set(
         _tmpTarget.x + dist * Math.sin(phi) * Math.sin(theta),
         _tmpTarget.y + dist * Math.cos(phi),
@@ -1370,12 +1446,16 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
           focusOverview();
         }
       } else if (
-        focusedRackRef.current > 0 &&
-        (Math.abs(w - lastContainerWidth) > 8 || Math.abs(h - lastContainerHeight) > 8)
+        Math.abs(w - lastContainerWidth) > 8 ||
+        Math.abs(h - lastContainerHeight) > 8
       ) {
         lastContainerWidth = w;
         lastContainerHeight = h;
-        focusRack(focusedRackRef.current, true);
+        if (focusedRackRef.current > 0) {
+          focusRack(focusedRackRef.current, true);
+        } else {
+          focusOverview();
+        }
       } else {
         lastContainerWidth = w;
         lastContainerHeight = h;
@@ -1518,7 +1598,9 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
           <p className="text-[10px] text-[var(--color-text-muted)] leading-tight mt-0.5">
             {focusedRack
               ? `Dilihat dari ${activeAisle.label} · Lapisan: ${modeSummary}`
-              : `Geser kiri/kanan putar, atas/bawah gulir, 2 jari zoom · ${modeSummary}`}
+              : isFinePointer
+                ? `Seret putar, gulir roda zoom, klik kanan geser · ${modeSummary}`
+                : `Geser kiri/kanan putar, atas/bawah gulir, 2 jari zoom · ${modeSummary}`}
           </p>
         </div>
       </div>

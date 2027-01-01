@@ -679,7 +679,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       {/* Filters — collapsed secondary filters on mobile so items sit above the fold */}
       <div className="space-y-2.5">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
-          <div className="flex gap-2 lg:col-span-5">
+          <div className="flex gap-2 lg:col-span-5 lg:self-start">
             <div className="relative flex-1">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--color-text-muted)]"
@@ -746,7 +746,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               onChange={(e) =>
                 setStatusFilter(e.target.value as 'all' | 'low' | 'out' | 'safe' | 'fefo')
               }
-              className={`${controlCls} lg:flex-1 lg:min-w-[140px]`}
+              className={`${controlCls} lg:flex-none lg:w-auto`}
             >
               <option value="all">Semua Status</option>
               <option value="low">Di Bawah ROP</option>
@@ -758,7 +758,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               aria-label="Filter kritikalitas"
               value={critFilter}
               onChange={(e) => setCritFilter(e.target.value as 'all' | CriticalityLevel)}
-              className={`${controlCls} lg:flex-1 lg:min-w-[130px]`}
+              className={`${controlCls} lg:flex-none lg:w-auto`}
             >
               <option value="all">Semua Kritikalitas</option>
               <option value="critical">Kritis</option>
@@ -769,7 +769,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               aria-label="Filter zona rak"
               value={zoneFilter}
               onChange={(e) => setZoneFilter(e.target.value)}
-              className={`${controlCls} lg:flex-1 lg:min-w-[120px]`}
+              className={`${controlCls} lg:flex-none lg:w-auto`}
             >
               <option value="all">Semua Zona</option>
               {zones.map((z) => (
@@ -984,10 +984,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
       ) : (
         <>
           {/* Desktop Table */}
-          <div className="hidden md:block rounded-2xl card-surface overflow-hidden">
-            <div className="overflow-auto max-h-[calc(100vh-280px)] min-h-[360px]">
+          <div className="hidden md:block rounded-2xl card-surface overflow-hidden lg:overflow-visible">
+            <div className="overflow-auto max-h-[calc(100vh-280px)] min-h-[360px] lg:overflow-visible lg:max-h-none lg:min-h-0">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                <thead className="sticky top-0 lg:top-14 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                   <tr>
                     <th className="py-2.5 pl-4 pr-3" aria-sort={getAriaSort('name')}>
                       <button
@@ -999,7 +999,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {renderSortIcon('name')}
                       </button>
                     </th>
-                    <th className="hidden xl:table-cell py-2.5 px-3" aria-sort={getAriaSort('category')}>
+                    <th className="hidden 2xl:table-cell py-2.5 px-3" aria-sort={getAriaSort('category')}>
                       <button
                         type="button"
                         onClick={() => handleSort('category')}
@@ -1019,7 +1019,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {renderSortIcon('location')}
                       </button>
                     </th>
-                    <th className="hidden xl:table-cell py-2.5 px-3" aria-sort={getAriaSort('arrival')}>
+                    <th className="hidden 2xl:table-cell py-2.5 px-3" aria-sort={getAriaSort('arrival')}>
                       <button
                         type="button"
                         onClick={() => handleSort('arrival')}
@@ -1029,7 +1029,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {renderSortIcon('arrival')}
                       </button>
                     </th>
-                    <th className="py-2.5 px-3" aria-sort={getAriaSort('criticality')}>
+                    <th className="hidden xl:table-cell py-2.5 px-3" aria-sort={getAriaSort('criticality')}>
                       <button
                         type="button"
                         onClick={() => handleSort('criticality')}
@@ -1049,7 +1049,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                         {renderSortIcon('stock')}
                       </button>
                     </th>
-                    <th className="hidden lg:table-cell py-2.5 px-3 text-right" aria-sort={getAriaSort('rop')}>
+                    <th className="hidden xl:table-cell py-2.5 px-3 text-right" aria-sort={getAriaSort('rop')}>
                       <button
                         type="button"
                         onClick={() => handleSort('rop')}
@@ -1146,10 +1146,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                                   </>
                                 )}
                               </p>
+                              <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)] 2xl:hidden">
+                                <span>{CATEGORY_LABELS[item.category]}</span>
+                                {latestArrivalByItem.get(item.id) && (
+                                  <>
+                                    <span aria-hidden="true"> · </span>
+                                    <span className="font-mono tabular-nums">
+                                      {formatDateID(latestArrivalByItem.get(item.id)!)}
+                                    </span>
+                                  </>
+                                )}
+                              </p>
                             </button>
                           </div>
                         </td>
-                        <td className="hidden xl:table-cell py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
+                        <td className="hidden 2xl:table-cell py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
                           {CATEGORY_LABELS[item.category]}
                         </td>
                         <td className="py-3 px-3 text-xs">
@@ -1178,17 +1189,20 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             </p>
                           )}
                         </td>
-                        <td className="hidden xl:table-cell py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap font-mono tabular-nums">
+                        <td className="hidden 2xl:table-cell py-3 px-3 text-xs text-[var(--color-text-secondary)] whitespace-nowrap font-mono tabular-nums">
                           {latestArrivalByItem.get(item.id)
                             ? formatDateID(latestArrivalByItem.get(item.id)!)
                             : '—'}
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="hidden xl:table-cell py-3 px-3">
                           <CriticalityLabel level={item.criticality} />
                         </td>
                         <td className="py-3 px-3 text-right whitespace-nowrap">
                           <p className="font-mono tabular-nums font-semibold text-[var(--color-text-primary)]">
                             {formatQty(item.currentStock, item.unit)}
+                          </p>
+                          <p className="mt-0.5 font-mono tabular-nums text-[11px] text-[var(--color-text-muted)] xl:hidden">
+                            ROP {formatQty(item.reorderPoint)}
                           </p>
                           {item.reorderPoint > 0 && (
                             <div className="mt-1 ml-auto h-1 w-14 rounded-full bg-[var(--color-bg-subtle)] overflow-hidden">
@@ -1210,11 +1224,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             </div>
                           )}
                         </td>
-                        <td className="hidden lg:table-cell py-3 px-3 text-right font-mono tabular-nums text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                        <td className="hidden xl:table-cell py-3 px-3 text-right font-mono tabular-nums text-xs text-[var(--color-text-muted)] whitespace-nowrap">
                           {formatQty(item.reorderPoint)}
                         </td>
                         <td className="py-3 px-3">
                           <StockStatusLabel item={item} />
+                          <div className="mt-1 xl:hidden">
+                            <CriticalityLabel level={item.criticality} />
+                          </div>
                         </td>
                         {canEdit && (
                           <td className="sticky right-0 z-[5] bg-[var(--color-bg-surface)] group-hover:bg-[var(--color-bg-subtle)] border-l border-[var(--color-border-default)] py-3 pl-3 pr-4 text-right whitespace-nowrap transition-colors">

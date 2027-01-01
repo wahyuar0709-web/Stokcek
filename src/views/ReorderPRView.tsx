@@ -302,10 +302,10 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
             </div>
 
             {/* Desktop Reorder Table */}
-            <div className="hidden md:block card-surface rounded-2xl overflow-hidden">
-              <div className="overflow-x-auto max-h-[68vh] overflow-y-auto">
+            <div className="hidden md:block card-surface rounded-2xl overflow-hidden lg:overflow-visible">
+              <div className="overflow-x-auto max-h-[68vh] overflow-y-auto lg:overflow-visible lg:max-h-none">
                 <table className="w-full text-sm">
-                  <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                  <thead className="sticky top-0 lg:top-14 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                     <tr>
                       <th className="py-3 pl-4 pr-3">Barang</th>
                       <th className="py-3 px-3">Kritikalitas</th>
@@ -492,10 +492,10 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
           </div>
 
           {/* Desktop PR Table */}
-          <div className="hidden md:block card-surface rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto max-h-[68vh] overflow-y-auto">
+          <div className="hidden md:block card-surface rounded-2xl overflow-hidden lg:overflow-visible">
+            <div className="overflow-x-auto max-h-[68vh] overflow-y-auto lg:overflow-visible lg:max-h-none">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                <thead className="sticky top-0 lg:top-14 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                   <tr>
                     <th className="py-3 pl-4 pr-3">No. PR / Tanggal</th>
                     <th className="py-3 px-3">Barang</th>

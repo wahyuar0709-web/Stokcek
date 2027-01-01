@@ -669,8 +669,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* Bottom Split: Priority Reorder & Recent Ledger */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <section className="lg:col-span-5 rounded-2xl card-surface p-5">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        <section className="xl:col-span-5 rounded-2xl card-surface p-5">
           <div className="flex items-center justify-between gap-2 mb-3">
             <h2 className="text-base font-bold tracking-tight text-[var(--color-text-primary)]">
               Prioritas Reorder
@@ -736,7 +736,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </section>
 
-        <section className="lg:col-span-7 rounded-2xl card-surface p-5">
+        <section className="xl:col-span-7 rounded-2xl card-surface p-5">
           <div className="flex items-center justify-between gap-2 mb-3">
             <h2 className="text-base font-bold tracking-tight text-[var(--color-text-primary)]">
               Mutasi Terbaru

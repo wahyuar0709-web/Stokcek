@@ -741,16 +741,16 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
           </div>
 
           {/* Desktop Table */}
-          <div className="hidden md:block card-surface rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto max-h-[68vh] overflow-y-auto">
+          <div className="hidden md:block card-surface rounded-2xl overflow-hidden lg:overflow-visible">
+            <div className="overflow-x-auto max-h-[68vh] overflow-y-auto lg:overflow-visible lg:max-h-none">
               <table className="w-full text-sm">
-                <thead className="sticky top-0 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                <thead className="sticky top-0 lg:top-14 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                   <tr>
                     <th className="py-3 pl-4 pr-3">Waktu / ID</th>
-                    <th className="py-3 px-3">Jenis</th>
+                    <th className="hidden 2xl:table-cell py-3 px-3">Jenis</th>
                     <th className="py-3 px-3">Barang</th>
-                    <th className="py-3 px-3">Lot &amp; Lokasi</th>
-                    <th className="py-3 px-3">Dokumen / Departemen</th>
+                    <th className="hidden 2xl:table-cell py-3 px-3">Lot &amp; Lokasi</th>
+                    <th className="hidden 2xl:table-cell py-3 px-3">Dokumen / Departemen</th>
                     <th className="py-3 px-3 text-right">Perubahan</th>
                     <th className="py-3 pl-3 pr-4 text-right">Saldo Akhir</th>
                   </tr>
@@ -758,32 +758,62 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                 <tbody className="divide-y divide-[var(--color-border-default)]">
                   {filtered.map((tx) => (
                     <tr key={tx.id} className="hover:bg-[var(--color-bg-subtle)]/55 transition-colors">
-                      <td className="py-3 pl-4 pr-3 whitespace-nowrap">
+                      <td className="py-3 pl-4 pr-3 whitespace-nowrap align-top">
                         <p className="text-xs font-medium text-[var(--color-text-primary)]">
                           {formatDateTimeID(tx.createdAt)}
                         </p>
                         <p className="mt-0.5 font-mono text-[11px] text-[var(--color-text-muted)]">
                           {tx.id}
                         </p>
+                        <div className="mt-1 2xl:hidden">
+                          <TxTypeText type={tx.type} />
+                        </div>
                       </td>
-                      <td className="py-3 px-3">
+                      <td className="hidden 2xl:table-cell py-3 px-3">
                         <TxTypeText type={tx.type} />
                       </td>
-                      <td className="py-3 px-3 max-w-[240px]">
+                      <td className="py-3 px-3 2xl:max-w-[240px] min-w-0 align-top">
                         <button
                           type="button"
                           onClick={() => onSelectItem(tx.itemId)}
-                          className="text-left hover:text-[var(--color-primary)] transition-colors"
+                          className="text-left hover:text-[var(--color-primary)] transition-colors max-w-full"
                         >
-                          <p className="font-medium text-[var(--color-text-primary)] truncate">
+                          <p className="font-medium text-[var(--color-text-primary)] break-words">
                             {tx.itemName}
                           </p>
                           <p className="font-mono text-[11px] text-[var(--color-text-muted)]">
                             {tx.sku}
                           </p>
                         </button>
+                        <div className="mt-1.5 space-y-0.5 text-[11px] text-[var(--color-text-secondary)] 2xl:hidden">
+                          <p className="font-mono">
+                            Lot {tx.lotNumber} ·{' '}
+                            {tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
+                              ? `${tx.fromLocation} → ${tx.toLocation}`
+                              : tx.toLocation || tx.fromLocation || '—'}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="font-mono text-[var(--color-text-primary)]">
+                              {tx.referenceDoc || '—'}
+                            </span>
+                            {tx.attachmentIds && tx.attachmentIds.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewTx(tx)}
+                                aria-label={`Lihat lampiran surat jalan ${tx.referenceDoc || tx.id}`}
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-primary)] hover:opacity-85"
+                              >
+                                <Paperclip className="h-3 w-3" strokeWidth={2} />
+                                {tx.attachmentIds.length}
+                              </button>
+                            )}
+                            <span className="text-[var(--color-text-muted)]">
+                              {tx.counterparty || '—'} · {tx.actorName}
+                            </span>
+                          </div>
+                        </div>
                       </td>
-                      <td className="py-3 px-3 font-mono text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
+                      <td className="hidden 2xl:table-cell py-3 px-3 font-mono text-xs text-[var(--color-text-secondary)] whitespace-nowrap">
                         <p>{tx.lotNumber}</p>
                         <p className="text-[11px] text-[var(--color-text-muted)]">
                           {tx.fromLocation && tx.toLocation && tx.fromLocation !== tx.toLocation
@@ -791,7 +821,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                             : tx.toLocation || tx.fromLocation || '—'}
                         </p>
                       </td>
-                      <td className="py-3 px-3 text-xs text-[var(--color-text-secondary)]">
+                      <td className="hidden 2xl:table-cell py-3 px-3 text-xs text-[var(--color-text-secondary)]">
                         <div className="flex items-center gap-2">
                           <p className="font-mono text-[var(--color-text-primary)] whitespace-nowrap">
                             {tx.referenceDoc || '—'}
@@ -812,7 +842,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                           {tx.counterparty || '—'} · {tx.actorName}
                         </p>
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap">
+                      <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap align-top">
                         <span
                           className={
                             tx.signedDelta > 0
@@ -826,7 +856,7 @@ export const TransactionsView: React.FC<TransactionsViewProps> = ({
                           {formatQty(tx.qty, tx.unit)}
                         </span>
                       </td>
-                      <td className="py-3 pl-3 pr-4 text-right font-mono tabular-nums font-medium text-[var(--color-text-primary)] whitespace-nowrap">
+                      <td className="py-3 pl-3 pr-4 text-right font-mono tabular-nums font-medium text-[var(--color-text-primary)] whitespace-nowrap align-top">
                         {formatQty(tx.balanceAfter, tx.unit)}
                       </td>
                     </tr>
