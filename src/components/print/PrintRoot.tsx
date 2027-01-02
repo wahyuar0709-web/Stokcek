@@ -1,7 +1,7 @@
 import React from 'react';
 import { formatDateID, formatDateTimeID } from '../../domain/dates';
 import { calculateStockCard, sortPositionsFEFO, type StockCardSummary } from '../../domain/fefo';
-import { formatCurrencyIDR, formatQty } from '../../domain/qty';
+import { formatQty } from '../../domain/qty';
 import {
   formatRackLabelSubtitle,
   formatRackZoneBadge,
@@ -18,8 +18,9 @@ import type {
   WarehouseLocation,
   WarehouseSettings,
 } from '../../types/inventory';
-import { CATEGORY_LABELS, PR_STATUS_LABELS, TX_TYPE_LABELS } from '../../types/inventory';
+import { CATEGORY_LABELS, TX_TYPE_LABELS } from '../../types/inventory';
 import { BarcodeSvg } from '../ui/BarcodeSvg';
+import { PurchaseRequisitionSheet } from './PurchaseRequisitionSheet';
 
 const BIN_CARD_TOTAL_ROWS: Record<'A4' | 'A5', number> = {
   A4: 24,
@@ -825,72 +826,24 @@ export const PrintRoot: React.FC<PrintRootProps> = ({
     );
   }
 
-  // Purchase Requests A4 Summary
-  const prs = purchaseRequests.filter((p) => doc.prIds.includes(p.id));
-  const showCost = settings.activeRole === 'admin';
-  const totalEst = prs.reduce((s, p) => s + p.estimatedCost, 0);
+  // Purchase Requisition A4 Landscape (Rayard RDI-A-CG-01)
+  const prsById = new Map(purchaseRequests.map((p) => [p.id, p]));
+  const prs = doc.prIds
+    .map((id) => prsById.get(id))
+    .filter((p): p is PurchaseRequest => Boolean(p));
+  const showCostAllowed = settings.activeRole === 'admin';
 
   return (
-    <div id="print-root" className="bg-white text-black">
-      <div className="border-b-2 border-black pb-3 mb-4">
-        <p className="text-xs font-bold uppercase tracking-wider">{settings.companyName}</p>
-        <h1 className="text-xl font-bold mt-0.5">DAFTAR PERMINTAAN PEMBELIAN (PR)</h1>
-        <p className="text-xs mt-1">Dicetak: {printedAt} · Petugas: {settings.activeOperatorName}</p>
-      </div>
-      <table className="w-full text-[11px] border border-black border-collapse mb-6">
-        <thead>
-          <tr className="bg-neutral-100">
-            <th className="border border-black px-2 py-1.5 text-left">No. PR</th>
-            <th className="border border-black px-2 py-1.5 text-left">SKU &amp; Barang</th>
-            <th className="border border-black px-2 py-1.5 text-left">Supplier</th>
-            <th className="border border-black px-2 py-1.5 text-left">Status</th>
-            <th className="border border-black px-2 py-1.5 text-right">Diterima / Diminta</th>
-            {showCost && <th className="border border-black px-2 py-1.5 text-right">Est. Biaya</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {prs.map((pr) => (
-            <tr key={pr.id}>
-              <td className="border border-black px-2 py-1.5 font-mono font-semibold">{pr.prNumber}</td>
-              <td className="border border-black px-2 py-1.5">
-                <span className="font-mono">{pr.sku}</span> — {pr.itemName}
-              </td>
-              <td className="border border-black px-2 py-1.5">{pr.supplierName || '—'}</td>
-              <td className="border border-black px-2 py-1.5">{PR_STATUS_LABELS[pr.status]}</td>
-              <td className="border border-black px-2 py-1.5 text-right font-mono tabular-nums">
-                {formatQty(pr.receivedQty)} / {formatQty(pr.requestedQty, pr.unit)}
-              </td>
-              {showCost && (
-                <td className="border border-black px-2 py-1.5 text-right font-mono tabular-nums">
-                  {formatCurrencyIDR(pr.estimatedCost)}
-                </td>
-              )}
-            </tr>
-          ))}
-          {showCost && (
-            <tr className="font-bold bg-neutral-100">
-              <td colSpan={5} className="border border-black px-2 py-1.5 text-right">
-                Total Estimasi Pembelian
-              </td>
-              <td className="border border-black px-2 py-1.5 text-right font-mono tabular-nums">
-                {formatCurrencyIDR(totalEst)}
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
-      <div className="print-avoid-break grid grid-cols-2 gap-12 mt-10 text-xs text-center">
-        <div>
-          <p>Diajukan oleh,</p>
-          <div className="h-16" />
-          <p className="border-t border-black pt-1 font-semibold">{settings.activeOperatorName}</p>
-        </div>
-        <div>
-          <p>Disetujui oleh,</p>
-          <div className="h-16" />
-          <p className="border-t border-black pt-1 font-semibold">Purchasing / Manajemen</p>
-        </div>
-      </div>
+    <div id="print-root" data-pr-form="RDI-A-CG-01" className="bg-white text-black">
+      <style>{'@media print { @page { size: A4 landscape; margin: 10mm 12mm; } }'}</style>
+      <PurchaseRequisitionSheet
+        purchaseRequests={prs}
+        allPurchaseRequests={purchaseRequests}
+        items={items}
+        defaultDepartment={settings.activeDepartment}
+        showCostAllowed={showCostAllowed}
+        meta={doc.meta}
+      />
     </div>
   );
 };

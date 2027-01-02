@@ -12,10 +12,12 @@ import { formatCurrencyIDR, formatQty, subQty } from '../domain/qty';
 import { ALLOWED_PR_TRANSITIONS, isActivePRStatus } from '../domain/validation';
 import type {
   InventoryItem,
+  PRPrintMeta,
   PurchaseRequest,
   PurchaseRequestStatus,
 } from '../types/inventory';
 import { PR_STATUS_LABELS } from '../types/inventory';
+import { PRPrintPreviewModal } from '../components/modals/PRPrintPreviewModal';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Modal } from '../components/ui/Modal';
 import {
@@ -29,6 +31,7 @@ interface ReorderPRViewProps {
   purchaseRequests: PurchaseRequest[];
   canEdit: boolean;
   isAdmin: boolean;
+  defaultDepartment?: string;
   onCreatePR: (payload: {
     itemId: string;
     requestedQty: number;
@@ -40,7 +43,7 @@ interface ReorderPRViewProps {
     nextStatus: PurchaseRequestStatus
   ) => string | null | Promise<string | null>;
   onReceiveFromPR: (pr: PurchaseRequest) => void;
-  onPrintPRs: (prIds: string[]) => void;
+  onPrintPRs: (prIds: string[], meta?: PRPrintMeta) => void;
 }
 
 export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
@@ -48,6 +51,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
   purchaseRequests,
   canEdit,
   isAdmin,
+  defaultDepartment,
   onCreatePR,
   onUpdatePRStatus,
   onReceiveFromPR,
@@ -63,6 +67,8 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
   const [qtyError, setQtyError] = useState<string | null>(null);
   const [creatingPR, setCreatingPR] = useState(false);
   const [busyPrKey, setBusyPrKey] = useState<string | null>(null);
+  const [selectedPrintIds, setSelectedPrintIds] = useState<string[]>([]);
+  const [previewPrIds, setPreviewPrIds] = useState<string[] | null>(null);
   const creatingPRRef = useRef(false);
   const busyPrRef = useRef<Set<string>>(new Set());
   const prQtyRef = useRef<HTMLInputElement>(null);
@@ -173,9 +179,42 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
     }
   };
 
-  const activePRsForPrint = purchaseRequests
-    .filter((p) => p.status !== 'cancelled')
-    .map((p) => p.id);
+  const activePRsForPrint = useMemo(
+    () => purchaseRequests.filter((p) => p.status !== 'cancelled').map((p) => p.id),
+    [purchaseRequests]
+  );
+
+  const selectedValidPrintIds = useMemo(() => {
+    const validSet = new Set(purchaseRequests.map((p) => p.id));
+    return selectedPrintIds.filter((id) => validSet.has(id));
+  }, [purchaseRequests, selectedPrintIds]);
+
+  const toggleSelectPrintId = (prId: string) => {
+    setSelectedPrintIds((prev) =>
+      prev.includes(prId) ? prev.filter((id) => id !== prId) : [...prev, prId]
+    );
+  };
+
+  const allActiveSelected =
+    activePRsForPrint.length > 0 &&
+    activePRsForPrint.every((id) => selectedValidPrintIds.includes(id));
+
+  const toggleSelectAllActive = () => {
+    setSelectedPrintIds(allActiveSelected ? [] : activePRsForPrint);
+  };
+
+  const openPrintPreview = (prIds: string[]) => {
+    if (prIds.length === 0) return;
+    setPreviewPrIds(prIds);
+  };
+
+  const previewPRs = useMemo(() => {
+    if (!previewPrIds || previewPrIds.length === 0) return [];
+    const byId = new Map(purchaseRequests.map((p) => [p.id, p]));
+    return previewPrIds
+      .map((id) => byId.get(id))
+      .filter((p): p is PurchaseRequest => Boolean(p));
+  }, [previewPrIds, purchaseRequests]);
 
   return (
     <div className="space-y-4">
@@ -211,15 +250,32 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
           </button>
         </div>
 
-        {tab === 'prs' && activePRsForPrint.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onPrintPRs(activePRsForPrint)}
-            className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
-          >
-            <Printer className="h-4 w-4" strokeWidth={1.75} />
-            Cetak Daftar PR
-          </button>
+        {tab === 'prs' && (activePRsForPrint.length > 0 || selectedValidPrintIds.length > 0) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedValidPrintIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedPrintIds([])}
+                className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[var(--color-border-default)] bg-transparent px-3 text-xs font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]"
+              >
+                Batal pilih
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                openPrintPreview(
+                  selectedValidPrintIds.length > 0 ? selectedValidPrintIds : activePRsForPrint
+                )
+              }
+              className="min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-4 text-sm font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] transition-colors"
+            >
+              <Printer className="h-4 w-4" strokeWidth={1.75} />
+              {selectedValidPrintIds.length > 0
+                ? `Cetak PR (${selectedValidPrintIds.length})`
+                : 'Cetak Daftar PR'}
+            </button>
+          </div>
         )}
       </div>
 
@@ -400,13 +456,22 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                   className="card-surface rounded-2xl p-4 space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-mono text-xs font-bold text-[var(--color-text-primary)]">
-                        {pr.prNumber}
-                      </p>
-                      <p className="text-[11px] text-[var(--color-text-muted)]">
-                        {formatDateID(pr.createdAt)} · {pr.requestedByName}
-                      </p>
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selectedValidPrintIds.includes(pr.id)}
+                        onChange={() => toggleSelectPrintId(pr.id)}
+                        aria-label={`Pilih ${pr.prNumber} untuk dicetak`}
+                        className="mt-0.5 h-5 w-5 shrink-0 rounded accent-[var(--color-primary)] cursor-pointer"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-mono text-xs font-bold text-[var(--color-text-primary)]">
+                          {pr.prNumber}
+                        </p>
+                        <p className="text-[11px] text-[var(--color-text-muted)]">
+                          {formatDateID(pr.createdAt)} · {pr.requestedByName}
+                        </p>
+                      </div>
                     </div>
                     <PRStatusText status={pr.status} />
                   </div>
@@ -444,48 +509,54 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                       />
                     </div>
                   </div>
-                  {canEdit && (canReceive || nextStates.length > 0) && (
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--color-border-default)]">
-                      {canReceive && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--color-border-default)]">
+                    <button
+                      type="button"
+                      onClick={() => openPrintPreview([pr.id])}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]"
+                    >
+                      <Printer className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      Cetak PR
+                    </button>
+                    {canEdit && canReceive && (
+                      <button
+                        type="button"
+                        onClick={() => onReceiveFromPR(pr)}
+                        className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-success)] px-3.5 text-xs font-semibold text-[var(--color-on-success)]"
+                      >
+                        <ArrowDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
+                        Terima IN
+                      </button>
+                    )}
+                    {canEdit && nextStates.map((st) => {
+                      const isThisBusy = busyPrKey === `${pr.id}:${st}`;
+                      const isRowBusy = busyPrKey !== null && busyPrKey.startsWith(`${pr.id}:`);
+                      return (
                         <button
+                          key={st}
                           type="button"
-                          onClick={() => onReceiveFromPR(pr)}
-                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-success)] px-3.5 text-xs font-semibold text-[var(--color-on-success)]"
+                          disabled={isRowBusy}
+                          onClick={() => void handlePRStatusClick(pr.id, st)}
+                          className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 ${
+                            st === 'cancelled'
+                              ? 'text-[var(--color-danger)]'
+                              : 'text-[var(--color-text-primary)]'
+                          }`}
                         >
-                          <ArrowDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
-                          Terima IN
+                          {isThisBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />}
+                          {isThisBusy
+                            ? 'Memproses...'
+                            : st === 'submitted'
+                              ? 'Ajukan'
+                              : st === 'approved'
+                                ? 'Setujui'
+                                : st === 'draft'
+                                  ? 'Ke Draft'
+                                  : PR_STATUS_LABELS[st]}
                         </button>
-                      )}
-                      {nextStates.map((st) => {
-                        const isThisBusy = busyPrKey === `${pr.id}:${st}`;
-                        const isRowBusy = busyPrKey !== null && busyPrKey.startsWith(`${pr.id}:`);
-                        return (
-                          <button
-                            key={st}
-                            type="button"
-                            disabled={isRowBusy}
-                            onClick={() => void handlePRStatusClick(pr.id, st)}
-                            className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)] px-3 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 ${
-                              st === 'cancelled'
-                                ? 'text-[var(--color-danger)]'
-                                : 'text-[var(--color-text-primary)]'
-                            }`}
-                          >
-                            {isThisBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />}
-                            {isThisBusy
-                              ? 'Memproses...'
-                              : st === 'submitted'
-                                ? 'Ajukan'
-                                : st === 'approved'
-                                  ? 'Setujui'
-                                  : st === 'draft'
-                                    ? 'Ke Draft'
-                                    : PR_STATUS_LABELS[st]}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })}
@@ -497,16 +568,24 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
               <table className="w-full text-sm">
                 <thead className="sticky top-0 lg:top-14 z-10 bg-[var(--color-bg-subtle)]/95 backdrop-blur-sm border-b border-[var(--color-border-default)] text-left text-[11px] font-semibold text-[var(--color-text-secondary)]">
                   <tr>
-                    <th className="py-3 pl-3 pr-2 xl:pl-4 xl:pr-3">No. PR / Tanggal</th>
+                    <th className="w-9 py-3 pl-3 pr-1">
+                      <input
+                        type="checkbox"
+                        checked={allActiveSelected}
+                        disabled={activePRsForPrint.length === 0}
+                        onChange={toggleSelectAllActive}
+                        aria-label="Pilih semua PR aktif untuk dicetak"
+                        className="h-4 w-4 rounded accent-[var(--color-primary)] cursor-pointer disabled:opacity-40"
+                      />
+                    </th>
+                    <th className="py-3 px-2 xl:px-3">No. PR / Tanggal</th>
                     <th className="py-3 px-2 xl:px-3">Barang</th>
                     <th className="py-3 px-2 xl:px-3">Status</th>
                     <th className="py-3 px-2 xl:px-3 text-right">Diterima / Diminta</th>
                     {isAdmin && (
                       <th className="hidden xl:table-cell py-3 px-3 text-right">Est. Nilai</th>
                     )}
-                    {canEdit && (
-                      <th className="py-3 pl-2 pr-3 xl:pl-3 xl:pr-4 text-right">Tindak Lanjut</th>
-                    )}
+                    <th className="py-3 pl-2 pr-3 xl:pl-3 xl:pr-4 text-right">Tindak Lanjut</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--color-border-default)]">
@@ -517,7 +596,16 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                     const canReceive = pr.status === 'approved' || pr.status === 'partial';
                     return (
                       <tr key={pr.id} className="hover:bg-[var(--color-bg-subtle)]/50">
-                        <td className="py-3 pl-3 pr-2 xl:pl-4 xl:pr-3 align-top max-w-[150px] xl:max-w-none">
+                        <td className="w-9 py-3 pl-3 pr-1 align-top">
+                          <input
+                            type="checkbox"
+                            checked={selectedValidPrintIds.includes(pr.id)}
+                            onChange={() => toggleSelectPrintId(pr.id)}
+                            aria-label={`Pilih ${pr.prNumber} untuk dicetak`}
+                            className="mt-0.5 h-4 w-4 rounded accent-[var(--color-primary)] cursor-pointer"
+                          />
+                        </td>
+                        <td className="py-3 px-2 xl:px-3 align-top max-w-[140px] xl:max-w-none">
                           <p className="font-mono text-xs font-semibold text-[var(--color-text-primary)] whitespace-nowrap">
                             {pr.prNumber}
                           </p>
@@ -554,50 +642,58 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
                             {formatCurrencyIDR(pr.estimatedCost)}
                           </td>
                         )}
-                        {canEdit && (
-                          <td className="py-3 pl-2 pr-3 xl:pl-3 xl:pr-4 align-top text-right">
-                            <div className="flex flex-wrap justify-end gap-1.5">
-                              {canReceive && (
+                        <td className="py-3 pl-2 pr-3 xl:pl-3 xl:pr-4 align-top text-right">
+                          <div className="flex flex-wrap justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openPrintPreview([pr.id])}
+                              title={`Cetak ${pr.prNumber} (format RDI-A-CG-01)`}
+                              aria-label={`Cetak ${pr.prNumber}`}
+                              className="min-h-[34px] inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 text-xs font-medium text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap"
+                            >
+                              <Printer className="h-3.5 w-3.5" strokeWidth={1.75} />
+                              <span className="hidden xl:inline">Cetak</span>
+                            </button>
+                            {canEdit && canReceive && (
+                              <button
+                                type="button"
+                                onClick={() => onReceiveFromPR(pr)}
+                                className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[var(--color-success)] px-2.5 text-xs font-semibold text-[var(--color-on-success)] whitespace-nowrap"
+                              >
+                                <ArrowDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
+                                Terima IN
+                              </button>
+                            )}
+                            {canEdit && nextStates.map((st) => {
+                              const isThisBusy = busyPrKey === `${pr.id}:${st}`;
+                              const isRowBusy = busyPrKey !== null && busyPrKey.startsWith(`${pr.id}:`);
+                              return (
                                 <button
+                                  key={st}
                                   type="button"
-                                  onClick={() => onReceiveFromPR(pr)}
-                                  className="min-h-[34px] inline-flex items-center gap-1 rounded-md bg-[var(--color-success)] px-2.5 text-xs font-semibold text-[var(--color-on-success)] whitespace-nowrap"
+                                  disabled={isRowBusy}
+                                  onClick={() => void handlePRStatusClick(pr.id, st)}
+                                  className={`min-h-[34px] inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] px-2.5 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 whitespace-nowrap ${
+                                    st === 'cancelled'
+                                      ? 'text-[var(--color-danger)]'
+                                      : 'text-[var(--color-text-primary)]'
+                                  }`}
                                 >
-                                  <ArrowDownLeft className="h-3.5 w-3.5" strokeWidth={2} />
-                                  Terima IN
+                                  {isThisBusy && <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />}
+                                  {isThisBusy
+                                    ? 'Proses...'
+                                    : st === 'submitted'
+                                      ? 'Ajukan'
+                                      : st === 'approved'
+                                        ? 'Setujui'
+                                        : st === 'draft'
+                                          ? 'Ke Draft'
+                                          : PR_STATUS_LABELS[st]}
                                 </button>
-                              )}
-                              {nextStates.map((st) => {
-                                const isThisBusy = busyPrKey === `${pr.id}:${st}`;
-                                const isRowBusy = busyPrKey !== null && busyPrKey.startsWith(`${pr.id}:`);
-                                return (
-                                  <button
-                                    key={st}
-                                    type="button"
-                                    disabled={isRowBusy}
-                                    onClick={() => void handlePRStatusClick(pr.id, st)}
-                                    className={`min-h-[34px] inline-flex items-center gap-1 rounded-md border border-[var(--color-border-strong)] px-2.5 text-xs font-medium hover:bg-[var(--color-bg-subtle)] disabled:opacity-50 whitespace-nowrap ${
-                                      st === 'cancelled'
-                                        ? 'text-[var(--color-danger)]'
-                                        : 'text-[var(--color-text-primary)]'
-                                    }`}
-                                  >
-                                    {isThisBusy && <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />}
-                                    {isThisBusy
-                                      ? 'Proses...'
-                                      : st === 'submitted'
-                                        ? 'Ajukan'
-                                        : st === 'approved'
-                                          ? 'Setujui'
-                                          : st === 'draft'
-                                            ? 'Ke Draft'
-                                            : PR_STATUS_LABELS[st]}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </td>
-                        )}
+                              );
+                            })}
+                          </div>
+                        </td>
                       </tr>
                     );
                   })}
@@ -741,7 +837,7 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
               <label htmlFor="pr-notes" className="block text-xs font-semibold text-[var(--color-text-secondary)]">
                 {hasDuplicatePR
                   ? 'Alasan PR Tambahan / Kebutuhan * (min. 5 karakter)'
-                  : 'Catatan Prioritas / Kebutuhan'}
+                  : 'Catatan Prioritas / Kebutuhan (Purpose/用途)'}
               </label>
               <textarea
                 ref={prNotesRef}
@@ -762,6 +858,17 @@ export const ReorderPRView: React.FC<ReorderPRViewProps> = ({
           </form>
         )}
       </Modal>
+
+      <PRPrintPreviewModal
+        open={Boolean(previewPrIds && previewPRs.length > 0)}
+        onClose={() => setPreviewPrIds(null)}
+        selectedPRs={previewPRs}
+        allPurchaseRequests={purchaseRequests}
+        items={items}
+        defaultDepartment={defaultDepartment}
+        isAdmin={isAdmin}
+        onConfirmPrint={(prIds, meta) => onPrintPRs(prIds, meta)}
+      />
     </div>
   );
 };

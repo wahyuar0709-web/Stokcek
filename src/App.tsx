@@ -3045,10 +3045,13 @@ function StokCekApp() {
             purchaseRequests={db.purchaseRequests}
             canEdit={canEdit}
             isAdmin={Boolean(isAdmin)}
+            defaultDepartment={effectiveSettings.activeDepartment}
             onCreatePR={handleCreatePR}
             onUpdatePRStatus={handleUpdatePRStatus}
             onReceiveFromPR={handleReceiveFromPR}
-            onPrintPRs={(prIds) => setPrintDoc({ kind: 'purchase-requests', prIds })}
+            onPrintPRs={(prIds, meta) =>
+              setPrintDoc({ kind: 'purchase-requests', prIds, meta })
+            }
           />
         )}
 

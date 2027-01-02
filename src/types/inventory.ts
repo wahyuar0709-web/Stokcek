@@ -233,6 +233,22 @@ export type AppRoute =
 
 export type StockCardTemplate = 'bin-card' | 'ledger' | 'rack-list';
 
+export interface PRPrintItemOverride {
+  itemLabel?: string;
+  description?: string;
+  purpose?: string;
+  remarks?: string;
+}
+
+export interface PRPrintMeta {
+  department: string;
+  requestDate: string; // YYYY-MM-DD
+  preparedByDate?: string; // DD/MM/YYYY
+  expectedDeliveryDate?: string;
+  showUnitPrice?: boolean;
+  itemOverrides?: Record<string, PRPrintItemOverride>;
+}
+
 export type PrintDocument =
   | {
       kind: 'stock-card';
@@ -273,6 +289,7 @@ export type PrintDocument =
   | {
       kind: 'purchase-requests';
       prIds: string[];
+      meta?: PRPrintMeta;
     };
 
 export const CATEGORY_LABELS: Record<ItemCategory, string> = {
