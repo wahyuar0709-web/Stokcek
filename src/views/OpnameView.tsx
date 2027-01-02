@@ -77,6 +77,9 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
   const [busyAction, setBusyAction] = useState<'post' | 'cancel' | null>(null);
   const [creating, setCreating] = useState(false);
   const [busyEntryIds, setBusyEntryIds] = useState<Set<string>>(() => new Set());
+  // Blind count: tahap default selalu "Hitung" agar stok sistem tersembunyi saat menghitung.
+  // Ini hanya penyembunyian di UI, bukan pembatasan data di server/API.
+  const [stage, setStage] = useState<'count' | 'review'>('count');
   const busyActionRef = useRef<'post' | 'cancel' | null>(null);
   const creatingRef = useRef(false);
   const busyEntryIdsRef = useRef<Set<string>>(new Set());
@@ -98,6 +101,11 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
     () => sessions.find((s) => s.id === selectedId) ?? sessions[0] ?? null,
     [sessions, selectedId]
   );
+
+  const activeSessionId = activeSession?.id ?? '';
+  useEffect(() => {
+    setStage('count');
+  }, [activeSessionId]);
 
   const livePosMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -190,6 +198,8 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
     : 0;
   const isLocked =
     activeSession?.status === 'completed' || activeSession?.status === 'cancelled';
+  const canUseStages = Boolean(activeSession && canEdit && !isLocked);
+  const isCountingStage = canUseStages && stage === 'count';
 
   const inputCls =
     'mt-1 w-full min-h-[44px] sm:min-h-[40px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-3 text-base sm:text-sm focus:border-[var(--color-primary)] focus:outline-none transition-colors';
@@ -301,7 +311,9 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                       />
                     </div>
                     <span className="font-mono text-xs font-semibold tabular-nums text-[var(--color-text-secondary)] shrink-0">
-                      {countedCount}/{activeSession.entries.length} ({progressPct}%)
+                      {isCountingStage
+                        ? `${countedCount} dari ${activeSession.entries.length} dihitung`
+                        : `${countedCount}/${activeSession.entries.length} (${progressPct}%)`}
                     </span>
                   </div>
                   {activeSession.postedAt && (
@@ -331,22 +343,59 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                       )}
                       {busyAction === 'cancel' ? 'Membatalkan...' : 'Batalkan'}
                     </button>
-                    <button
-                      type="button"
-                      disabled={countedCount < activeSession.entries.length || busyAction !== null}
-                      onClick={() => setConfirmPost(true)}
-                      className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40 whitespace-nowrap transition-all"
-                    >
-                      {busyAction === 'post' ? (
-                        <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
-                      ) : (
-                        <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
-                      )}
-                      {busyAction === 'post' ? 'Memposting...' : 'Posting Penyesuaian'}
-                    </button>
+                    {!isCountingStage && (
+                      <button
+                        type="button"
+                        disabled={countedCount < activeSession.entries.length || busyAction !== null}
+                        onClick={() => setConfirmPost(true)}
+                        className="min-h-[48px] sm:min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-primary)] px-4 text-xs sm:text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 disabled:opacity-40 whitespace-nowrap transition-all"
+                      >
+                        {busyAction === 'post' ? (
+                          <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4" strokeWidth={2} />
+                        )}
+                        {busyAction === 'post' ? 'Memposting...' : 'Posting Penyesuaian'}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
+
+              {canUseStages && (
+                <div className="px-4 py-3 border-b border-[var(--color-border-default)] bg-[var(--color-bg-subtle)]/40">
+                  <div
+                    role="group"
+                    aria-label="Tahap stock opname"
+                    className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--color-bg-subtle)] p-1 max-w-md"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={stage === 'count'}
+                      onClick={() => setStage('count')}
+                      className={`min-h-[44px] sm:min-h-[38px] rounded-lg px-3 text-sm font-semibold transition-colors ${
+                        stage === 'count'
+                          ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] shadow-xs'
+                          : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                      }`}
+                    >
+                      Hitung
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={stage === 'review'}
+                      onClick={() => setStage('review')}
+                      className={`min-h-[44px] sm:min-h-[38px] rounded-lg px-3 text-sm font-semibold transition-colors ${
+                        stage === 'review'
+                          ? 'bg-[var(--color-bg-surface)] text-[var(--color-primary)] shadow-xs'
+                          : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]'
+                      }`}
+                    >
+                      Tinjau Selisih
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div
                 data-testid="stock-opname-table"
@@ -394,33 +443,36 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                           </p>
                           <p className="mt-0.5 text-xs font-mono text-[var(--color-text-secondary)]">
                             {entry.sku} · {entry.lotNumber} · {entry.locationCode}
+                            {isCountingStage ? ` · ${entry.unit}` : ''}
                           </p>
-                          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                            Snapshot: <strong className="font-mono tabular-nums">{formatQty(entry.snapshotSystemQty, entry.unit)}</strong>
-                            {hasCountRef && (
-                              <>
-                                {' '}· Acuan hitung: <strong className="font-mono tabular-nums">{formatQty(entry.systemQtyAtCount!, entry.unit)}</strong>
-                              </>
-                            )}
-                            {!isLocked && (
-                              <>
-                                {' '}· Stok Live: <strong className="font-mono tabular-nums">{formatQty(liveQty, entry.unit)}</strong>
-                              </>
-                            )}
-                            {entry.hadConflict && (
-                              <span className="ml-2 inline-flex items-center gap-1 font-semibold text-[var(--color-warning)]">
-                                <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
-                                Konflik live terdeteksi saat posting
-                              </span>
-                            )}
-                          </p>
+                          {!isCountingStage && (
+                            <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                              Snapshot: <strong className="font-mono tabular-nums">{formatQty(entry.snapshotSystemQty, entry.unit)}</strong>
+                              {hasCountRef && (
+                                <>
+                                  {' '}· Acuan hitung: <strong className="font-mono tabular-nums">{formatQty(entry.systemQtyAtCount!, entry.unit)}</strong>
+                                </>
+                              )}
+                              {!isLocked && (
+                                <>
+                                  {' '}· Stok Live: <strong className="font-mono tabular-nums">{formatQty(liveQty, entry.unit)}</strong>
+                                </>
+                              )}
+                              {entry.hadConflict && (
+                                <span className="ml-2 inline-flex items-center gap-1 font-semibold text-[var(--color-warning)]">
+                                  <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
+                                  Konflik live terdeteksi saat posting
+                                </span>
+                              )}
+                            </p>
+                          )}
                           {missingCountRef && (
                             <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-danger)]">
                               <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
                               Acuan saldo saat dihitung belum terekam — kosongkan angka fisik lalu isi lagi sebelum posting.
                             </p>
                           )}
-                          {drift && !willGoNegative && (
+                          {!isCountingStage && drift && !willGoNegative && (
                             <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-warning)]">
                               <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
                               {hasCountRef
@@ -428,7 +480,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                                 : 'Stok berubah selama sesi berlangsung — acuan akan memakai stok live saat angka fisik diisi.'}
                             </p>
                           )}
-                          {willGoNegative && (
+                          {!isCountingStage && willGoNegative && (
                             <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-[var(--color-danger)]">
                               <AlertTriangle className="h-3.5 w-3.5" strokeWidth={2} />
                               Posting akan ditolak: stok live ({formatQty(liveQty, entry.unit)}) + selisih ({variance !== null && variance > 0 ? '+' : ''}{variance !== null ? formatQty(variance, entry.unit) : '0'}) = {formatQty(projectedNextQty!, entry.unit)} (negatif). Kosongkan lalu hitung ulang.
@@ -552,7 +604,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
                         </div>
                       </div>
 
-                      {variance !== null && (
+                      {!isCountingStage && variance !== null && (
                         <div className="flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
                           <span
                             className={`font-mono font-semibold tabular-nums whitespace-nowrap ${
@@ -763,7 +815,7 @@ export const OpnameView: React.FC<OpnameViewProps> = ({
       </Modal>
 
       <ConfirmModal
-        open={confirmPost}
+        open={confirmPost && !isCountingStage}
         onClose={() => setConfirmPost(false)}
         onConfirm={async () => {
           if (!activeSession || busyActionRef.current) return;

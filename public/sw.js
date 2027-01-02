@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stokcek-static-v12';
+const CACHE_NAME = 'stokcek-static-v13';
 const FONT_CACHE = 'stokcek-fonts-v1';
 const APP_SHELL = [
   '/',
