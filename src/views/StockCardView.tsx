@@ -350,8 +350,29 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
     );
   }
 
+  const printDisabled = invalidRange || validSelectedIds.length === 0 || isBatchBusy;
+  const handlePrintBatchClick = () =>
+    onPrintBatch(validSelectedIds, startDate, endDate, paperSize, template);
+  const printButtonContent = batchPrinting ? (
+    <>
+      <Loader2 className="h-4 w-4 animate-spin shrink-0" strokeWidth={2} />
+      <span className="truncate">
+        Menyiapkan {batchPrinting.done}/{batchPrinting.total} Kartu Stok...
+      </span>
+    </>
+  ) : (
+    <>
+      <Printer className="h-4 w-4 shrink-0" strokeWidth={2} />
+      <span className="truncate">
+        {validSelectedIds.length === 0
+          ? 'Pilih Barang untuk Cetak'
+          : `Cetak ${validSelectedIds.length} ${template === 'bin-card' ? 'Kartu Rak' : 'Laporan Mutasi'} (${paperSize})`}
+      </span>
+    </>
+  );
+
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start pb-24 lg:pb-0">
       {/* Selector & Filters Column */}
       <div className="xl:col-span-5 card-surface rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between gap-2">
@@ -675,27 +696,15 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
           </div>
         </div>
 
-        {/* Primary Batch Print Button */}
+        {/* Primary Batch Print Button (desktop; mobile uses fixed bar above bottom nav) */}
         <button
           type="button"
-          disabled={invalidRange || validSelectedIds.length === 0 || isBatchBusy}
+          disabled={printDisabled}
           aria-busy={isBatchBusy}
-          onClick={() => onPrintBatch(validSelectedIds, startDate, endDate, paperSize, template)}
-          className="w-full min-h-[48px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-45"
+          onClick={handlePrintBatchClick}
+          className="hidden lg:inline-flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-45"
         >
-          {batchPrinting ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
-              Menyiapkan {batchPrinting.done}/{batchPrinting.total} Kartu Stok...
-            </>
-          ) : (
-            <>
-              <Printer className="h-4 w-4" strokeWidth={2} />
-              {validSelectedIds.length === 0
-                ? 'Pilih Barang untuk Cetak'
-                : `Cetak ${validSelectedIds.length} ${template === 'bin-card' ? 'Kartu Rak' : 'Laporan Mutasi'} (${paperSize})`}
-            </>
-          )}
+          {printButtonContent}
         </button>
       </div>
 
@@ -1064,6 +1073,22 @@ export const StockCardView: React.FC<StockCardViewProps> = ({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Mobile fixed action bar above bottom navigation */}
+      <div
+        data-testid="stockcard-mobile-action-bar"
+        className="lg:hidden print:hidden fixed left-0 right-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)]/95 backdrop-blur-md px-4 pt-2 pb-3 shadow-[0_-4px_12px_rgba(15,23,42,0.06)]"
+      >
+        <button
+          type="button"
+          disabled={printDisabled}
+          aria-busy={isBatchBusy}
+          onClick={handlePrintBatchClick}
+          className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-45"
+        >
+          {printButtonContent}
+        </button>
       </div>
     </div>
   );

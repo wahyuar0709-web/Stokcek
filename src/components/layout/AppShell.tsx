@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useBackClose } from '../../utils/backHistory';
 import {
   ArrowDownLeft,
@@ -122,8 +122,21 @@ export const AppShell: React.FC<AppShellProps> = ({
   const moreSheetRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
 
+  const prevRouteRef = useRef<AppRoute>(route);
+
   useEffect(() => {
     document.title = `${ROUTE_TITLES[route]} — StokCek`;
+  }, [route]);
+
+  // Reset scroll to top whenever route changes, before child effects run so
+  // intentional targeted scrolling inside RackMapView stays intact.
+  useLayoutEffect(() => {
+    if (prevRouteRef.current !== route) {
+      prevRouteRef.current = route;
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      }
+    }
   }, [route]);
 
   useEffect(() => {
@@ -542,8 +555,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           </form>
         )}
 
-        {/* Mobile Quick Masuk / Keluar Bar (always reachable for editors outside Beranda which already shows these actions) */}
-        {canEdit && onQuickTx && route !== 'dashboard' && (
+        {/* Mobile Quick Masuk / Keluar Bar (only on Stok Barang & Riwayat Transaksi for editors) */}
+        {canEdit && onQuickTx && (route === 'inventory' || route === 'transactions') && (
           <div
             role="group"
             aria-label="Aksi cepat transaksi mobile"

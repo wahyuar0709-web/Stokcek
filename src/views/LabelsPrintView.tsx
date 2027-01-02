@@ -196,8 +196,20 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
   const { sheetsNeeded, leftoverSlots } = calculateLabelSheets(totalLabels, format);
   const stockCardTargetId = selectedIds[0] || activeItems[0]?.id;
 
+  const hasDownloadPdf = Boolean(onDownloadLabelsPdf || onDownloadRackLabelsPdf);
+  const handleDownloadPdfClick = () =>
+    labelType === 'sku'
+      ? onDownloadLabelsPdf?.(selectedIds, format, copies, infoMode)
+      : onDownloadRackLabelsPdf?.(selectedLocCodes, format, copies);
+  const handlePrintLabelsClick = () =>
+    labelType === 'sku'
+      ? onPrintLabels(selectedIds, format, copies, infoMode)
+      : onPrintRackLabels(selectedLocCodes, format, copies);
+  const downloadLabelText = `Unduh PDF (${totalLabels} ${labelType === 'sku' ? 'Label Barcode' : 'Label Rak'} · ${formatMeta.paperShort})`;
+  const printLabelText = `Cetak Langsung ${totalLabels} ${labelType === 'sku' ? 'Label Barcode' : 'Label Lokasi Rak'}`;
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start pb-24 lg:pb-0">
       {/* Selector Column */}
       <div className="lg:col-span-5 card-surface rounded-2xl p-4 sm:p-5 space-y-4">
         <div
@@ -459,25 +471,19 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
         </div>
 
         <div className="space-y-2">
-          {(onDownloadLabelsPdf || onDownloadRackLabelsPdf) && (
+          {hasDownloadPdf && (
             <button
               type="button"
               disabled={currentCount === 0}
-              onClick={() =>
-                labelType === 'sku'
-                  ? onDownloadLabelsPdf?.(selectedIds, format, copies, infoMode)
-                  : onDownloadRackLabelsPdf?.(selectedLocCodes, format, copies)
-              }
-              className="w-full min-h-[48px] sm:min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-40"
+              onClick={handleDownloadPdfClick}
+              className="hidden lg:inline-flex w-full min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-40"
             >
               <Download className="h-4 w-4 shrink-0" strokeWidth={2} />
-              <span className="truncate">
-                Unduh PDF ({totalLabels} {labelType === 'sku' ? 'Label Barcode' : 'Label Rak'} · {formatMeta.paperShort})
-              </span>
+              <span className="truncate">{downloadLabelText}</span>
             </button>
           )}
 
-          {currentCount > 0 && (onDownloadLabelsPdf || onDownloadRackLabelsPdf) && (
+          {currentCount > 0 && hasDownloadPdf && (
             <p className="text-[11px] text-[var(--color-text-muted)] text-center font-mono truncate px-1">
               Nama file:{' '}
               {buildPrintPdfTitle(
@@ -493,19 +499,15 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
           <button
             type="button"
             disabled={currentCount === 0}
-            onClick={() =>
-              labelType === 'sku'
-                ? onPrintLabels(selectedIds, format, copies, infoMode)
-                : onPrintRackLabels(selectedLocCodes, format, copies)
-            }
-            className={`w-full min-h-[44px] sm:min-h-[38px] inline-flex items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors disabled:opacity-40 ${
-              onDownloadLabelsPdf || onDownloadRackLabelsPdf
-                ? 'border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'
-                : 'bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:opacity-95'
+            onClick={handlePrintLabelsClick}
+            className={`w-full min-h-[44px] sm:min-h-[38px] items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors disabled:opacity-40 ${
+              hasDownloadPdf
+                ? 'inline-flex border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'
+                : 'hidden lg:inline-flex bg-[var(--color-primary)] text-[var(--color-on-primary)] hover:opacity-95'
             }`}
           >
             <Printer className="h-4 w-4 shrink-0" strokeWidth={1.75} />
-            Cetak Langsung {totalLabels} {labelType === 'sku' ? 'Label Barcode' : 'Label Lokasi Rak'}
+            {printLabelText}
           </button>
 
           {onOpenStockCard && (
@@ -623,6 +625,34 @@ export const LabelsPrintView: React.FC<LabelsPrintViewProps> = ({
           <p className="text-xs text-[var(--color-text-muted)]">
             Menampilkan 6 label pertama; seluruh {totalLabels} label akan ikut tercetak saat menekan tombol Cetak.
           </p>
+        )}
+      </div>
+
+      {/* Mobile fixed action bar above bottom navigation */}
+      <div
+        data-testid="labels-mobile-action-bar"
+        className="lg:hidden print:hidden fixed left-0 right-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 border-t border-[var(--color-border-default)] bg-[var(--color-bg-surface)]/95 backdrop-blur-md px-4 pt-2 pb-3 shadow-[0_-4px_12px_rgba(15,23,42,0.06)]"
+      >
+        {hasDownloadPdf ? (
+          <button
+            type="button"
+            disabled={currentCount === 0}
+            onClick={handleDownloadPdfClick}
+            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-40"
+          >
+            <Download className="h-4 w-4 shrink-0" strokeWidth={2} />
+            <span className="truncate">{downloadLabelText}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={currentCount === 0}
+            onClick={handlePrintLabelsClick}
+            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 text-sm font-semibold text-[var(--color-on-primary)] hover:opacity-95 active:scale-[0.98] transition-all disabled:opacity-40"
+          >
+            <Printer className="h-4 w-4 shrink-0" strokeWidth={2} />
+            <span className="truncate">{printLabelText}</span>
+          </button>
         )}
       </div>
     </div>

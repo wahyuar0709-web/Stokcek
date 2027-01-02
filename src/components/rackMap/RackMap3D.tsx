@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Info, X } from 'lucide-react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -491,6 +492,15 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
   const [darkMode, setDarkMode] = useState<boolean>(() => isDarkModeActive());
   const darkModeRef = useRef(darkMode);
   darkModeRef.current = darkMode;
+  const [gestureInfoOpen, setGestureInfoOpen] = useState(false);
+  useEffect(() => {
+    if (!gestureInfoOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGestureInfoOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [gestureInfoOpen]);
   const [isFinePointer, setIsFinePointer] = useState<boolean>(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
     return window.matchMedia('(pointer: fine)').matches;
@@ -1572,43 +1582,85 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
         ? 'Daftar Ambil'
         : RACK_MAP_LAYER_LABELS[layerMode];
 
+  const gestureHintText = isFinePointer
+    ? `Seret putar, gulir roda zoom, klik kanan geser · ${modeSummary}`
+    : `Geser kiri/kanan putar, atas/bawah gulir, 2 jari zoom · ${modeSummary}`;
+
   return (
     <div
       data-testid="rack-map-3d-container"
-      className="relative w-full h-[420px] sm:h-[500px] lg:h-[540px] rounded-xl overflow-hidden border border-[var(--color-border-strong)]/70 bg-[var(--color-bg-subtle)] select-none"
+      className="flex flex-col gap-2 lg:block lg:relative w-full select-none"
     >
-      {/* Dedicated isolated WebGL mount (no sibling HUD inside this node) */}
-      <div
-        ref={mountRef}
-        className="w-full h-full touch-pan-y cursor-grab active:cursor-grabbing"
-      />
-
-      {/* Minimal top-left static info pill (no backdrop-blur over WebGL, no pulse dots) */}
-      <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 flex items-start justify-between gap-2">
+      {/* Dedicated isolated WebGL canvas box */}
+      <div className="relative w-full h-[360px] sm:h-[460px] lg:h-[540px] rounded-xl overflow-hidden border border-[var(--color-border-strong)]/70 bg-[var(--color-bg-subtle)]">
         <div
-          aria-live="polite"
-          className="rounded-lg border border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)]/95 px-2.5 py-1.5 text-[11px] shadow-xs max-w-[260px]"
-        >
-          <p className="font-semibold text-[var(--color-text-primary)] leading-tight">
-            {focusedRack
-              ? `Rak ${focusedRack} · ${activeFacing}`
-              : 'Tampilan 3D: Semua Rak'}
-          </p>
-          <p className="text-[10px] text-[var(--color-text-muted)] leading-tight mt-0.5">
-            {focusedRack
-              ? `Dilihat dari ${activeAisle.label} · Lapisan: ${modeSummary}`
-              : isFinePointer
-                ? `Seret putar, gulir roda zoom, klik kanan geser · ${modeSummary}`
-                : `Geser kiri/kanan putar, atas/bawah gulir, 2 jari zoom · ${modeSummary}`}
-          </p>
+          ref={mountRef}
+          className="w-full h-full touch-pan-y cursor-grab active:cursor-grabbing"
+        />
+
+        {/* Top overlay: static status pill (left) + mobile toggleable gesture info icon (right) */}
+        <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 flex items-start justify-between gap-2">
+          <div
+            aria-live="polite"
+            className="rounded-lg border border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)]/95 px-2.5 py-1.5 text-[11px] shadow-xs max-w-[230px] lg:max-w-[260px]"
+          >
+            <p className="font-semibold text-[var(--color-text-primary)] leading-tight">
+              {focusedRack
+                ? `Rak ${focusedRack} · ${activeFacing}`
+                : 'Tampilan 3D: Semua Rak'}
+            </p>
+            <p className="hidden lg:block text-[10px] text-[var(--color-text-muted)] leading-tight mt-0.5">
+              {focusedRack
+                ? `Dilihat dari ${activeAisle.label} · Lapisan: ${modeSummary}`
+                : gestureHintText}
+            </p>
+          </div>
+
+          <div className="lg:hidden relative pointer-events-auto shrink-0">
+            <button
+              type="button"
+              data-testid="rack-3d-gesture-info-btn"
+              aria-expanded={gestureInfoOpen}
+              aria-label={gestureInfoOpen ? 'Tutup petunjuk kontrol 3D' : 'Buka petunjuk kontrol 3D'}
+              onClick={() => setGestureInfoOpen((open) => !open)}
+              className={`flex h-9 w-9 items-center justify-center rounded-lg border shadow-xs transition-colors ${
+                gestureInfoOpen
+                  ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
+                  : 'border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)]/95 text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'
+              }`}
+            >
+              {gestureInfoOpen ? (
+                <X className="h-4 w-4" strokeWidth={2} />
+              ) : (
+                <Info className="h-4 w-4" strokeWidth={2} />
+              )}
+            </button>
+            {gestureInfoOpen && (
+              <div
+                role="dialog"
+                aria-label="Petunjuk gestur peta 3D"
+                data-testid="rack-3d-gesture-info-popover"
+                className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] p-2.5 text-[11px] text-[var(--color-text-secondary)] shadow-lg"
+              >
+                <p className="font-semibold text-[var(--color-text-primary)] mb-1">
+                  Kontrol Tampilan 3D
+                </p>
+                <p className="leading-relaxed">
+                  {focusedRack
+                    ? `Dilihat dari ${activeAisle.label} · Lapisan: ${modeSummary}. ${gestureHintText}.`
+                    : gestureHintText}
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Compact solid bottom dock for quick overview, aisle side, and rack selection */}
-      <div className="absolute bottom-2.5 left-2.5 right-2.5 flex flex-col gap-1.5">
+      {/* Rack selector dock: below canvas as a single scrollable row on mobile (<lg), floating overlay on desktop (lg+) */}
+      <div className="lg:absolute lg:bottom-2.5 lg:left-2.5 lg:right-2.5 flex flex-col gap-1.5">
         <div
           data-testid="rack-3d-dock"
-          className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)]/95 p-1.5 shadow-sm"
+          className="flex flex-nowrap overflow-x-auto lg:overflow-visible lg:flex-wrap items-center gap-1.5 rounded-xl border border-[var(--color-border-strong)]/80 bg-[var(--color-bg-surface)]/95 p-1.5 shadow-sm"
         >
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -1619,7 +1671,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
                 setFocusedRack(0);
                 controllerRef.current?.focusOverview();
               }}
-              className={`min-h-[40px] sm:min-h-[34px] shrink-0 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[40px] lg:min-h-[34px] shrink-0 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                 focusedRack === 0
                   ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                   : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'
@@ -1635,13 +1687,13 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
                 setFocusedRack(targetRack);
                 controllerRef.current?.focusRack(targetRack, true);
               }}
-              className="min-h-[40px] sm:min-h-[34px] shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap"
+              className="min-h-[40px] lg:min-h-[34px] shrink-0 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)] whitespace-nowrap"
             >
               Sisi rak
             </button>
           </div>
-          <div className="hidden xl:block h-5 w-px bg-[var(--color-border-default)] shrink-0 mx-0.5" />
-          <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+          <div className="h-5 w-px bg-[var(--color-border-default)] shrink-0 mx-0.5 lg:hidden xl:block" />
+          <div className="flex flex-nowrap lg:flex-wrap items-center gap-1 sm:gap-1.5 shrink-0">
             {RACK_NUMBERS.map((num) => (
               <button
                 key={num}
@@ -1654,7 +1706,7 @@ export const RackMap3D: React.FC<RackMap3DProps> = (props) => {
                   onSelectRack(num);
                   controllerRef.current?.focusRack(num, true);
                 }}
-                className={`min-h-[36px] min-w-[32px] sm:min-h-[34px] sm:min-w-[34px] shrink-0 rounded-lg border font-mono text-xs font-bold transition-colors ${
+                className={`min-h-[40px] min-w-[36px] lg:min-h-[34px] lg:min-w-[34px] shrink-0 rounded-lg border font-mono text-xs font-bold transition-colors ${
                   focusedRack === num
                     ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                     : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-primary)] hover:bg-[var(--color-bg-subtle)]'

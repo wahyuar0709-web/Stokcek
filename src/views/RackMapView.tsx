@@ -447,6 +447,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
   }, [needsActivityData, demoTransactions, isOnline, since90d, since30d, activityReloadNonce]);
 
   const rackBtnRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+  const topPlanScrollRef = useRef<HTMLDivElement>(null);
   const lastScanLocSeqRef = useRef(scannedLocationSignal?.seq ?? 0);
   const lastScanItemSeqRef = useRef(scannedItemSignal?.seq ?? 0);
   const prevInitialLocRef = useRef<string | undefined>(initialLocationCode?.trim().toUpperCase());
@@ -503,6 +504,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
         setSelectedOtherArea(first.rawCode);
       }
     }
+    setHasExplicit3DFocus(true);
     setAnimNonce((n) => n + 1);
   }, [initialItemId, activeItems, batches]);
 
@@ -584,13 +586,18 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
     setOtherPage(1);
   }, [selectedOtherArea]);
 
-  // Scroll the selected rack button smoothly into view inside the horizontal strip (especially on mobile)
+  // Keep 2D floorplan starting from left (Dinding + Rak 1) on initial open;
+  // auto-center only after user selects a rack, searches, or scans.
   useEffect(() => {
+    if (!hasExplicit3DFocus) {
+      if (topPlanScrollRef.current) topPlanScrollRef.current.scrollLeft = 0;
+      return;
+    }
     const el = rackBtnRefs.current[selectedRack];
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
-  }, [selectedRack]);
+  }, [selectedRack, hasExplicit3DFocus]);
 
   const focusedItem = useMemo(
     () => (focusedItemId ? activeItems.find((i) => i.id === focusedItemId) ?? null : null),
@@ -1043,14 +1050,14 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
               )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className={`${onOpenAiFinder ? 'flex' : 'hidden lg:flex'} items-center gap-2 shrink-0`}>
             {onOpenScanner && (
               <button
                 type="button"
                 onClick={onOpenScanner}
                 aria-label="Scan barcode label bin rak"
                 data-testid="rack-map-scan-button"
-                className="flex-1 sm:flex-initial min-h-[48px] sm:min-h-[42px] shrink-0 inline-flex items-center justify-center gap-2 rounded-xl border border-[var(--color-primary)]/45 bg-[var(--color-primary-soft)] px-3.5 text-xs sm:text-sm font-semibold text-[var(--color-primary)] hover:opacity-90 transition-opacity"
+                className="hidden lg:inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--color-primary)]/45 bg-[var(--color-primary-soft)] px-3.5 text-sm font-semibold text-[var(--color-primary)] hover:opacity-90 transition-opacity"
               >
                 <Camera className="h-4 w-4" strokeWidth={1.75} />
                 Scan
@@ -1075,52 +1082,64 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
         aria-label="Lapisan warna dan alur kerja peta rak"
         className="card-surface rounded-2xl p-3 sm:p-3.5 space-y-2.5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--color-border-default)]">
-          <div className="flex items-center gap-1.5 overflow-x-auto -mx-1 px-1">
+        <div
+          className={`flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 ${
+            workflowMode === 'normal'
+              ? 'lg:pb-2 lg:border-b lg:border-[var(--color-border-default)]'
+              : 'pb-2 border-b border-[var(--color-border-default)]'
+          }`}
+        >
+          <div className="flex items-center gap-1 lg:gap-1.5 min-w-0">
             <button
               type="button"
               aria-pressed={workflowMode === 'normal'}
+              aria-label="Lapisan Peta"
               data-testid="rack-map-workflow-normal"
               onClick={() => setWorkflowMode('normal')}
-              className={`min-h-[48px] sm:min-h-[36px] shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] lg:min-h-[36px] shrink-0 inline-flex items-center gap-1 lg:gap-1.5 rounded-xl border px-2 sm:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                 workflowMode === 'normal'
                   ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
                   : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)]'
               }`}
             >
-              <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Lapisan Peta
+              <Layers className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span className="sm:hidden">Peta</span>
+              <span className="hidden sm:inline">Lapisan Peta</span>
             </button>
             <button
               type="button"
               aria-pressed={workflowMode === 'opname'}
+              aria-label="Opname Rak"
               data-testid="rack-map-workflow-opname"
               onClick={() => {
                 setWorkflowMode('opname');
                 setOpnameCreateError(null);
               }}
-              className={`min-h-[48px] sm:min-h-[36px] shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] lg:min-h-[36px] shrink-0 inline-flex items-center gap-1 lg:gap-1.5 rounded-xl border px-2 sm:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                 workflowMode === 'opname'
                   ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
                   : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)]'
               }`}
             >
-              <ClipboardCheck className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Opname Rak
+              <ClipboardCheck className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span className="sm:hidden">Opname</span>
+              <span className="hidden sm:inline">Opname Rak</span>
             </button>
             <button
               type="button"
               aria-pressed={workflowMode === 'pick'}
+              aria-label="Daftar Ambil"
               data-testid="rack-map-workflow-pick"
               onClick={() => setWorkflowMode('pick')}
-              className={`min-h-[48px] sm:min-h-[36px] shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`min-h-[44px] lg:min-h-[36px] shrink-0 inline-flex items-center gap-1 lg:gap-1.5 rounded-xl border px-2 sm:px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                 workflowMode === 'pick'
                   ? 'border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]'
                   : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)]'
               }`}
             >
-              <Route className="h-3.5 w-3.5" strokeWidth={1.75} />
-              Daftar Ambil
+              <Route className="hidden sm:inline-block h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+              <span className="sm:hidden">Ambil</span>
+              <span className="hidden sm:inline">Daftar Ambil</span>
               {pickPlan.stops.length > 0 && (
                 <span className="rounded-md bg-[var(--color-primary)] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[var(--color-on-primary)]">
                   {pickPlan.stops.length}
@@ -1128,10 +1147,26 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
               )}
             </button>
           </div>
+
+          {workflowMode === 'normal' && (
+            <select
+              aria-label="Pilih lapisan warna peta rak"
+              data-testid="rack-map-layer-select"
+              value={layerMode}
+              onChange={(e) => handleSelectLayerMode(e.target.value as RackMapLayerMode)}
+              className="lg:hidden min-h-[44px] min-w-0 flex-1 max-w-[200px] rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] px-2 text-base sm:text-xs font-semibold text-[var(--color-text-primary)] focus:border-[var(--color-primary)] focus:outline-none"
+            >
+              {RACK_MAP_LAYER_MODES.map((m) => (
+                <option key={m} value={m}>
+                  {RACK_MAP_LAYER_LABELS[m]}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {workflowMode === 'normal' && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 -mx-1 px-1">
+          <div className="hidden lg:flex items-center gap-2 overflow-x-auto pb-0.5 -mx-1 px-1">
             {RACK_MAP_LAYER_MODES.map((m) => {
               const active = layerMode === m;
               return (
@@ -1141,7 +1176,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
                   aria-pressed={active}
                   data-testid={`rack-map-layer-${m}`}
                   onClick={() => handleSelectLayerMode(m)}
-                  className={`min-h-[48px] sm:min-h-[38px] shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
+                  className={`min-h-[38px] shrink-0 inline-flex items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold whitespace-nowrap transition-colors ${
                     active
                       ? 'border-[var(--color-primary)] bg-[var(--color-primary)] text-[var(--color-on-primary)]'
                       : 'border-[var(--color-border-strong)] bg-[var(--color-bg-surface)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text-primary)]'
@@ -1335,7 +1370,7 @@ export const RackMapView: React.FC<RackMapViewProps> = ({
         </div>
 
         {viewMode === '2d' && (
-        <div className="overflow-x-auto pb-1 -mx-1 px-1">
+        <div ref={topPlanScrollRef} className="overflow-x-auto pb-1 -mx-1 px-1">
           <div className="min-w-[760px] lg:min-w-0 space-y-2">
             <div className="flex items-center justify-between text-[10px] font-medium text-[var(--color-text-muted)] px-1">
               <span>Belakang (Kol. 5)</span>
